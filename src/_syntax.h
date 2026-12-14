@@ -5,13 +5,11 @@
 // A line is colored with the state the previous line ended in (inside a C
 // block comment, inside a Markdown code fence), so a document keeps that
 // state per line (KC_DocSyntaxState).
-#ifndef IDE_SYNTAX_HL
- #include <ctype.h>
- #include <stdbool.h>
- #include <stddef.h>
- #include <stdint.h>
- #include <string.h>
-#endif
+#include <ctype.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 // > TYPES
 typedef enum {

@@ -6,17 +6,15 @@
 //
 // File operations stay inside the project. Deleting removes one file or one
 // empty directory: never a tree.
-#ifndef IDE_SYNTAX_HL
- #include <dirent.h>
- #include <errno.h>
- #include <stdbool.h>
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
- #include <sys/stat.h>
- #include <unistd.h>
- #include "_project.h"
-#endif
+#include <dirent.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "_project.h"
 
 #define KC_EXPLORER_MAX_ROWS    8192
 #define KC_EXPLORER_MAX_OPEN    256

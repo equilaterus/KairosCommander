@@ -9,21 +9,19 @@
 // Changes on disk (Claude Code editing the file): KC_DocPollDisk reloads a
 // clean document as an undoable edit, and marks a dirty one as a conflict
 // that the user settles with KC_DocReload (also undoable) or KC_DocKeepMine.
-#ifndef IDE_SYNTAX_HL
- #include <ctype.h>
- #include <errno.h>
- #include <fcntl.h>
- #include <stdbool.h>
- #include <stddef.h>
- #include <stdint.h>
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
- #include <sys/stat.h>
- #include <sys/types.h>
- #include <unistd.h>
- #include "_syntax.h"
-#endif
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include "_syntax.h"
 
 #define KC_DOC_PATH_MAX     4096
 #define KC_DOC_MAX_BYTES    (16 * 1024 * 1024)

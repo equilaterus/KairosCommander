@@ -9,7 +9,7 @@ cd "$ROOT_DIR"
 sh run/build-libs.sh
 mkdir -p bin/tests-linux
 
-CFLAGS="-std=c99 -pedantic -Wall -Wextra -Werror -g -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700"
+CFLAGS="-std=c99 -pedantic -Wall -Wextra -Werror -Wno-format-truncation -g -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700"
 INCLUDES="-Isrc -Ilib/libvterm/include"
 
 for test in document project terminal; do

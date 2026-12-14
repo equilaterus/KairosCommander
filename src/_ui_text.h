@@ -1,0 +1,156 @@
+#pragma once
+// > MODULE: UI TEXT
+// Monospaced text in cells, for the editor, the terminals and the explorer:
+// Unifont, the GUI's own font, loaded with the symbols terminal programs use
+// (box drawing, blocks, arrows, braille spinners, dingbats) and drawn at whole
+// scales so it stays sharp.
+//
+// raylib looks glyphs up one by one through the whole font; KC_Mono keeps an
+// index per codepoint instead, so a full terminal screen costs nothing.
+#include "_app.h"
+
+#define KC_MONO_PATH    BROKY_FNT_ROOT "/unifont-17.0.01.otf"
+#define KC_MONO_SIZE    16
+
+// > PALETTE
+// A dark Borland-at-night scheme for text areas; window chrome comes from the
+// ImKairos theme
+#define KC_COLOR_BG         (Color){  13,  22,  38, 255 }
+#define KC_COLOR_GUTTER     (Color){   9,  15,  27, 255 }
+#define KC_COLOR_LINE       (Color){  22,  36,  58, 255 }
+#define KC_COLOR_SELECT     (Color){  38,  79, 120, 255 }
+#define KC_COLOR_MATCH      (Color){  90,  74,  20, 255 }
+#define KC_COLOR_NUMBER     (Color){  74,  92, 112, 255 }
+#define KC_COLOR_NUMBER_ON  (Color){ 190, 200, 210, 255 }
+#define KC_COLOR_CARET      (Color){ 255, 215,  95, 255 }
+#define KC_COLOR_TERM_BG    (Color){  10,  12,  16, 255 }
+#define KC_COLOR_TERM_FG    (Color){ 200, 204, 208, 255 }
+#define KC_COLOR_SCROLL     (Color){  30,  44,  66, 255 }
+#define KC_COLOR_THUMB      (Color){  84, 104, 132, 255 }
+#define KC_COLOR_DIR        (Color){ 255, 215,  95, 255 }
+
+static const Color KC_SYNTAX_COLORS[EKC_Syn_Count] = {
+    [EKC_Syn_Text]      = { 200, 208, 216, 255 },
+    [EKC_Syn_Keyword]   = { 255, 215,  95, 255 },
+    [EKC_Syn_Type]      = {  95, 215, 255, 255 },
+    [EKC_Syn_String]    = { 135, 215, 135, 255 },
+    [EKC_Syn_Number]    = { 255, 135,  95, 255 },
+    [EKC_Syn_Comment]   = { 108, 122, 137, 255 },
+    [EKC_Syn_Preproc]   = { 215, 135, 255, 255 },
+    [EKC_Syn_Punct]     = { 160, 176, 192, 255 },
+    [EKC_Syn_Heading]   = { 255, 215,  95, 255 },
+    [EKC_Syn_Key]       = {  95, 215, 255, 255 },
+};
+
+// > INDEX
+bool    KC_MonoLoad(KC_Mono *mono, int scale);
+void    KC_MonoUnload(KC_Mono *mono);
+void    KC_MonoSetScale(KC_Mono *mono, int scale);
+void    KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint);
+float   KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint);
+int     KC_MonoWidth(int codepoint);
+void    KC_DrawScrollbar(Rectangle track, float offset, float content, float visible, bool vertical);
+
+// > IMPLEMENTATION
+#ifdef IMPLEMENT_ALL
+
+bool KC_MonoLoad(KC_Mono *mono, int scale)
+{
+    static const int ranges[][2] = {
+        { 0x0020, 0x007E }, { 0x00A0, 0x024F }, { 0x0370, 0x03FF }, { 0x0400, 0x04FF },
+        { 0x2000, 0x206F }, { 0x2070, 0x20CF }, { 0x2100, 0x218F }, { 0x2190, 0x23FF },
+        { 0x2400, 0x24FF }, { 0x2500, 0x25FF }, { 0x2600, 0x27BF }, { 0x27C0, 0x27FF },
+        { 0x2800, 0x28FF }, { 0x2900, 0x29FF }, { 0x2B00, 0x2BFF }, { 0xE0A0, 0xE0B3 },
+        { 0xFFFD, 0xFFFD },
+    };
+    int count = 0;
+    for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) count += ranges[i][1] - ranges[i][0] + 1;
+    int *codepoints = malloc((size_t)count * sizeof(int));
+    if (codepoints == NULL) return false;
+    int n = 0;
+    for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++)
+        for (int c = ranges[i][0]; c <= ranges[i][1]; c++) codepoints[n++] = c;
+    mono->font = LoadFontEx(KC_MONO_PATH, KC_MONO_SIZE, codepoints, count);
+    free(codepoints);
+    if (!IsFontValid(mono->font)) return false;
+    SetTextureFilter(mono->font.texture, TEXTURE_FILTER_POINT);
+    mono->glyph = malloc(0x10000 * sizeof(int16_t));
+    if (mono->glyph == NULL) return false;
+    for (int i = 0; i < 0x10000; i++) mono->glyph[i] = -1;
+    mono->fallback = 0;
+    for (int i = 0; i < mono->font.glyphCount; i++) {
+        int value = mono->font.glyphs[i].value;
+        if (value >= 0 && value < 0x10000) mono->glyph[value] = (int16_t)i;
+        if (value == 0xFFFD) mono->fallback = i;
+    }
+    KC_MonoSetScale(mono, scale);
+    return true;
+}
+
+void KC_MonoUnload(KC_Mono *mono)
+{
+    UnloadFont(mono->font);
+    free(mono->glyph);
+    memset(mono, 0, sizeof(*mono));
+}
+
+void KC_MonoSetScale(KC_Mono *mono, int scale)
+{
+    mono->scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
+    mono->cw    = (float)(KC_MONO_SIZE / 2 * mono->scale);
+    mono->ch    = (float)(KC_MONO_SIZE * mono->scale);
+}
+
+// Cells a codepoint takes: Unifont draws East Asian wide characters 16 px wide
+int KC_MonoWidth(int codepoint)
+{
+    if (codepoint >= 0x1100 && (codepoint <= 0x115F || (codepoint >= 0x2E80 && codepoint <= 0xA4CF) ||
+        (codepoint >= 0xAC00 && codepoint <= 0xD7A3) || (codepoint >= 0xF900 && codepoint <= 0xFAFF) ||
+        (codepoint >= 0xFF00 && codepoint <= 0xFF60) || (codepoint >= 0x1F300 && codepoint <= 0x1FAFF)))
+        return 2;
+    return 1;
+}
+
+void KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint)
+{
+    if (codepoint <= ' ') return;
+    int index = codepoint < 0x10000 ? mono->glyph[codepoint] : -1;
+    if (index < 0) index = mono->fallback;
+    const Font *font    = &mono->font;
+    float scale         = (float)mono->scale;
+    float pad           = (float)font->glyphPadding;
+    Rectangle rec       = font->recs[index];
+    Rectangle source    = { rec.x - pad, rec.y - pad, rec.width + 2 * pad, rec.height + 2 * pad };
+    Rectangle dest      = { x + (font->glyphs[index].offsetX - pad) * scale, y + (font->glyphs[index].offsetY - pad) * scale,
+                            source.width * scale, source.height * scale };
+    DrawTexturePro(font->texture, source, dest, (Vector2){ 0, 0 }, 0, tint);
+}
+
+// Draws UTF-8 text from x until max_x; returns where it ended
+float KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint)
+{
+    while (*text != '\0') {
+        int size = 0;
+        int codepoint = GetCodepointNext(text, &size);
+        float width = mono->cw * KC_MonoWidth(codepoint);
+        if (x + width > max_x) break;
+        KC_MonoGlyph(mono, codepoint, x, y, tint);
+        x += width;
+        text += size;
+    }
+    return x;
+}
+
+void KC_DrawScrollbar(Rectangle track, float offset, float content, float visible, bool vertical)
+{
+    DrawRectangleRec(track, KC_COLOR_SCROLL);
+    if (content <= visible || content <= 0) return;
+    float length    = vertical ? track.height : track.width;
+    float thumb     = fmaxf(length * visible / content, 16);
+    float position  = (length - thumb) * offset / (content - visible);
+    Rectangle shape = vertical ? (Rectangle){ track.x + 2, track.y + position, track.width - 4, thumb }
+                               : (Rectangle){ track.x + position, track.y + 2, thumb, track.height - 4 };
+    DrawRectangleRec(shape, KC_COLOR_THUMB);
+}
+#endif
+// < MODULE: UI TEXT

@@ -10,20 +10,18 @@
 //
 // The only file read from a project is the optional .kairos-commander.ini,
 // with its build, run, test and clean commands.
-#ifndef IDE_SYNTAX_HL
- #include <ctype.h>
- #include <errno.h>
- #include <stdarg.h>
- #include <stdbool.h>
- #include <stdint.h>
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
- #include <sys/stat.h>
- #include <time.h>
- #include <unistd.h>
- #include "_document.h"
-#endif
+#include <ctype.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "_document.h"
 
 #define KC_PATH_MAX         4096
 #define KC_MAX_RECENTS      16

@@ -15,7 +15,7 @@ sh run/build-libs.sh
 mkdir -p bin/dbg-linux
 
 # shellcheck disable=SC2046
-cc -std=c99 -pedantic -Wall -Wextra -Werror -Wno-unused-function -g -ggdb \
+cc -std=c99 -pedantic -Wall -Wextra -Werror -Wno-unused-function -Wno-format-truncation -g -ggdb \
     -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700 \
     src/main.c -o bin/dbg-linux/kairos-commander \
     -Isrc -Ilib/libvterm/include -Ilib/imkairos/src -Ilib/imkairos \

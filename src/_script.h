@@ -1,0 +1,99 @@
+#pragma once
+// > MODULE: SCRIPT
+// Drives the real application from the KC_SCRIPT environment variable, for
+// checks without a person at the keyboard (run/check-gui.sh): commands
+// separated by ';', run one after the other while the IDE keeps running.
+//
+//   wait 2            seconds
+//   shot /tmp/a.png   screenshot of the window
+//   open src/main.c   a file, relative to the project
+//   type text         into the selected document
+//   save              the selected document
+//   shell | claude [args]
+//   line text         text and Enter to the selected terminal
+//   key enter|up|down|esc|tab|space|ctrl-c
+//   build | run | test | stop | dock | float <window> | quit
+#include "_ui_desk.h"
+
+// > INDEX
+void    KC_ScriptStep(double now);
+
+// > IMPLEMENTATION
+#ifdef IMPLEMENT_ALL
+
+static void KC_ScriptShot(const char *path)
+{
+    Image image = LoadImageFromScreen();
+    ExportImage(image, path);
+    UnloadImage(image);
+}
+
+static void KC_ScriptKey(const char *name)
+{
+    KC_Terminal *term = KC_AppSelectedTerminal();
+    if (term == NULL) return;
+    if (strcmp(name, "enter") == 0)       KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
+    else if (strcmp(name, "up") == 0)     KC_TermKey(term, VTERM_KEY_UP, VTERM_MOD_NONE);
+    else if (strcmp(name, "down") == 0)   KC_TermKey(term, VTERM_KEY_DOWN, VTERM_MOD_NONE);
+    else if (strcmp(name, "esc") == 0)    KC_TermKey(term, VTERM_KEY_ESCAPE, VTERM_MOD_NONE);
+    else if (strcmp(name, "tab") == 0)    KC_TermKey(term, VTERM_KEY_TAB, VTERM_MOD_NONE);
+    else if (strcmp(name, "space") == 0)  KC_TermChar(term, ' ', VTERM_MOD_NONE);
+    else if (strcmp(name, "ctrl-c") == 0) KC_TermChar(term, 'c', VTERM_MOD_CTRL);
+}
+
+static void KC_ScriptRun(char *command)
+{
+    char *argument = strchr(command, ' ');
+    if (argument != NULL) *argument++ = '\0';
+    else argument = "";
+    KC_Terminal *term = KC_AppSelectedTerminal();
+    double now = GetTime();
+    fprintf(stderr, "KC_SCRIPT %s %s\n", command, argument);
+
+    if (strcmp(command, "shot") == 0)           KC_ScriptShot(argument);
+    else if (strcmp(command, "open") == 0) {
+        char path[KC_PATH_MAX * 2];
+        snprintf(path, sizeof(path), "%s/%s", APP.project, argument);
+        KC_AppOpenFile(path, 0);
+    }
+    else if (strcmp(command, "type") == 0 && APP.doc_selected >= 0) KC_DocInsert(&APP.docs[APP.doc_selected], argument, now);
+    else if (strcmp(command, "save") == 0)      KC_AppSaveDoc(APP.doc_selected);
+    else if (strcmp(command, "shell") == 0)     KC_AppNewTerminal("shell", NULL);
+    else if (strcmp(command, "claude") == 0)    KC_TerminalStartClaude(argument[0] ? argument : NULL);
+    else if (strcmp(command, "line") == 0 && term != NULL) {
+        KC_TermPaste(term, argument);
+        KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
+    }
+    else if (strcmp(command, "key") == 0)       KC_ScriptKey(argument);
+    else if (strcmp(command, "build") == 0)     KC_AppRunCommand(EKC_Cmd_Build);
+    else if (strcmp(command, "run") == 0)       KC_AppRunCommand(EKC_Cmd_Run);
+    else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);
+    else if (strcmp(command, "stop") == 0)      KC_AppStop();
+    else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
+    else if (strcmp(command, "float") == 0) {
+        for (int i = 0; i < EKC_Win_Count; i++)
+            if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) APP.workspace.windows[i].docked = false;
+    }
+    else if (strcmp(command, "quit") == 0)      APP.quit = true;
+}
+
+// Runs the next command when the last wait is over
+void KC_ScriptStep(double now)
+{
+    static const char *script;
+    static double resume_at;
+    if (script == NULL) script = getenv("KC_SCRIPT");
+    if (script == NULL || *script == '\0' || now < resume_at) return;
+    const char *end = strchr(script, ';');
+    size_t length = end ? (size_t)(end - script) : strlen(script);
+    char command[1024];
+    snprintf(command, sizeof(command), "%.*s", (int)length, script);
+    script = end ? end + 1 : script + length;
+    while (*script == ' ') script++;
+    char *text = command;
+    while (*text == ' ') text++;
+    if (strncmp(text, "wait ", 5) == 0) resume_at = now + atof(text + 5);
+    else if (*text != '\0') KC_ScriptRun(text);
+}
+#endif
+// < MODULE: SCRIPT

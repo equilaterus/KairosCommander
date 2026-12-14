@@ -8,24 +8,22 @@
 //  3. KC_TermKey / KC_TermChar / KC_TermPaste send what the user types
 //  4. KC_TermGetCell reads the screen (rows >= 0) and the scrollback (rows < 0)
 //  5. KC_TermClose ends the process and frees everything
-#ifndef IDE_SYNTAX_HL
- #include <errno.h>
- #include <fcntl.h>
- #include <pty.h>
- #include <signal.h>
- #include <stdbool.h>
- #include <stddef.h>
- #include <stdint.h>
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
- #include <sys/ioctl.h>
- #include <sys/types.h>
- #include <sys/wait.h>
- #include <time.h>
- #include <unistd.h>
- #include "vterm.h"
-#endif
+#include <errno.h>
+#include <fcntl.h>
+#include <pty.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "vterm.h"
 
 #define KC_TERM_SCROLLBACK  5000
 #define KC_TERM_TITLE_MAX   64
