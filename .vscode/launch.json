@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Kairos Commander (this project)",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
+            "args": ["${workspaceFolder}"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "build Kairos Commander"
+        },
+        {
+            "name": "Kairos Commander (project launcher)",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "build Kairos Commander"
+        }
+    ]
+}

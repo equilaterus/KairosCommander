@@ -17,6 +17,6 @@ fi
 
 # shellcheck disable=SC2086
 cc -std=c99 -pedantic -Wall -Wextra -Werror -Wno-unused-function -g -ggdb \
-    src/main.c src/kc.c src/terminal.c -o bin/dbg-linux/kairos-commander \
+    src/main.c src/kc.c src/layout.c src/terminal.c -o bin/dbg-linux/kairos-commander \
     -Isrc -Ilib/imkairos/src -Ilib/imkairos $RAYLIB_CFLAGS \
     $RAYLIB_LIBS -Wl,-rpath,"$RAYLIB_LIBDIR" -lutil -lm -pthread

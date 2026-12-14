@@ -28,6 +28,15 @@
 #define KC_SPLASH_SECONDS  2.0
 #define KC_SPLASH_FADE     0.35
 
+typedef struct KC_WindowRuntime {
+    int id;
+    Rectangle last_shape;
+    bool moving;
+    bool drag_was_docked;
+    char drag_slot[KC_SLOT_NAME_MAX];
+    KC_Rect drag_rect;
+} KC_WindowRuntime;
+
 typedef struct KC_App {
     char launch_directory[KC_PATH_MAX];
     char project[KC_PATH_MAX];
@@ -53,9 +62,7 @@ typedef struct KC_App {
     int selected_terminal;
     char terminal_input[2048];
     bool raw_terminal;
-    bool docked;
-    KC_WindowPlacement floating[3];
-    int floating_count;
+    KC_WindowRuntime window_runtime[3];
     bool exit_armed;
     char status[512];
     double next_file_poll;
@@ -88,14 +95,63 @@ static bool AppHasDirtyDocuments(void)
     return false;
 }
 
-static Rectangle AppSavedShape(int id, Rectangle fallback)
+static Rectangle AppWindowLimits(void)
+{
+    return (Rectangle){ 0, KC_TOP_H, (float)GetScreenWidth(),
+        (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H };
+}
+
+static KC_Rect AppToRect(Rectangle rectangle)
+{
+    return (KC_Rect){ rectangle.x, rectangle.y, rectangle.width, rectangle.height };
+}
+
+static Rectangle AppFromRect(KC_Rect rectangle)
+{
+    return (Rectangle){ rectangle.x, rectangle.y, rectangle.width, rectangle.height };
+}
+
+static const char *AppDefaultSlot(int id)
+{
+    if (id == KC_EXPLORER_WINDOW) return "explorer";
+    if (id == KC_EDITOR_WINDOW) return "editor";
+    return "terminal";
+}
+
+static KC_WindowPlacement *AppPlacement(int id)
 {
     for (int i = 0; i < APP.workspace.window_count; i++) {
-        KC_WindowPlacement *saved = &APP.workspace.windows[i];
-        if (saved->id == id && saved->width >= 320 && saved->height >= 240)
-            return (Rectangle){ saved->x, saved->y, saved->width, saved->height };
+        if (APP.workspace.windows[i].id == id) return &APP.workspace.windows[i];
     }
-    return fallback;
+    return NULL;
+}
+
+static KC_WindowRuntime *AppRuntime(int id)
+{
+    for (int i = 0; i < 3; i++)
+        if (APP.window_runtime[i].id == id) return &APP.window_runtime[i];
+    return NULL;
+}
+
+static void AppApplyWindowPlacement(int id)
+{
+    GUI_Window *window = GUI_GetWindow(id);
+    KC_WindowPlacement *placement = AppPlacement(id);
+    KC_Rect region = AppToRect(AppWindowLimits());
+    KC_Rect shape;
+    if (window == NULL || placement == NULL || APP.workspace.version < 2) return;
+    if (placement->docked) {
+        int slot = kc_layout_slot_index(placement->slot);
+        const KC_LayoutSlot *layout_slot = kc_layout_slot(slot);
+        if (layout_slot != NULL) shape = kc_layout_from_normalized(layout_slot->rect, region);
+        else placement->docked = false;
+    }
+    if (!placement->docked) {
+        shape = kc_layout_from_normalized((KC_Rect){ placement->x, placement->y,
+            placement->width, placement->height }, region);
+        shape = kc_layout_keep_inside(shape, region);
+    }
+    window->shape = AppFromRect(shape);
 }
 
 static void AppOpenWindow(int id, const char *title, void (*contents)(GUI_Window *), Rectangle shape)
@@ -104,8 +160,9 @@ static void AppOpenWindow(int id, const char *title, void (*contents)(GUI_Window
     options.title = title;
     options.focused_face = false;
     options.colors = id == KC_TERMINAL_WINDOW ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray;
-    options.shape = AppSavedShape(id, shape);
+    options.shape = shape;
     GUI_OpenWindowOpt(options);
+    if (id >= KC_EXPLORER_WINDOW && id <= KC_TERMINAL_WINDOW) AppApplyWindowPlacement(id);
 }
 
 static void AppOpenMainWindows(void)
@@ -120,86 +177,199 @@ static void AppOpenMainWindows(void)
         (Rectangle){ 0, KC_TOP_H + height * 0.68f, width, height * 0.32f });
 }
 
-static void AppRestoreMainShapes(void)
+static void AppPrepareWorkspaceWindows(void)
 {
-    for (int i = 0; i < APP.workspace.window_count; i++) {
-        KC_WindowPlacement *saved = &APP.workspace.windows[i];
-        GUI_Window *window = GUI_GetWindow(saved->id);
-        if (window != NULL && saved->width >= 320 && saved->height >= 240)
-            window->shape = (Rectangle){ saved->x, saved->y, saved->width, saved->height };
-    }
-}
-
-static void AppApplyDockedLayout(void)
-{
-    float width = (float)GetScreenWidth();
-    float height = (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H;
-    GUI_Window *explorer = GUI_GetWindow(KC_EXPLORER_WINDOW);
-    GUI_Window *editor = GUI_GetWindow(KC_EDITOR_WINDOW);
-    GUI_Window *terminal = GUI_GetWindow(KC_TERMINAL_WINDOW);
-    if (explorer != NULL) explorer->shape = (Rectangle){ 0, KC_TOP_H, width * 0.24f, height * 0.68f };
-    if (editor != NULL) editor->shape = (Rectangle){ width * 0.24f, KC_TOP_H, width * 0.76f, height * 0.68f };
-    if (terminal != NULL) terminal->shape = (Rectangle){ 0, KC_TOP_H + height * 0.68f, width, height * 0.32f };
-}
-
-static void AppRememberFloating(void)
-{
-    APP.floating_count = 0;
+    bool fresh = APP.workspace.window_count == 0;
+    KC_Rect region = AppToRect(AppWindowLimits());
     for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
         GUI_Window *window = GUI_GetWindow(id);
         if (window == NULL) continue;
-        KC_WindowPlacement *placement = &APP.floating[APP.floating_count++];
-        placement->id = id;
-        placement->x = window->shape.x;
-        placement->y = window->shape.y;
-        placement->width = window->shape.width;
-        placement->height = window->shape.height;
+        KC_WindowPlacement *placement = AppPlacement(id);
+        if (placement == NULL && APP.workspace.window_count < 8) {
+            placement = &APP.workspace.windows[APP.workspace.window_count++];
+            memset(placement, 0, sizeof(*placement));
+            placement->id = id;
+            placement->docked = true;
+            KC_Rect normalized = kc_layout_to_normalized(AppToRect(window->shape), region);
+            placement->x = normalized.x;
+            placement->y = normalized.y;
+            placement->width = normalized.width;
+            placement->height = normalized.height;
+        } else if (placement != NULL && APP.workspace.version < 2) {
+            KC_Rect normalized = kc_layout_to_normalized((KC_Rect){ placement->x,
+                placement->y, placement->width, placement->height }, region);
+            placement->x = normalized.x;
+            placement->y = normalized.y;
+            placement->width = normalized.width;
+            placement->height = normalized.height;
+        }
+        if (placement == NULL) continue;
+        if (fresh) placement->docked = true;
+        if (kc_layout_slot_index(placement->slot) < 0)
+            snprintf(placement->slot, sizeof(placement->slot), "%s", AppDefaultSlot(id));
+    }
+    APP.workspace.version = 2;
+    for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
+        AppApplyWindowPlacement(id);
+        KC_WindowRuntime *runtime = &APP.window_runtime[id - KC_EXPLORER_WINDOW];
+        runtime->id = id;
+        runtime->last_shape = GUI_GetWindow(id)->shape;
+        runtime->moving = false;
     }
 }
 
-static void AppSetDocked(bool docked)
+static void AppApplyDockedShapes(void)
 {
-    if (docked == APP.docked) return;
-    if (docked) {
-        AppRememberFloating();
-        APP.docked = true;
-        AppApplyDockedLayout();
-        AppStatus("Panels docked; choose Float to restore movable geometry");
+    for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
+        KC_WindowPlacement *placement = AppPlacement(id);
+        if (placement != NULL && placement->docked) AppApplyWindowPlacement(id);
+    }
+}
+
+static void AppDockAll(void)
+{
+    for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
+        KC_WindowPlacement *placement = AppPlacement(id);
+        GUI_Window *window = GUI_GetWindow(id);
+        if (placement == NULL || window == NULL) continue;
+        placement->docked = true;
+        snprintf(placement->slot, sizeof(placement->slot), "%s", AppDefaultSlot(id));
+        AppApplyWindowPlacement(id);
+        AppRuntime(id)->last_shape = window->shape;
+    }
+    AppStatus("Panels docked; drag a title to a target, or hold Shift to keep it floating");
+}
+
+static int AppDockTarget(Rectangle *slot_shape)
+{
+    if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) return -1;
+    Vector2 mouse = GetMousePosition();
+    KC_Rect region = AppToRect(AppWindowLimits());
+    int slot = kc_layout_slot_at(region, mouse.x, mouse.y);
+    const KC_LayoutSlot *layout_slot = kc_layout_slot(slot);
+    if (layout_slot == NULL) return -1;
+    KC_Rect canvas = kc_layout_from_normalized(layout_slot->rect, region);
+    if (!kc_rect_contains(kc_layout_slot_target(canvas), mouse.x, mouse.y)) return -1;
+    if (slot_shape != NULL) *slot_shape = AppFromRect(canvas);
+    return slot;
+}
+
+static KC_WindowPlacement *AppDockedAt(const char *slot, int except_id)
+{
+    for (int i = 0; i < APP.workspace.window_count; i++) {
+        KC_WindowPlacement *placement = &APP.workspace.windows[i];
+        if (placement->id != except_id && placement->docked &&
+            strcmp(placement->slot, slot) == 0 && GUI_GetWindow(placement->id) != NULL)
+            return placement;
+    }
+    return NULL;
+}
+
+static void AppDropWindow(KC_WindowRuntime *runtime, KC_WindowPlacement *placement,
+                          GUI_Window *window)
+{
+    Rectangle slot_shape;
+    int slot = AppDockTarget(&slot_shape);
+    if (slot < 0) {
+        KC_Rect shape = kc_layout_keep_inside(AppToRect(window->shape),
+            AppToRect(AppWindowLimits()));
+        window->shape = AppFromRect(shape);
+        placement->docked = false;
+        AppStatus("Panel floating; drag its title onto a blue target to dock it");
         return;
     }
-    APP.docked = false;
-    for (int i = 0; i < APP.floating_count; i++) {
-        GUI_Window *window = GUI_GetWindow(APP.floating[i].id);
-        if (window != NULL) window->shape = (Rectangle){ APP.floating[i].x, APP.floating[i].y,
-            APP.floating[i].width, APP.floating[i].height };
+    const char *slot_id = kc_layout_slot(slot)->id;
+    KC_WindowPlacement *other = AppDockedAt(slot_id, placement->id);
+    if (other != NULL) {
+        other->docked = runtime->drag_was_docked;
+        snprintf(other->slot, sizeof(other->slot), "%s", runtime->drag_slot);
+        if (!runtime->drag_was_docked) {
+            other->x = runtime->drag_rect.x;
+            other->y = runtime->drag_rect.y;
+            other->width = runtime->drag_rect.width;
+            other->height = runtime->drag_rect.height;
+        }
+        AppApplyWindowPlacement(other->id);
+        AppRuntime(other->id)->last_shape = GUI_GetWindow(other->id)->shape;
+        AppStatus("Docked panel and swapped the occupied slot");
+    } else AppStatus("Panel docked in %s", slot_id);
+    placement->docked = true;
+    snprintf(placement->slot, sizeof(placement->slot), "%s", slot_id);
+    window->shape = slot_shape;
+}
+
+static bool AppDrawDockPreview(void)
+{
+    bool moving = GUI_CTX.temp->window_current_action == EGUI_WindowAction_Moving;
+    int id = GUI_CTX.state->z_index[0];
+    if (!moving || id < KC_EXPLORER_WINDOW || id > KC_TERMINAL_WINDOW) return false;
+    KC_Rect region = AppToRect(AppWindowLimits());
+    for (int i = 0; i < KC_LAYOUT_SLOT_COUNT; i++) {
+        KC_Rect slot = kc_layout_from_normalized(kc_layout_slot(i)->rect, region);
+        DrawRectangleLinesEx(AppFromRect(slot), 1.0f, ColorAlpha(SKYBLUE, 0.5f));
+        DrawRectangleRec(AppFromRect(kc_layout_slot_target(slot)), ColorAlpha(SKYBLUE, 0.18f));
     }
-    AppStatus("Panels floating; move and resize them freely");
+    Rectangle target;
+    if (AppDockTarget(&target) >= 0) {
+        DrawRectangleRec(target, ColorAlpha(SKYBLUE, 0.25f));
+        DrawRectangleLinesEx(target, 3.0f, SKYBLUE);
+    }
+    return true;
+}
+
+static void AppUpdateDocking(void)
+{
+    KC_Rect region = AppToRect(AppWindowLimits());
+    for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
+        GUI_Window *window = GUI_GetWindow(id);
+        KC_WindowPlacement *placement = AppPlacement(id);
+        KC_WindowRuntime *runtime = AppRuntime(id);
+        if (window == NULL || placement == NULL || runtime == NULL) continue;
+        bool front = GUI_CTX.state->z_index[0] == id;
+        bool moving = front && GUI_CTX.temp->window_current_action == EGUI_WindowAction_Moving;
+        bool resizing = front && GUI_CTX.temp->window_current_action == EGUI_WindowAction_Resizing;
+        if (moving && !runtime->moving) {
+            runtime->drag_was_docked = placement->docked;
+            snprintf(runtime->drag_slot, sizeof(runtime->drag_slot), "%s", placement->slot);
+            runtime->drag_rect = (KC_Rect){ placement->x, placement->y,
+                placement->width, placement->height };
+        }
+        bool dropped = runtime->moving && !moving;
+        bool changed = memcmp(&window->shape, &runtime->last_shape, sizeof(Rectangle)) != 0;
+        if (changed && (moving || resizing)) {
+            KC_Rect normalized = kc_layout_to_normalized(AppToRect(window->shape), region);
+            placement->docked = false;
+            placement->x = normalized.x;
+            placement->y = normalized.y;
+            placement->width = normalized.width;
+            placement->height = normalized.height;
+        }
+        if (dropped) AppDropWindow(runtime, placement, window);
+        runtime->moving = moving;
+        runtime->last_shape = window->shape;
+    }
 }
 
 static void AppCaptureWorkspace(void)
 {
     if (!APP.project_open) return;
-    memset(&APP.workspace, 0, sizeof(APP.workspace));
+    APP.workspace.version = 2;
+    APP.workspace.file_count = 0;
     APP.workspace.selected_file = APP.selected_document;
-    APP.workspace.docked = APP.docked;
     for (int i = 0; i < APP.document_count && i < KC_MAX_OPEN_FILES; i++) {
         snprintf(APP.workspace.files[APP.workspace.file_count++], KC_PATH_MAX, "%s",
             APP.documents[i].path);
     }
     for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
         GUI_Window *window = GUI_GetWindow(id);
-        if (window == NULL || APP.workspace.window_count >= 8) continue;
-        KC_WindowPlacement *saved = &APP.workspace.windows[APP.workspace.window_count++];
-        KC_WindowPlacement *source = NULL;
-        if (APP.docked) {
-            for (int i = 0; i < APP.floating_count; i++)
-                if (APP.floating[i].id == id) source = &APP.floating[i];
-        }
-        saved->id = id;
-        saved->x = source != NULL ? source->x : window->shape.x;
-        saved->y = source != NULL ? source->y : window->shape.y;
-        saved->width = source != NULL ? source->width : window->shape.width;
-        saved->height = source != NULL ? source->height : window->shape.height;
+        KC_WindowPlacement *saved = AppPlacement(id);
+        if (window == NULL || saved == NULL || saved->docked) continue;
+        KC_Rect normalized = kc_layout_to_normalized(AppToRect(window->shape),
+            AppToRect(AppWindowLimits()));
+        saved->x = normalized.x;
+        saved->y = normalized.y;
+        saved->width = normalized.width;
+        saved->height = normalized.height;
     }
     kc_workspace_save(APP.project, &APP.workspace);
 }
@@ -264,13 +434,7 @@ static bool AppOpenProject(const char *path)
     kc_workspace_load(APP.project, &loaded);
     APP.workspace = loaded;
     AppOpenMainWindows();
-    AppRestoreMainShapes();
-    APP.docked = false;
-    AppRememberFloating();
-    if (loaded.docked) {
-        APP.docked = true;
-        AppApplyDockedLayout();
-    }
+    AppPrepareWorkspaceWindows();
     for (int i = 0; i < loaded.file_count; i++) AppOpenDocument(loaded.files[i]);
     if (loaded.selected_file >= 0 && loaded.selected_file < APP.document_count)
         APP.selected_document = loaded.selected_file;
@@ -729,8 +893,8 @@ static void AppDrawToolbar(void)
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) AppRunTerminal("shell", "exec \"${SHELL:-/bin/sh}\" -l");
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL))
         AppRunTerminal("claude", "command -v claude >/dev/null && exec claude || { echo 'claude is not installed or not on PATH'; exit 127; }");
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), APP.docked ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray),
-            APP.docked ? "Float" : "Dock", NULL)) AppSetDocked(!APP.docked);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green),
+            "Dock all", NULL)) AppDockAll();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Refresh", NULL) && APP.project_open) AppRefreshExplorer();
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red),
             APP.exit_armed ? "CONFIRM EXIT" : "Exit", NULL)) {
@@ -845,10 +1009,9 @@ int main(int argc, char **argv)
         (Rectangle){ 100, 70, 720, 500 });
 
     while (!APP.exit_requested) {
-        Rectangle limits = { 0, KC_TOP_H, (float)GetScreenWidth(),
-            (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H };
+        Rectangle limits = AppWindowLimits();
         AppPoll();
-        if (APP.docked) AppApplyDockedLayout();
+        AppApplyDockedShapes();
         if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_S)) {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) AppSaveAll();
             else if (APP.selected_document >= 0) AppSaveDocument(&APP.documents[APP.selected_document]);
@@ -857,6 +1020,7 @@ int main(int argc, char **argv)
         ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Abstractica).bg_color_3);
         GUI_BeginDraw(EGUI_Cursor_Default);
             GUI_UpdateAndDrawWindows(limits);
+            AppDrawDockPreview();
             AppDrawToolbar();
         GUI_EndDraw();
         EndTextureMode();
@@ -872,6 +1036,7 @@ int main(int argc, char **argv)
                 AppDrawSplash(splash_texture, opacity);
             } else GUI_DrawCursor();
         EndDrawing();
+        AppUpdateDocking();
         rendered_frames++;
         if (rendered_frames == 1) {
             clock_gettime(CLOCK_MONOTONIC, &first_frame);

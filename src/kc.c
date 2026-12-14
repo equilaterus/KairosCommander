@@ -192,6 +192,7 @@ bool kc_workspace_load(const char *project, KC_Workspace *workspace)
 {
     char path[KC_PATH_MAX + 64], line[KC_PATH_MAX + 64];
     FILE *file;
+    bool legacy_docked = false;
     memset(workspace, 0, sizeof(*workspace));
     workspace->selected_file = -1;
     if (!kc_workspace_path(project, path, sizeof(path))) return false;
@@ -202,20 +203,31 @@ bool kc_workspace_load(const char *project, KC_Workspace *workspace)
         if (value == NULL) continue;
         *value++ = '\0';
         value = kc_trim(value);
-        if (!strcmp(kc_trim(line), "file") && workspace->file_count < KC_MAX_OPEN_FILES) {
+        if (!strcmp(kc_trim(line), "version")) {
+            workspace->version = atoi(value);
+        } else if (!strcmp(kc_trim(line), "file") && workspace->file_count < KC_MAX_OPEN_FILES) {
             snprintf(workspace->files[workspace->file_count++], KC_PATH_MAX, "%s", value);
         } else if (!strcmp(kc_trim(line), "selected")) {
             workspace->selected_file = atoi(value);
         } else if (!strcmp(kc_trim(line), "docked")) {
-            workspace->docked = atoi(value) != 0;
+            legacy_docked = atoi(value) != 0;
         } else if (!strcmp(kc_trim(line), "window") && workspace->window_count < 8) {
             KC_WindowPlacement *window = &workspace->windows[workspace->window_count];
-            if (sscanf(value, "%d,%f,%f,%f,%f", &window->id, &window->x, &window->y,
-                    &window->width, &window->height) == 5)
+            int docked;
+            if (sscanf(value, "%d,%d,%31[^,],%f,%f,%f,%f", &window->id, &docked,
+                    window->slot, &window->x, &window->y, &window->width, &window->height) == 7) {
+                window->docked = docked != 0;
                 workspace->window_count++;
+            } else if (sscanf(value, "%d,%f,%f,%f,%f", &window->id, &window->x,
+                    &window->y, &window->width, &window->height) == 5) {
+                workspace->window_count++;
+            }
         }
     }
     fclose(file);
+    if (workspace->version < 2 && legacy_docked) {
+        for (int i = 0; i < workspace->window_count; i++) workspace->windows[i].docked = true;
+    }
     return true;
 }
 
@@ -227,13 +239,13 @@ bool kc_workspace_save(const char *project, const KC_Workspace *workspace)
     snprintf(temporary, sizeof(temporary), "%s.%ld.tmp", path, (long)getpid());
     file = fopen(temporary, "w");
     if (file == NULL) return false;
-    fprintf(file, "version=1\nselected=%d\ndocked=%d\n", workspace->selected_file,
-        workspace->docked ? 1 : 0);
+    fprintf(file, "version=2\nselected=%d\n", workspace->selected_file);
     for (int i = 0; i < workspace->file_count; i++) fprintf(file, "file=%s\n", workspace->files[i]);
     for (int i = 0; i < workspace->window_count; i++) {
         const KC_WindowPlacement *window = &workspace->windows[i];
-        fprintf(file, "window=%d,%.0f,%.0f,%.0f,%.0f\n", window->id, window->x,
-            window->y, window->width, window->height);
+        fprintf(file, "window=%d,%d,%s,%.6f,%.6f,%.6f,%.6f\n", window->id,
+            window->docked ? 1 : 0, window->slot[0] != '\0' ? window->slot : "none",
+            window->x, window->y, window->width, window->height);
     }
     if (fclose(file) != 0 || rename(temporary, path) != 0) {
         unlink(temporary);

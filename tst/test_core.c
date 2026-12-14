@@ -44,14 +44,29 @@ int main(void)
     snprintf(workspace.files[0], sizeof(workspace.files[0]), "%s", path);
     workspace.file_count = 1;
     workspace.selected_file = 0;
-    workspace.windows[0] = (KC_WindowPlacement){ 2, 10, 20, 300, 200 };
+    workspace.version = 2;
+    workspace.windows[0] = (KC_WindowPlacement){ .id = 2, .x = 0.2f, .y = 0.1f,
+        .width = 0.6f, .height = 0.7f, .docked = true };
+    snprintf(workspace.windows[0].slot, sizeof(workspace.windows[0].slot), "editor");
     workspace.window_count = 1;
-    workspace.docked = true;
     assert(kc_workspace_save(root, &workspace));
     assert(kc_workspace_load(root, &loaded_workspace));
     assert(loaded_workspace.file_count == 1 && loaded_workspace.selected_file == 0);
-    assert(loaded_workspace.windows[0].width == 300);
-    assert(loaded_workspace.docked);
+    assert(loaded_workspace.windows[0].width > 0.59f);
+    assert(loaded_workspace.windows[0].docked);
+    assert(strcmp(loaded_workspace.windows[0].slot, "editor") == 0);
+
+    {
+        KC_Rect region = { 0, 40, 1000, 700 };
+        KC_Rect normalized = { 0.1f, 0.2f, 0.5f, 0.4f };
+        KC_Rect canvas = kc_layout_from_normalized(normalized, region);
+        KC_Rect roundtrip = kc_layout_to_normalized(canvas, region);
+        KC_Rect target = kc_layout_slot_target(canvas);
+        assert(roundtrip.x > 0.099f && roundtrip.x < 0.101f);
+        assert(kc_rect_contains(target, target.x + 1, target.y + 1));
+        assert(kc_layout_slot_at(region, 10, 50) == 0);
+        assert(kc_layout_slot_index("terminal") == 2);
+    }
 
     assert(kc_document_open(&document, path));
     snprintf(document.text, document.capacity, "int changed;\n");

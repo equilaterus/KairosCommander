@@ -7,6 +7,8 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include "layout.h"
+
 #define KC_PATH_MAX       4096
 #define KC_NAME_MAX       256
 #define KC_MAX_RECENTS    16
@@ -31,15 +33,17 @@ typedef struct KC_History {
 typedef struct KC_WindowPlacement {
     int id;
     float x, y, width, height;
+    bool docked;
+    char slot[KC_SLOT_NAME_MAX];
 } KC_WindowPlacement;
 
 typedef struct KC_Workspace {
+    int version;
     char files[KC_MAX_OPEN_FILES][KC_PATH_MAX];
     int file_count;
     int selected_file;
     KC_WindowPlacement windows[8];
     int window_count;
-    bool docked;
 } KC_Workspace;
 
 typedef enum KC_Language {
