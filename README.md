@@ -1,5 +1,7 @@
 # Kairos Commander
 
+![Kairos Commander](https://raw.githubusercontent.com/Broky-s-Toolkit/art/d7a5c408a4a687809a93c6fa30de0682166ada74/ai/commander.png)
+
 Kairos Commander is a lightweight Linux-first IDE for agent-assisted development,
 written in C99 with raylib and ImKairos. It embeds normal shells and Claude Code in
 the same native PTY terminal instead of implementing another coding agent.
@@ -39,4 +41,3 @@ clean = make clean
 
 See [the technical plan](docs/technical-plan.md) and
 [manual integration checklist](docs/manual-tests.md).
-

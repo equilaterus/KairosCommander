@@ -25,6 +25,8 @@
 #define KC_BOTTOM_H        34.0f
 #define KC_TERMINALS       4
 #define KC_EXPANDED        128
+#define KC_SPLASH_SECONDS  2.0
+#define KC_SPLASH_FADE     0.35
 
 typedef struct KC_App {
     char launch_directory[KC_PATH_MAX];
@@ -763,6 +765,24 @@ static double AppElapsedMilliseconds(struct timespec start, struct timespec end)
         (double)(end.tv_nsec - start.tv_nsec) / 1000000.0;
 }
 
+static void AppDrawSplash(Texture2D texture, float opacity)
+{
+    float screen_width = (float)GetScreenWidth();
+    float screen_height = (float)GetScreenHeight();
+    float scale_x = screen_width / (float)texture.width;
+    float scale_y = screen_height / (float)texture.height;
+    float scale = scale_x < scale_y ? scale_x : scale_y;
+    Rectangle destination = {
+        (screen_width - (float)texture.width * scale) * 0.5f,
+        (screen_height - (float)texture.height * scale) * 0.5f,
+        (float)texture.width * scale,
+        (float)texture.height * scale
+    };
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, opacity));
+    DrawTexturePro(texture, (Rectangle){ 0, 0, (float)texture.width, (float)texture.height },
+        destination, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, opacity));
+}
+
 static bool AppPrepareAssets(void)
 {
     char executable[KC_PATH_MAX], gui_root[KC_PATH_MAX];
@@ -783,6 +803,8 @@ static bool AppPrepareAssets(void)
 int main(int argc, char **argv)
 {
     bool assets_ready;
+    Texture2D splash_texture = { 0 };
+    double splash_started;
     struct timespec process_start, first_frame;
     int rendered_frames = 0;
     double startup_ms = 0.0;
@@ -808,6 +830,8 @@ int main(int argc, char **argv)
     InitWindow(1280, 800, "Kairos Commander");
     SetTargetFPS(60);
     HideCursor();
+    splash_texture = LoadTexture(BROKY_AI_ROOT "/commander.png");
+    splash_started = GetTime();
     GUI_STATE = GUI_MakeStateDefault((Vector2){ (float)GetMonitorWidth(0), (float)GetMonitorHeight(0) });
     GUI_SETUP = GUI_LoadSetupDefault();
     GUI_TEMP = GUI_MakeTempDefault();
@@ -840,7 +864,13 @@ int main(int argc, char **argv)
             ClearBackground(BLACK);
             DrawTextureRec(GUI_STATE.buffer.texture, FlipYRec(GetSourceRec(GUI_STATE.buffer.texture)),
                 (Vector2){ 0, 0 }, WHITE);
-            GUI_DrawCursor();
+            double splash_elapsed = GetTime() - splash_started;
+            if (IsTextureValid(splash_texture) && splash_elapsed < KC_SPLASH_SECONDS) {
+                float opacity = 1.0f;
+                if (splash_elapsed > KC_SPLASH_SECONDS - KC_SPLASH_FADE)
+                    opacity = (float)((KC_SPLASH_SECONDS - splash_elapsed) / KC_SPLASH_FADE);
+                AppDrawSplash(splash_texture, opacity);
+            } else GUI_DrawCursor();
         EndDrawing();
         rendered_frames++;
         if (rendered_frames == 1) {
@@ -859,6 +889,7 @@ int main(int argc, char **argv)
     kc_history_save(&APP.history);
     AppCloseDocuments();
     for (int i = 0; i < KC_TERMINALS; i++) kc_terminal_close(&APP.terminals[i]);
+    if (IsTextureValid(splash_texture)) UnloadTexture(splash_texture);
     GUI_UnloadSetup(&GUI_SETUP);
     GUI_UnloadState(&GUI_STATE);
     CloseWindow();
