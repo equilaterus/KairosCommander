@@ -46,10 +46,12 @@ int main(void)
     workspace.selected_file = 0;
     workspace.windows[0] = (KC_WindowPlacement){ 2, 10, 20, 300, 200 };
     workspace.window_count = 1;
+    workspace.docked = true;
     assert(kc_workspace_save(root, &workspace));
     assert(kc_workspace_load(root, &loaded_workspace));
     assert(loaded_workspace.file_count == 1 && loaded_workspace.selected_file == 0);
     assert(loaded_workspace.windows[0].width == 300);
+    assert(loaded_workspace.docked);
 
     assert(kc_document_open(&document, path));
     snprintf(document.text, document.capacity, "int changed;\n");

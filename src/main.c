@@ -51,6 +51,9 @@ typedef struct KC_App {
     int selected_terminal;
     char terminal_input[2048];
     bool raw_terminal;
+    bool docked;
+    KC_WindowPlacement floating[3];
+    int floating_count;
     bool exit_armed;
     char status[512];
     double next_file_poll;
@@ -115,7 +118,17 @@ static void AppOpenMainWindows(void)
         (Rectangle){ 0, KC_TOP_H + height * 0.68f, width, height * 0.32f });
 }
 
-static void AppTileWindows(void)
+static void AppRestoreMainShapes(void)
+{
+    for (int i = 0; i < APP.workspace.window_count; i++) {
+        KC_WindowPlacement *saved = &APP.workspace.windows[i];
+        GUI_Window *window = GUI_GetWindow(saved->id);
+        if (window != NULL && saved->width >= 320 && saved->height >= 240)
+            window->shape = (Rectangle){ saved->x, saved->y, saved->width, saved->height };
+    }
+}
+
+static void AppApplyDockedLayout(void)
 {
     float width = (float)GetScreenWidth();
     float height = (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H;
@@ -125,7 +138,40 @@ static void AppTileWindows(void)
     if (explorer != NULL) explorer->shape = (Rectangle){ 0, KC_TOP_H, width * 0.24f, height * 0.68f };
     if (editor != NULL) editor->shape = (Rectangle){ width * 0.24f, KC_TOP_H, width * 0.76f, height * 0.68f };
     if (terminal != NULL) terminal->shape = (Rectangle){ 0, KC_TOP_H + height * 0.68f, width, height * 0.32f };
-    AppStatus("Panels tiled; the saved layout remains freely movable and resizable");
+}
+
+static void AppRememberFloating(void)
+{
+    APP.floating_count = 0;
+    for (int id = KC_EXPLORER_WINDOW; id <= KC_TERMINAL_WINDOW; id++) {
+        GUI_Window *window = GUI_GetWindow(id);
+        if (window == NULL) continue;
+        KC_WindowPlacement *placement = &APP.floating[APP.floating_count++];
+        placement->id = id;
+        placement->x = window->shape.x;
+        placement->y = window->shape.y;
+        placement->width = window->shape.width;
+        placement->height = window->shape.height;
+    }
+}
+
+static void AppSetDocked(bool docked)
+{
+    if (docked == APP.docked) return;
+    if (docked) {
+        AppRememberFloating();
+        APP.docked = true;
+        AppApplyDockedLayout();
+        AppStatus("Panels docked; choose Float to restore movable geometry");
+        return;
+    }
+    APP.docked = false;
+    for (int i = 0; i < APP.floating_count; i++) {
+        GUI_Window *window = GUI_GetWindow(APP.floating[i].id);
+        if (window != NULL) window->shape = (Rectangle){ APP.floating[i].x, APP.floating[i].y,
+            APP.floating[i].width, APP.floating[i].height };
+    }
+    AppStatus("Panels floating; move and resize them freely");
 }
 
 static void AppCaptureWorkspace(void)
@@ -133,6 +179,7 @@ static void AppCaptureWorkspace(void)
     if (!APP.project_open) return;
     memset(&APP.workspace, 0, sizeof(APP.workspace));
     APP.workspace.selected_file = APP.selected_document;
+    APP.workspace.docked = APP.docked;
     for (int i = 0; i < APP.document_count && i < KC_MAX_OPEN_FILES; i++) {
         snprintf(APP.workspace.files[APP.workspace.file_count++], KC_PATH_MAX, "%s",
             APP.documents[i].path);
@@ -141,11 +188,16 @@ static void AppCaptureWorkspace(void)
         GUI_Window *window = GUI_GetWindow(id);
         if (window == NULL || APP.workspace.window_count >= 8) continue;
         KC_WindowPlacement *saved = &APP.workspace.windows[APP.workspace.window_count++];
+        KC_WindowPlacement *source = NULL;
+        if (APP.docked) {
+            for (int i = 0; i < APP.floating_count; i++)
+                if (APP.floating[i].id == id) source = &APP.floating[i];
+        }
         saved->id = id;
-        saved->x = window->shape.x;
-        saved->y = window->shape.y;
-        saved->width = window->shape.width;
-        saved->height = window->shape.height;
+        saved->x = source != NULL ? source->x : window->shape.x;
+        saved->y = source != NULL ? source->y : window->shape.y;
+        saved->width = source != NULL ? source->width : window->shape.width;
+        saved->height = source != NULL ? source->height : window->shape.height;
     }
     kc_workspace_save(APP.project, &APP.workspace);
 }
@@ -210,6 +262,13 @@ static bool AppOpenProject(const char *path)
     kc_workspace_load(APP.project, &loaded);
     APP.workspace = loaded;
     AppOpenMainWindows();
+    AppRestoreMainShapes();
+    APP.docked = false;
+    AppRememberFloating();
+    if (loaded.docked) {
+        APP.docked = true;
+        AppApplyDockedLayout();
+    }
     for (int i = 0; i < loaded.file_count; i++) AppOpenDocument(loaded.files[i]);
     if (loaded.selected_file >= 0 && loaded.selected_file < APP.document_count)
         APP.selected_document = loaded.selected_file;
@@ -668,7 +727,8 @@ static void AppDrawToolbar(void)
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) AppRunTerminal("shell", "exec \"${SHELL:-/bin/sh}\" -l");
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL))
         AppRunTerminal("claude", "command -v claude >/dev/null && exec claude || { echo 'claude is not installed or not on PATH'; exit 127; }");
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Tile", NULL)) AppTileWindows();
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), APP.docked ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray),
+            APP.docked ? "Float" : "Dock", NULL)) AppSetDocked(!APP.docked);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Refresh", NULL) && APP.project_open) AppRefreshExplorer();
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red),
             APP.exit_armed ? "CONFIRM EXIT" : "Exit", NULL)) {
@@ -764,6 +824,7 @@ int main(int argc, char **argv)
         Rectangle limits = { 0, KC_TOP_H, (float)GetScreenWidth(),
             (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H };
         AppPoll();
+        if (APP.docked) AppApplyDockedLayout();
         if ((IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) && IsKeyPressed(KEY_S)) {
             if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) AppSaveAll();
             else if (APP.selected_document >= 0) AppSaveDocument(&APP.documents[APP.selected_document]);

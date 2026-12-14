@@ -39,6 +39,7 @@ typedef struct KC_Workspace {
     int selected_file;
     KC_WindowPlacement windows[8];
     int window_count;
+    bool docked;
 } KC_Workspace;
 
 typedef enum KC_Language {
