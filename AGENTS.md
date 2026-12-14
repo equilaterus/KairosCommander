@@ -1,21 +1,31 @@
 # Kairos Commander contributor notes
 
-- Build and test with `sh run/build-linux.sh` and `sh run/test-linux.sh`.
-- The application is C99/POSIX and targets Linux first. Keep platform code in small,
-  explicit modules and do not add an Electron, webview, JavaScript, or server layer.
-- ImKairos is pinned as `lib/imkairos`. Do not edit the submodule from this project.
-  Follow its immediate-mode conventions: act inside the control's `if`, use its grid
-  for layout, and keep Begin/End contents indented.
-- Keep IDE-specific behavior in `src/`; only contribute generally reusable controls
-  upstream to ImKairos.
-- Non-GUI behavior belongs in testable modules. Add coverage in `tst/` and run the
-  complete suite after behavior changes.
-- File deletion is deliberately limited to a single file or an empty directory and
-  must be confirmed in the UI. Never recursively delete a project tree.
-- The PTY is the shared process substrate for shells, Claude Code, and project
-  commands. Preserve the inherited environment and project working directory.
-- Configuration is human-readable INI. A project never requires a proprietary
-  workspace file; `.kairos-commander.ini` is optional and only supplies commands.
-- Commit coherent increments on the checked-out development branch and never push
-  directly to `main`.
-
+- Build and test with `sh run/build-linux.sh` and `sh run/test-linux.sh`; run the
+  complete suite after every behavior change.
+- C99, Linux first, raylib and ImKairos. No Electron, webview, JavaScript or
+  server layer.
+- Same structure as ImKairos: every module is a header in `src/` with its
+  implementation under `#ifdef IMPLEMENT_ALL`, and `src/main.c` is the one
+  translation unit that includes them all. Name things as ImKairos does
+  (`KC_PascalCase` functions, `KC_Type` structs, `EKC_Enum` values), indent the
+  code between Begin and End, and use aligned declarations where it reads better.
+- ImKairos is pinned as `lib/imkairos`; do not edit the submodule from here. Use its
+  grid for layout, act inside the control's `if`, take colors from its theme for
+  chrome. Only generally reusable controls go upstream.
+- `lib/libvterm` is vendored libvterm 0.3.3 (MIT), unmodified; `run/build-libs.sh`
+  builds it. Do not edit it.
+- Modules that do not draw (`_syntax.h`, `_document.h`, `_project.h`,
+  `_explorer.h`, `_terminal.h`) have tests in `tst/` that use real files and
+  processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
+  real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
+- `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
+  screenshots and workflow checks: `gamescope --backend headless -- ...`.
+- Deleting is limited to one file or one empty directory, confirmed in the UI.
+  Never delete a project tree recursively.
+- The PTY terminal is the one process substrate for shells, Claude Code and the
+  project commands. Keep the inherited environment and the project directory.
+- Unsaved text must survive anything: keep the `unsaved/` copies working.
+- Configuration is human-readable INI outside the project. A project never needs
+  a workspace file; `.kairos-commander.ini` is optional and only holds commands.
+- Commit coherent increments on the checked-out development branch; never push
+  to `main`.

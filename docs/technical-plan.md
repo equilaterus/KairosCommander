@@ -1,0 +1,78 @@
+# Technical plan
+
+Kairos Commander, December 2026. ImKairos pinned at `b03d627`.
+
+## What ImKairos gives, and what the IDE adds
+
+ImKairos provides overlapping windows (move, resize, minimize, maximize, z-order),
+the grid, buttons, text inputs, tabs, overlays and a focus model, all immediate
+mode, drawn into one render texture. It has no docking, no code editor and no
+terminal (backlog items), so the IDE adds them on top of its public API and its
+focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
+
+- **Docking** (`_ui_desk.h`): the three main windows are put in computed slots
+  every frame; dragging a title undocks, a drop box redocks, the gaps are
+  splitters. Layout is a fraction of the screen, saved per project.
+- **Editor** (`_document.h`, `_syntax.h`, `_ui_editor.h`): one UTF-8 buffer with a
+  line index, operation-based undo (typing grouped by second), a per-line
+  highlighter with the state carried between lines. Tree-sitter is not needed for
+  six languages: it would add a library and a generated grammar per language.
+- **Text** (`_ui_text.h`): Unifont, ImKairos's own font, loaded with about 4,000
+  glyphs (box drawing, blocks, braille, dingbats) and drawn in cells at whole
+  scales, with a codepoint index instead of raylib's linear glyph search.
+
+## Terminal
+
+`_terminal.h` runs every process on `forkpty(3)` and emulates the terminal with
+libvterm 0.3.3: cursor addressing, alternate screen, 256 and true colors,
+scrollback with reflow, mouse modes, bracketed paste. Reads and writes never
+block: output is read with a per-frame budget, input waits in an outbox until the
+PTY takes it. Stop sends SIGTERM to the process group, then SIGKILL after two
+seconds, so children (a game started by `make run`) go too. libvterm is vendored
+because its development package is not installed by default; it is about 6,000
+lines of C99 and builds in a second.
+
+## Claude Code
+
+The three integrations in the brief were compared:
+
+1. **Interactive CLI on a PTY** (chosen). Claude Code runs exactly as in any
+   terminal, in the project directory with the user's environment: existing login
+   and subscription, `CLAUDE.md`, skills, MCP servers, hooks, subagents,
+   permission prompts, `--continue` / `--resume` and `/voice` all stay Claude
+   Code's own. Verified: v2.1.346 starts in the embedded terminal, shows the
+   account and model, and exits cleanly (screenshots in a headless gamescope).
+2. **ACP via claude-agent-acp**: needs Node.js and a second protocol client, and
+   the IDE would have to rebuild the chat, permission and session UI. More code,
+   less faithful.
+3. **Streaming JSON** (`claude -p --input-format stream-json --output-format
+   stream-json`): print mode, meant for automation; again the IDE would own the
+   conversation UI.
+
+No private API is used; nothing reads or stores credentials.
+
+**Voice dictation**: `/voice` records from the microphone itself (no terminal
+involvement) and is activated from the keyboard; holding Space in the embedded
+terminal sends repeated spaces exactly as a terminal emulator does. It needs a
+person with a microphone to confirm: see [manual-tests.md](manual-tests.md).
+
+## Files changed by Claude Code
+
+Open documents are checked every half second (mtime and size, then content hash).
+A clean document reloads as an undoable edit; a dirty one gets a conflict banner
+(Reload disk, also undoable, or Keep mine). The explorer rescans the expanded
+directories every second.
+
+## Storage
+
+Outside the project, in `$XDG_CONFIG_HOME/kairos-commander`: `settings.ini`,
+`history.ini`, `workspaces/<hash>.ini` and `unsaved/<hash>.txt` (unsaved text,
+kept every two seconds). In the project, only the optional
+`.kairos-commander.ini` with the commands.
+
+## Tests
+
+`tst/` holds tests for the modules that do not draw, with real files and real
+processes, and `tst/test_gui.c`, which runs the whole IDE in a real raylib window
+(headless in gamescope) with scripted mouse and keyboard: explorer, editor,
+clipboard, saving, a real shell, Ctrl+C, build and test commands, docking.
