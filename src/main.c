@@ -17,7 +17,6 @@
 
 #include "_script.h"
 
-#define KC_SPLASH_S     1.6
 #define KC_IDLE_S       1.5     // Without input or output this long, draw fewer frames
 #define KC_FPS          60
 #define KC_IDLE_FPS     15
@@ -41,19 +40,6 @@ static bool KC_InputActivity(void)
     for (int key = KEY_SPACE; key <= KEY_KB_MENU; key++)
         if (IsKeyDown(key)) return true;
     return false;
-}
-
-static void KC_DrawSplash(double elapsed)
-{
-    if (!IsTextureValid(APP.splash) || elapsed > KC_SPLASH_S) return;
-    float opacity = elapsed > KC_SPLASH_S - 0.4 ? (float)((KC_SPLASH_S - elapsed) / 0.4) : 1.0f;
-    float width = (float)GetScreenWidth(), height = (float)GetScreenHeight();
-    float scale = fminf(width / APP.splash.width, height / APP.splash.height);
-    Rectangle dest = { (width - APP.splash.width * scale) / 2, (height - APP.splash.height * scale) / 2,
-                       APP.splash.width * scale, APP.splash.height * scale };
-    DrawRectangle(0, 0, (int)width, (int)height, Fade(BLACK, opacity));
-    DrawTexturePro(APP.splash, (Rectangle){ 0, 0, (float)APP.splash.width, (float)APP.splash.height },
-        dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
 static void KC_SaveWindowSettings(void)
@@ -122,26 +108,9 @@ int main(int argc, char **argv)
         SetTargetFPS(now - APP.last_activity < KC_IDLE_S ? KC_FPS : KC_IDLE_FPS);
         KC_AppPoll(now);
         KC_ScriptStep(now);
-        KC_DeskShortcuts();
         // Closing the window keeps unsaved text for the next time
         if (WindowShouldClose()) APP.quit = true;
-
-        KC_DeskBeforeWindows();
-        BeginTextureMode(KC_GUI_STATE.buffer);
-            ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_0);
-            GUI_BeginDraw(EGUI_Cursor_Default);
-                GUI_UpdateAndDrawWindows(APP.limits);
-                KC_DeskAfterWindows();
-                KC_DeskBars();
-            GUI_EndDraw();
-        EndTextureMode();
-        BeginDrawing();
-            ClearBackground(BLACK);
-            DrawTextureRec(KC_GUI_STATE.buffer.texture, FlipYRec(GetSourceRec(KC_GUI_STATE.buffer.texture)),
-                (Vector2){ 0, 0 }, WHITE);
-            KC_DrawSplash(GetTime() - APP.started);
-            GUI_DrawCursor();
-        EndDrawing();
+        KC_DeskFrame(&KC_GUI_STATE);
 
         frames++;
         if (frames == 1) fprintf(stderr, "KC_METRICS first_frame_ms=%.1f\n", KC_Milliseconds(process_start));

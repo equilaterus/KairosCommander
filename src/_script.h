@@ -11,6 +11,8 @@
 //   save              the selected document
 //   shell | claude [args]
 //   line text         text and Enter to the selected terminal
+//   tab title         select the first terminal with that title
+//   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
 #include "_ui_desk.h"
@@ -65,6 +67,13 @@ static void KC_ScriptRun(char *command)
         KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
     }
     else if (strcmp(command, "key") == 0)       KC_ScriptKey(argument);
+    else if (strcmp(command, "tab") == 0) {
+        for (int i = 0; i < APP.term_count; i++)
+            if (strcmp(APP.terms[APP.term_order[i]].title, argument) == 0) { APP.term_selected = i; break; }
+    }
+    else if (strcmp(command, "sh") == 0) {
+        if (system(argument) != 0) fprintf(stderr, "KC_SCRIPT sh failed\n");
+    }
     else if (strcmp(command, "build") == 0)     KC_AppRunCommand(EKC_Cmd_Build);
     else if (strcmp(command, "run") == 0)       KC_AppRunCommand(EKC_Cmd_Run);
     else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);

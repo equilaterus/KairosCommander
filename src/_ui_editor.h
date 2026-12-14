@@ -68,7 +68,20 @@ static void KC_EditorKeys(KC_Document *doc, int page_lines)
 {
     bool ctrl = KC_CtrlDown(), shift = KC_ShiftDown();
     double now = GetTime();
-    bool moved = true;
+    bool moved = true, typed = false;
+
+    // Typed text first: within one frame it usually came before Enter
+    // (AltGr may come with Ctrl)
+    int codepoint;
+    while ((codepoint = GetCharPressed()) > 0) {
+        if (ctrl && !IsKeyDown(KEY_RIGHT_ALT)) continue;
+        int length = 0;
+        const char *utf8 = CodepointToUTF8(codepoint, &length);
+        char text[8] = { 0 };
+        memcpy(text, utf8, (size_t)length);
+        KC_DocInsert(doc, text, now);
+        typed = true;
+    }
 
     if (ctrl && IsKeyPressed(KEY_A))                    KC_DocSelectAll(doc);
     else if (ctrl && IsKeyPressed(KEY_C)) {
@@ -131,18 +144,7 @@ static void KC_EditorKeys(KC_Document *doc, int page_lines)
     }
     else moved = false;
 
-    // Typed text (AltGr may come with Ctrl)
-    int codepoint;
-    while ((codepoint = GetCharPressed()) > 0) {
-        if (ctrl && !IsKeyDown(KEY_RIGHT_ALT)) continue;
-        int length = 0;
-        const char *utf8 = CodepointToUTF8(codepoint, &length);
-        char text[8] = { 0 };
-        memcpy(text, utf8, (size_t)length);
-        KC_DocInsert(doc, text, now);
-        moved = true;
-    }
-    if (moved) {
+    if (moved || typed) {
         APP.editor_ensure_visible   = true;
         APP.editor_blink            = now;
     }
@@ -238,6 +240,7 @@ static void KC_EditorArea(int index, Rectangle area)
     float content_h = (doc->line_count + 2) * ch;
     float content_w = (KC_EditorMaxColumns(index) + 8) * cw;
     Vector2 mouse   = GUI_CTX.temp->cursor_current;
+    APP.shape_text  = text;
 
     if (APP.editor_focus_request) {
         GUI_CTX.temp->control_focus_ptr = KC_EDITOR_FOCUS;

@@ -96,6 +96,14 @@ static void KC_TerminalKeys(KC_Terminal *term, int slot, int page)
     if (shift && KC_KeyRepeat(KEY_PAGE_UP))     { APP.term_view[slot] += page; return; }
     if (shift && KC_KeyRepeat(KEY_PAGE_DOWN))   { APP.term_view[slot] -= page; return; }
 
+    // Typed text first: within one frame it usually came before Enter
+    int codepoint;
+    while ((codepoint = GetCharPressed()) > 0) {
+        if (ctrl && !IsKeyDown(KEY_RIGHT_ALT)) continue;    // Sent below from the key
+        if (KC_AltDown() && !ctrl && codepoint < 128 && isalpha(codepoint)) continue;
+        KC_TermChar(term, (uint32_t)codepoint, VTERM_MOD_NONE);
+        typed = true;
+    }
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (!KC_KeyRepeat(keys[i].key)) continue;
         KC_TermKey(term, keys[i].vterm, mod);
@@ -121,13 +129,6 @@ static void KC_TerminalKeys(KC_Terminal *term, int slot, int page)
             typed = true;
         }
     }
-    int codepoint;
-    while ((codepoint = GetCharPressed()) > 0) {
-        if (ctrl && !IsKeyDown(KEY_RIGHT_ALT)) continue;    // Sent above from the key
-        if (KC_AltDown() && !ctrl && codepoint < 128 && isalpha(codepoint)) continue;
-        KC_TermChar(term, (uint32_t)codepoint, VTERM_MOD_NONE);
-        typed = true;
-    }
     if (typed) {
         APP.term_view[slot]     = 0;
         APP.term_has_selection  = false;
@@ -148,6 +149,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
     rows = term->rows;
     cols = term->cols;
     Vector2 mouse = GUI_CTX.temp->cursor_current;
+    APP.shape_screen = screen;
 
     // Keep the view on the same lines while new ones arrive
     if (APP.term_view[slot] > 0) APP.term_view[slot] += term->sb_count - APP.term_sb_seen[slot];

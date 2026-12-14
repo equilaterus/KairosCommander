@@ -22,6 +22,7 @@ void    KC_DeskBeforeWindows(void);
 void    KC_DeskAfterWindows(void);
 void    KC_DeskBars(void);
 void    KC_DeskShortcuts(void);
+void    KC_DeskFrame(GUI_State *state);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -356,6 +357,45 @@ void KC_DeskBars(void)
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), TextFormat("%ld MiB", KC_DeskMemoryKiB() / 1024));
 }
 // < BARS
+
+// > FRAME
+#define KC_SPLASH_S     1.6
+
+static void KC_DeskSplash(double elapsed)
+{
+    if (!IsTextureValid(APP.splash) || elapsed > KC_SPLASH_S) return;
+    float opacity = elapsed > KC_SPLASH_S - 0.4 ? (float)((KC_SPLASH_S - elapsed) / 0.4) : 1.0f;
+    float width = (float)GetScreenWidth(), height = (float)GetScreenHeight();
+    float scale = fminf(width / APP.splash.width, height / APP.splash.height);
+    Rectangle dest = { (width - APP.splash.width * scale) / 2, (height - APP.splash.height * scale) / 2,
+                       APP.splash.width * scale, APP.splash.height * scale };
+    DrawRectangle(0, 0, (int)width, (int)height, Fade(BLACK, opacity));
+    DrawTexturePro(APP.splash, (Rectangle){ 0, 0, (float)APP.splash.width, (float)APP.splash.height },
+        dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
+}
+
+// One frame of the IDE: shortcuts, windows, bars, then the GUI buffer on
+// screen with the splash and the cursor
+void KC_DeskFrame(GUI_State *state)
+{
+    KC_DeskShortcuts();
+    KC_DeskBeforeWindows();
+    BeginTextureMode(state->buffer);
+        ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_0);
+        GUI_BeginDraw(EGUI_Cursor_Default);
+            GUI_UpdateAndDrawWindows(APP.limits);
+            KC_DeskAfterWindows();
+            KC_DeskBars();
+        GUI_EndDraw();
+    EndTextureMode();
+    BeginDrawing();
+        ClearBackground(BLACK);
+        DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);
+        KC_DeskSplash(GetTime() - APP.started);
+        GUI_DrawCursor();
+    EndDrawing();
+}
+// < FRAME
 
 // > SHORTCUTS
 // F-keys and Ctrl+` always; the other shortcuts only when the keyboard is

@@ -132,6 +132,7 @@ static void KC_ExplorerTree(Rectangle area)
     KC_Explorer *explorer = &APP.explorer;
     Vector2 mouse = GUI_CTX.temp->cursor_current;
     float content = (explorer->count + 1) * rh;
+    APP.shape_tree = area;
 
     // Scroll to the selected row when asked (opening a file reveals it)
     if (APP.explorer_reveal) {

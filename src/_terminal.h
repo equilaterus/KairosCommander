@@ -280,6 +280,19 @@ bool KC_TermInit(KC_Terminal *term, int rows, int cols)
     vterm_screen_enable_altscreen(term->screen, 1);
     vterm_screen_enable_reflow(term->screen, true);
     vterm_screen_reset(term->screen, 1);
+    // The 16 ANSI colors, readable on a dark background (libvterm's blue is not)
+    static const uint8_t palette[16][3] = {
+        {  20,  20,  20 }, { 205,  49,  49 }, {  13, 188, 121 }, { 229, 229,  16 },
+        {  36, 114, 200 }, { 188,  63, 188 }, {  17, 168, 205 }, { 204, 204, 204 },
+        { 102, 102, 102 }, { 241,  76,  76 }, {  35, 209, 139 }, { 245, 245,  67 },
+        {  59, 142, 234 }, { 214, 112, 214 }, {  41, 184, 219 }, { 229, 229, 229 },
+    };
+    VTermState *state = vterm_obtain_state(term->vt);
+    for (int i = 0; i < 16; i++) {
+        VTermColor color;
+        vterm_color_rgb(&color, palette[i][0], palette[i][1], palette[i][2]);
+        vterm_state_set_palette_color(state, i, &color);
+    }
     return true;
 }
 

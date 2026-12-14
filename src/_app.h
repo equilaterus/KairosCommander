@@ -123,6 +123,8 @@ typedef struct {
     float           drag_offset;
     int             moving_window;                  // Floating main window being moved (id), 0 if none
     Rectangle       limits;
+    // Where the tree, the editor text and the terminal screen were drawn
+    Rectangle       shape_tree, shape_text, shape_screen;
     // Text, status
     KC_Mono         mono;
     char            status[512];
