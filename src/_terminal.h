@@ -1,0 +1,543 @@
+#pragma once
+// > MODULE: TERMINAL
+// A process on a Linux pseudoterminal, emulated with libvterm. The shell,
+// Claude Code and the project commands all run on it.
+//
+//  1. KC_TermInit, then KC_TermSpawn / KC_TermSpawnShell / KC_TermSpawnCommand
+//  2. KC_TermPoll every frame: reads its output (never blocks), reaps it
+//  3. KC_TermKey / KC_TermChar / KC_TermPaste send what the user types
+//  4. KC_TermGetCell reads the screen (rows >= 0) and the scrollback (rows < 0)
+//  5. KC_TermClose ends the process and frees everything
+#ifndef IDE_SYNTAX_HL
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <pty.h>
+ #include <signal.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <time.h>
+ #include <unistd.h>
+ #include "vterm.h"
+#endif
+
+#define KC_TERM_SCROLLBACK  5000
+#define KC_TERM_TITLE_MAX   64
+#define KC_TERM_PATH_MAX    4096
+
+// Cell attributes (KC_TermCell.attr)
+#define KC_TERM_BOLD        0x01
+#define KC_TERM_UNDERLINE   0x02
+#define KC_TERM_ITALIC      0x04
+#define KC_TERM_REVERSE     0x08
+#define KC_TERM_WIDE        0x10    // First half of a double-width character
+#define KC_TERM_DEFAULT_FG  0x20
+#define KC_TERM_DEFAULT_BG  0x40
+#define KC_TERM_CONTINUED   0xFFFFFFFFu     // .ch of the second half of a wide character
+
+// > TYPES
+typedef struct {
+    uint32_t        ch;             // Codepoint, 0 for an empty cell
+    uint8_t         fg[3];
+    uint8_t         bg[3];
+    uint8_t         attr;
+} KC_TermCell;
+
+typedef struct {
+    int             cols;
+    KC_TermCell     cells[];
+} KC_TermLine;
+
+typedef struct {
+    VTerm           *vt;
+    VTermScreen     *screen;
+    int             rows, cols;
+    // Process
+    int             fd;             // PTY master, -1 when closed
+    pid_t           pid;            // Also the process group, -1 when none
+    bool            running;
+    int             exit_status;    // Exit code, 128 + signal, -1 while running
+    double          stop_time;      // When KC_TermStop sent SIGTERM (seconds), 0 if not
+    char            *out;           // Bytes for the process that the PTY did not take yet
+    size_t          out_length, out_capacity;
+    // Screen state from libvterm
+    bool            cursor_visible;
+    bool            alt_screen;
+    int             mouse_mode;     // VTERM_PROP_MOUSE_*: the program wants the mouse
+    // Scrollback ring, oldest first
+    KC_TermLine     *scrollback[KC_TERM_SCROLLBACK];
+    int             sb_start;
+    int             sb_count;
+    // Counts the bytes read: the view follows new output when it changes
+    uint64_t        output_bytes;
+    char            title[KC_TERM_TITLE_MAX];
+    char            cwd[KC_TERM_PATH_MAX];
+} KC_Terminal;
+
+// > INDEX
+bool    KC_TermInit(KC_Terminal *term, int rows, int cols);
+bool    KC_TermSpawn(KC_Terminal *term, const char *title, const char *cwd, char *const argv[]);
+bool    KC_TermSpawnShell(KC_Terminal *term, const char *cwd);
+bool    KC_TermSpawnCommand(KC_Terminal *term, const char *title, const char *cwd, const char *command);
+void    KC_TermPoll(KC_Terminal *term, double now);
+void    KC_TermResize(KC_Terminal *term, int rows, int cols);
+void    KC_TermStop(KC_Terminal *term, double now);
+void    KC_TermClose(KC_Terminal *term);
+// Input
+void    KC_TermKey(KC_Terminal *term, VTermKey key, VTermModifier mod);
+void    KC_TermChar(KC_Terminal *term, uint32_t codepoint, VTermModifier mod);
+void    KC_TermPaste(KC_Terminal *term, const char *text);
+void    KC_TermMouse(KC_Terminal *term, int row, int col, int button, bool pressed, VTermModifier mod);
+// Output
+bool    KC_TermGetCell(const KC_Terminal *term, int row, int col, KC_TermCell *cell);
+void    KC_TermCursor(const KC_Terminal *term, int *row, int *col);
+size_t  KC_TermText(const KC_Terminal *term, int row0, int col0, int row1, int col1, char *out, size_t cap);
+// Writes text into the screen as if the process had printed it (status lines)
+void    KC_TermEcho(KC_Terminal *term, const char *text);
+
+// > IMPLEMENTATION
+#ifdef IMPLEMENT_ALL
+
+// Bytes read from the process in one KC_TermPoll: a flood of output does not
+// freeze the frame, the rest is read next frame
+#define KC_TERM_READ_BUDGET (256 * 1024)
+// Seconds between SIGTERM and SIGKILL in KC_TermStop
+#define KC_TERM_KILL_AFTER  2.0
+
+// > OUTBOX
+// What the terminal sends to the process (keys, paste, replies to queries)
+// waits in the outbox until the PTY takes it: writing never blocks the GUI.
+static void KC_TermQueue(KC_Terminal *term, const char *bytes, size_t length)
+{
+    if (length == 0) return;
+    if (term->out_length + length > term->out_capacity) {
+        size_t capacity = term->out_capacity ? term->out_capacity : 1024;
+        while (capacity < term->out_length + length) capacity *= 2;
+        char *grown = realloc(term->out, capacity);
+        if (grown == NULL) return;
+        term->out           = grown;
+        term->out_capacity  = capacity;
+    }
+    memcpy(term->out + term->out_length, bytes, length);
+    term->out_length += length;
+}
+
+static void KC_TermFlush(KC_Terminal *term)
+{
+    if (term->out_length == 0) return;
+    if (term->fd < 0) { term->out_length = 0; return; }
+    ssize_t written = write(term->fd, term->out, term->out_length);
+    if (written > 0) {
+        memmove(term->out, term->out + written, term->out_length - (size_t)written);
+        term->out_length -= (size_t)written;
+    } else if (written < 0 && errno != EAGAIN && errno != EINTR) {
+        term->out_length = 0;
+    }
+}
+
+static void KC_TermOutput(const char *bytes, size_t length, void *user)
+{
+    KC_TermQueue(user, bytes, length);
+}
+// < OUTBOX
+
+// > CELLS
+static KC_TermCell KC_TermConvertCell(const VTermScreen *screen, const VTermScreenCell *source)
+{
+    KC_TermCell cell = { 0 };
+    VTermColor fg = source->fg, bg = source->bg;
+    cell.ch = source->chars[0];
+    if (source->attrs.bold)         cell.attr |= KC_TERM_BOLD;
+    if (source->attrs.underline)    cell.attr |= KC_TERM_UNDERLINE;
+    if (source->attrs.italic)       cell.attr |= KC_TERM_ITALIC;
+    if (source->attrs.reverse)      cell.attr |= KC_TERM_REVERSE;
+    if (source->width == 2)         cell.attr |= KC_TERM_WIDE;
+    if (VTERM_COLOR_IS_DEFAULT_FG(&fg)) cell.attr |= KC_TERM_DEFAULT_FG;
+    if (VTERM_COLOR_IS_DEFAULT_BG(&bg)) cell.attr |= KC_TERM_DEFAULT_BG;
+    vterm_screen_convert_color_to_rgb(screen, &fg);
+    vterm_screen_convert_color_to_rgb(screen, &bg);
+    cell.fg[0] = fg.rgb.red; cell.fg[1] = fg.rgb.green; cell.fg[2] = fg.rgb.blue;
+    cell.bg[0] = bg.rgb.red; cell.bg[1] = bg.rgb.green; cell.bg[2] = bg.rgb.blue;
+    return cell;
+}
+
+static const KC_TermLine *KC_TermScrollbackLine(const KC_Terminal *term, int index)
+{
+    if (index < 0 || index >= term->sb_count) return NULL;
+    return term->scrollback[(term->sb_start + index) % KC_TERM_SCROLLBACK];
+}
+// < CELLS
+
+// > LIBVTERM CALLBACKS
+static int KC_TermPushLine(int cols, const VTermScreenCell *cells, void *user)
+{
+    KC_Terminal *term = user;
+    int used = cols;
+    // Trailing empty cells are not kept
+    while (used > 0 && cells[used - 1].chars[0] == 0 && VTERM_COLOR_IS_DEFAULT_BG(&cells[used - 1].bg))
+        used--;
+    KC_TermLine *line = malloc(sizeof(KC_TermLine) + (size_t)used * sizeof(KC_TermCell));
+    if (line == NULL) return 0;
+    line->cols = used;
+    for (int i = 0; i < used; i++)
+        line->cells[i] = KC_TermConvertCell(term->screen, &cells[i]);
+
+    if (term->sb_count == KC_TERM_SCROLLBACK) {
+        free(term->scrollback[term->sb_start]);
+        term->scrollback[term->sb_start] = line;
+        term->sb_start = (term->sb_start + 1) % KC_TERM_SCROLLBACK;
+    } else {
+        term->scrollback[(term->sb_start + term->sb_count) % KC_TERM_SCROLLBACK] = line;
+        term->sb_count++;
+    }
+    return 1;
+}
+
+static int KC_TermPopLine(int cols, VTermScreenCell *cells, void *user)
+{
+    KC_Terminal *term = user;
+    if (term->sb_count == 0) return 0;
+    int index           = (term->sb_start + term->sb_count - 1) % KC_TERM_SCROLLBACK;
+    KC_TermLine *line   = term->scrollback[index];
+    VTermColor default_fg, default_bg;
+    vterm_state_get_default_colors(vterm_obtain_state(term->vt), &default_fg, &default_bg);
+    for (int i = 0; i < cols; i++) {
+        VTermScreenCell *cell = &cells[i];
+        memset(cell, 0, sizeof(*cell));
+        cell->width = 1;
+        cell->fg    = default_fg;
+        cell->bg    = default_bg;
+        if (i >= line->cols) continue;
+        KC_TermCell source = line->cells[i];
+        cell->chars[0]          = source.ch == KC_TERM_CONTINUED ? (uint32_t)-1 : source.ch;
+        cell->width             = (source.attr & KC_TERM_WIDE) ? 2 : 1;
+        cell->attrs.bold        = (source.attr & KC_TERM_BOLD) != 0;
+        cell->attrs.underline   = (source.attr & KC_TERM_UNDERLINE) != 0;
+        cell->attrs.italic      = (source.attr & KC_TERM_ITALIC) != 0;
+        cell->attrs.reverse     = (source.attr & KC_TERM_REVERSE) != 0;
+        if (!(source.attr & KC_TERM_DEFAULT_FG)) vterm_color_rgb(&cell->fg, source.fg[0], source.fg[1], source.fg[2]);
+        if (!(source.attr & KC_TERM_DEFAULT_BG)) vterm_color_rgb(&cell->bg, source.bg[0], source.bg[1], source.bg[2]);
+    }
+    free(line);
+    term->scrollback[index] = NULL;
+    term->sb_count--;
+    return 1;
+}
+
+static int KC_TermClearScrollback(void *user)
+{
+    KC_Terminal *term = user;
+    for (int i = 0; i < term->sb_count; i++) {
+        int index = (term->sb_start + i) % KC_TERM_SCROLLBACK;
+        free(term->scrollback[index]);
+        term->scrollback[index] = NULL;
+    }
+    term->sb_start = 0;
+    term->sb_count = 0;
+    return 1;
+}
+
+static int KC_TermSetProp(VTermProp prop, VTermValue *value, void *user)
+{
+    KC_Terminal *term = user;
+    switch (prop) {
+    case VTERM_PROP_CURSORVISIBLE:  term->cursor_visible = value->boolean; break;
+    case VTERM_PROP_ALTSCREEN:      term->alt_screen = value->boolean; break;
+    case VTERM_PROP_MOUSE:          term->mouse_mode = value->number; break;
+    default: break;
+    }
+    return 1;
+}
+
+static const VTermScreenCallbacks KC_TERM_CALLBACKS = {
+    .settermprop    = KC_TermSetProp,
+    .sb_pushline    = KC_TermPushLine,
+    .sb_popline     = KC_TermPopLine,
+    .sb_clear       = KC_TermClearScrollback,
+};
+// < LIBVTERM CALLBACKS
+
+// > LIFECYCLE
+bool KC_TermInit(KC_Terminal *term, int rows, int cols)
+{
+    memset(term, 0, sizeof(*term));
+    term->fd            = -1;
+    term->pid           = -1;
+    term->exit_status   = -1;
+    term->rows          = rows < 2 ? 2 : rows;
+    term->cols          = cols < 10 ? 10 : cols;
+    term->cursor_visible = true;
+    term->vt = vterm_new(term->rows, term->cols);
+    if (term->vt == NULL) return false;
+    vterm_set_utf8(term->vt, 1);
+    vterm_output_set_callback(term->vt, KC_TermOutput, term);
+    term->screen = vterm_obtain_screen(term->vt);
+    vterm_screen_set_callbacks(term->screen, &KC_TERM_CALLBACKS, term);
+    vterm_screen_enable_altscreen(term->screen, 1);
+    vterm_screen_enable_reflow(term->screen, true);
+    vterm_screen_reset(term->screen, 1);
+    return true;
+}
+
+bool KC_TermSpawn(KC_Terminal *term, const char *title, const char *cwd, char *const argv[])
+{
+    if (term->vt == NULL || term->running || term->fd >= 0 || argv == NULL || argv[0] == NULL)
+        return false;
+    struct winsize size = { .ws_row = (unsigned short)term->rows, .ws_col = (unsigned short)term->cols };
+    int fd      = -1;
+    pid_t pid   = forkpty(&fd, NULL, NULL, &size);
+    if (pid < 0) return false;
+    if (pid == 0) {
+        // The child: the environment is inherited (login, PATH, Claude's
+        // configuration), only the terminal type is set
+        if (chdir(cwd) != 0) {
+            dprintf(STDERR_FILENO, "Cannot enter %s: %s\r\n", cwd, strerror(errno));
+            _exit(126);
+        }
+        setenv("TERM", "xterm-256color", 1);
+        setenv("COLORTERM", "truecolor", 1);
+        setenv("TERM_PROGRAM", "KairosCommander", 1);
+        signal(SIGPIPE, SIG_DFL);
+        execvp(argv[0], argv);
+        dprintf(STDERR_FILENO, "Cannot start %s: %s\r\n", argv[0], strerror(errno));
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    term->fd            = fd;
+    term->pid           = pid;
+    term->running       = true;
+    term->exit_status   = -1;
+    term->stop_time     = 0;
+    snprintf(term->title, sizeof(term->title), "%s", title);
+    snprintf(term->cwd, sizeof(term->cwd), "%s", cwd);
+    return true;
+}
+
+bool KC_TermSpawnShell(KC_Terminal *term, const char *cwd)
+{
+    const char *shell = getenv("SHELL");
+    if (shell == NULL || shell[0] == '\0') shell = "/bin/sh";
+    const char *name = strrchr(shell, '/');
+    char *argv[] = { (char *)shell, NULL };
+    return KC_TermSpawn(term, name ? name + 1 : shell, cwd, argv);
+}
+
+bool KC_TermSpawnCommand(KC_Terminal *term, const char *title, const char *cwd, const char *command)
+{
+    char *argv[] = { "/bin/sh", "-c", (char *)command, NULL };
+    return KC_TermSpawn(term, title, cwd, argv);
+}
+
+static void KC_TermRead(KC_Terminal *term)
+{
+    char buffer[16384];
+    size_t total = 0;
+    while (term->fd >= 0 && total < KC_TERM_READ_BUDGET) {
+        ssize_t count = read(term->fd, buffer, sizeof(buffer));
+        if (count > 0) {
+            vterm_input_write(term->vt, buffer, (size_t)count);
+            term->output_bytes += (uint64_t)count;
+            total += (size_t)count;
+            continue;
+        }
+        if (count < 0 && (errno == EAGAIN || errno == EINTR)) break;
+        // EOF or EIO: nothing holds the other side any more
+        close(term->fd);
+        term->fd = -1;
+    }
+}
+
+void KC_TermPoll(KC_Terminal *term, double now)
+{
+    if (term->vt == NULL) return;
+    KC_TermFlush(term);
+    KC_TermRead(term);
+    KC_TermFlush(term);     // Replies to what the process asked (cursor position...)
+    if (!term->running) return;
+
+    int status;
+    if (waitpid(term->pid, &status, WNOHANG) == term->pid) {
+        KC_TermRead(term);
+        term->running       = false;
+        term->exit_status   = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        char line[64];
+        snprintf(line, sizeof(line), "\r\n\033[7m[exit %d]\033[0m\r\n", term->exit_status);
+        KC_TermEcho(term, line);
+        return;
+    }
+    if (term->stop_time > 0 && now - term->stop_time > KC_TERM_KILL_AFTER)
+        kill(-term->pid, SIGKILL);
+}
+
+void KC_TermResize(KC_Terminal *term, int rows, int cols)
+{
+    if (rows < 2) rows = 2;
+    if (cols < 10) cols = 10;
+    if (term->vt == NULL || (rows == term->rows && cols == term->cols)) return;
+    term->rows = rows;
+    term->cols = cols;
+    vterm_set_size(term->vt, rows, cols);
+    if (term->fd >= 0) {
+        struct winsize size = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols };
+        ioctl(term->fd, TIOCSWINSZ, &size);
+    }
+}
+
+// The process group gets SIGTERM, then SIGKILL if it is still running
+// KC_TERM_KILL_AFTER seconds later (KC_TermPoll)
+void KC_TermStop(KC_Terminal *term, double now)
+{
+    if (!term->running) return;
+    if (kill(-term->pid, SIGTERM) != 0) kill(term->pid, SIGTERM);
+    if (term->stop_time == 0) term->stop_time = now;
+}
+
+void KC_TermClose(KC_Terminal *term)
+{
+    if (term->running) {
+        kill(-term->pid, SIGHUP);
+        kill(-term->pid, SIGTERM);
+        int status;
+        for (int i = 0; i < 30 && waitpid(term->pid, &status, WNOHANG) == 0; i++) {
+            struct timespec wait = { 0, 10 * 1000 * 1000 };
+            nanosleep(&wait, NULL);
+            if (i == 29) {
+                kill(-term->pid, SIGKILL);
+                waitpid(term->pid, &status, 0);
+            }
+        }
+        term->running = false;
+    }
+    if (term->fd >= 0) close(term->fd);
+    term->fd = -1;
+    if (term->vt != NULL) {
+        KC_TermClearScrollback(term);
+        vterm_free(term->vt);
+    }
+    term->vt        = NULL;
+    term->screen    = NULL;
+    free(term->out);
+    term->out           = NULL;
+    term->out_length    = 0;
+    term->out_capacity  = 0;
+}
+// < LIFECYCLE
+
+// > INPUT
+void KC_TermKey(KC_Terminal *term, VTermKey key, VTermModifier mod)
+{
+    if (term->vt == NULL) return;
+    vterm_keyboard_key(term->vt, key, mod);
+    KC_TermFlush(term);
+}
+
+void KC_TermChar(KC_Terminal *term, uint32_t codepoint, VTermModifier mod)
+{
+    if (term->vt == NULL) return;
+    vterm_keyboard_unichar(term->vt, codepoint, mod);
+    KC_TermFlush(term);
+}
+
+// Bracketed when the program asked for it; new lines are sent as Enter
+void KC_TermPaste(KC_Terminal *term, const char *text)
+{
+    if (term->vt == NULL || text == NULL) return;
+    vterm_keyboard_start_paste(term->vt);
+    for (const char *c = text; *c != '\0'; c++) {
+        if (*c == '\r' && c[1] == '\n') continue;
+        KC_TermQueue(term, *c == '\n' ? "\r" : c, 1);
+    }
+    vterm_keyboard_end_paste(term->vt);
+    KC_TermFlush(term);
+}
+
+void KC_TermMouse(KC_Terminal *term, int row, int col, int button, bool pressed, VTermModifier mod)
+{
+    if (term->vt == NULL) return;
+    vterm_mouse_move(term->vt, row, col, mod);
+    if (button > 0) vterm_mouse_button(term->vt, button, pressed, mod);
+    KC_TermFlush(term);
+}
+// < INPUT
+
+// > OUTPUT
+bool KC_TermGetCell(const KC_Terminal *term, int row, int col, KC_TermCell *cell)
+{
+    memset(cell, 0, sizeof(*cell));
+    cell->attr = KC_TERM_DEFAULT_FG | KC_TERM_DEFAULT_BG;
+    if (term->vt == NULL || col < 0 || col >= term->cols) return false;
+    if (row >= 0) {
+        if (row >= term->rows) return false;
+        VTermScreenCell source;
+        if (!vterm_screen_get_cell(term->screen, (VTermPos){ .row = row, .col = col }, &source))
+            return false;
+        *cell = KC_TermConvertCell(term->screen, &source);
+        return true;
+    }
+    const KC_TermLine *line = KC_TermScrollbackLine(term, term->sb_count + row);
+    if (line == NULL) return false;
+    if (col < line->cols) *cell = line->cells[col];
+    return true;
+}
+
+void KC_TermCursor(const KC_Terminal *term, int *row, int *col)
+{
+    VTermPos position = { 0 };
+    if (term->vt != NULL) vterm_state_get_cursorpos(vterm_obtain_state(term->vt), &position);
+    *row = position.row;
+    *col = position.col;
+}
+
+static size_t KC_TermPutUTF8(uint32_t c, char *out)
+{
+    if (c < 0x80)       { out[0] = (char)c; return 1; }
+    if (c < 0x800)      { out[0] = (char)(0xC0 | (c >> 6)); out[1] = (char)(0x80 | (c & 0x3F)); return 2; }
+    if (c < 0x10000)    { out[0] = (char)(0xE0 | (c >> 12)); out[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+                          out[2] = (char)(0x80 | (c & 0x3F)); return 3; }
+    out[0] = (char)(0xF0 | (c >> 18)); out[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((c >> 6) & 0x3F)); out[3] = (char)(0x80 | (c & 0x3F));
+    return 4;
+}
+
+// Text from (row0, col0) to (row1, col1), both included, rows as in
+// KC_TermGetCell. Trailing spaces of each row are dropped.
+size_t KC_TermText(const KC_Terminal *term, int row0, int col0, int row1, int col1, char *out, size_t cap)
+{
+    size_t used = 0;
+    if (cap == 0) return 0;
+    for (int row = row0; row <= row1; row++) {
+        int first   = row == row0 ? col0 : 0;
+        int last    = row == row1 ? col1 : term->cols - 1;
+        size_t line_start = used, line_end = used;
+        for (int col = first; col <= last; col++) {
+            KC_TermCell cell;
+            char bytes[4];
+            KC_TermGetCell(term, row, col, &cell);
+            if (cell.ch == KC_TERM_CONTINUED) continue;
+            size_t length = KC_TermPutUTF8(cell.ch ? cell.ch : ' ', bytes);
+            if (used + length + 2 > cap) { out[used] = '\0'; return used; }
+            memcpy(out + used, bytes, length);
+            used += length;
+            if (cell.ch != 0 && cell.ch != ' ') line_end = used;
+        }
+        used = line_end > line_start ? line_end : line_start;
+        if (row < row1) out[used++] = '\n';
+    }
+    out[used] = '\0';
+    return used;
+}
+
+void KC_TermEcho(KC_Terminal *term, const char *text)
+{
+    if (term->vt != NULL) vterm_input_write(term->vt, text, strlen(text));
+}
+// < OUTPUT
+#endif
+// < MODULE: TERMINAL

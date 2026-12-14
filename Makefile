@@ -10,4 +10,4 @@ run: all
 	sh run/run-linux.sh
 
 clean:
-	rm -rf bin/dbg-linux bin/tests-linux
+	rm -rf bin/dbg-linux bin/tests-linux bin/lib
