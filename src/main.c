@@ -20,10 +20,18 @@
 #define KC_IDLE_S       1.5     // Without input or output this long, draw fewer frames
 #define KC_FPS          60
 #define KC_IDLE_FPS     15
+#define KC_IDLE_DRAW_S  0.5     // Idle, the GUI is drawn again this often (caret, clocks)
 
 static GUI_State    KC_GUI_STATE;
 static GUI_Setup    KC_GUI_SETUP;
 static GUI_Temp     KC_GUI_TEMP;
+
+// SIGTERM or SIGHUP (the session ends): close as the window's button does
+static void KC_OnSignal(int signal_number)
+{
+    (void)signal_number;
+    APP.quit = true;
+}
 
 static double KC_Milliseconds(struct timespec from)
 {
@@ -61,6 +69,8 @@ int main(int argc, char **argv)
     clock_gettime(CLOCK_MONOTONIC, &process_start);
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) snprintf(APP.launch_dir, sizeof(APP.launch_dir), "/");
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, KC_OnSignal);
+    signal(SIGHUP, KC_OnSignal);
     KC_AppInit();
 
     // The GUI's art is found from the executable; projects use absolute paths
@@ -102,15 +112,19 @@ int main(int argc, char **argv)
     KC_AppStatus(false, "Kairos Commander ready");
 
     int frames = 0;
+    double next_idle_draw = 0;
     while (!APP.quit) {
         double now = GetTime();
         if (KC_InputActivity()) APP.last_activity = now;
-        SetTargetFPS(now - APP.last_activity < KC_IDLE_S ? KC_FPS : KC_IDLE_FPS);
+        bool idle = now - APP.last_activity > KC_IDLE_S && now - APP.started > 3;
+        SetTargetFPS(idle ? KC_IDLE_FPS : KC_FPS);
         KC_AppPoll(now);
         KC_ScriptStep(now);
         // Closing the window keeps unsaved text for the next time
         if (WindowShouldClose()) APP.quit = true;
-        KC_DeskFrame(&KC_GUI_STATE);
+        bool update = !idle || now >= next_idle_draw || APP.quit;
+        if (update) next_idle_draw = now + KC_IDLE_DRAW_S;
+        KC_DeskFrame(&KC_GUI_STATE, update);
 
         frames++;
         if (frames == 1) fprintf(stderr, "KC_METRICS first_frame_ms=%.1f\n", KC_Milliseconds(process_start));

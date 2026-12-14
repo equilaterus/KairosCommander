@@ -4,9 +4,14 @@
 // open a project, open and save files, run commands, start terminals.
 // Nothing here draws.
 //
-// Unsaved text survives closing the IDE or switching projects: it is kept in
-// $XDG_CONFIG_HOME/kairos-commander/unsaved and restored, still unsaved, the
-// next time the project opens.
+// Unsaved text survives closing the IDE, switching projects or a crash: every
+// few seconds it is kept in $XDG_CONFIG_HOME/kairos-commander/unsaved, and
+// restored, still unsaved, the next time the file opens. The copy goes away
+// when the document is saved, reloaded clean or its changes are discarded.
+#ifndef IDE_SYNTAX_HL
+ #include "global.h"     // Only for the editor: main.c includes ImKairos first
+ #include "gui.h"
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +25,7 @@
 #define KC_ABOUT_ID         11
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0
+#define KC_KEEP_S           2.0
 
 typedef enum {
     EKC_Cmd_Build,
@@ -90,6 +96,8 @@ typedef struct {
     int             doc_max_columns[KC_MAX_DOCS];
     uint64_t        doc_max_version[KC_MAX_DOCS];
     double          next_disk_poll;
+    uint64_t        doc_kept[KC_MAX_DOCS];      // Version kept in unsaved/, 0 if none
+    double          next_keep;
     // Editor view
     bool            editor_focus_request;
     bool            editor_ensure_visible;
@@ -242,7 +250,28 @@ static void KC_AppRestoreUnsaved(KC_Document *doc)
     }
     free(text);
     fclose(file);
-    unlink(path);
+}
+
+static void KC_AppForgetUnsaved(const char *file)
+{
+    char path[KC_PATH_MAX];
+    if (KC_AppUnsavedPath(file, path, sizeof(path))) unlink(path);
+}
+
+// Keeps a copy of every document with unsaved changes; forgets the copies of
+// the ones that are clean again
+static void KC_AppKeepAll(void)
+{
+    for (int i = 0; i < APP.doc_count; i++) {
+        KC_Document *doc = &APP.docs[i];
+        if (doc->dirty && APP.doc_kept[i] != doc->version) {
+            KC_AppKeepUnsaved(doc);
+            APP.doc_kept[i] = doc->version;
+        } else if (!doc->dirty && APP.doc_kept[i] != 0) {
+            KC_AppForgetUnsaved(doc->path);
+            APP.doc_kept[i] = 0;
+        }
+    }
 }
 // < UNSAVED TEXT
 
@@ -280,7 +309,9 @@ bool KC_AppOpenFile(const char *path, int line)
         }
         APP.doc_count++;
         APP.doc_max_version[index] = 0;
+        APP.doc_kept[index] = 0;
         KC_AppRestoreUnsaved(&APP.docs[index]);
+        if (APP.docs[index].dirty) APP.doc_kept[index] = APP.docs[index].version;
         if (line > 0) KC_DocSetCursor(&APP.docs[index], KC_DocLineStart(&APP.docs[index], line), false);
     }
     KC_AppSelectDoc(index);
@@ -293,7 +324,9 @@ bool KC_AppOpenFile(const char *path, int line)
 void KC_AppCloseDoc(int index)
 {
     if (index < 0 || index >= APP.doc_count) return;
+    KC_AppForgetUnsaved(APP.docs[index].path);
     KC_DocClose(&APP.docs[index]);
+    memmove(&APP.doc_kept[index], &APP.doc_kept[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(uint64_t));
     memmove(&APP.docs[index], &APP.docs[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(KC_Document));
     memmove(&APP.doc_max_version[index], &APP.doc_max_version[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(uint64_t));
     memmove(&APP.doc_max_columns[index], &APP.doc_max_columns[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(int));
@@ -494,6 +527,8 @@ void KC_AppCloseProject(void)
     KC_WorkspaceSave(APP.project, &APP.workspace);
     for (int i = 0; i < APP.doc_count; i++) {
         if (APP.docs[i].dirty) KC_AppKeepUnsaved(&APP.docs[i]);
+        else if (APP.doc_kept[i] != 0) KC_AppForgetUnsaved(APP.docs[i].path);
+        APP.doc_kept[i] = 0;
         KC_DocClose(&APP.docs[i]);
     }
     APP.doc_count       = 0;
@@ -523,6 +558,13 @@ bool KC_AppOpenProject(const char *path)
     APP.project_open = true;
     KC_WorkspaceLoad(directory, &APP.workspace);
     KC_CommandsLoad(directory, &APP.commands);
+    // Floating windows go back where they were (docked ones follow their slot)
+    for (int i = 0; i < EKC_Win_Count; i++) {
+        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
+        KC_Placement *placement = &APP.workspace.windows[i];
+        if (window != NULL && !placement->docked)
+            window->shape = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
+    }
     for (int i = 0; i < APP.workspace.expanded_count; i++)
         if (KC_PathInside(directory, APP.workspace.expanded[i]))
             KC_ExplorerToggle(&APP.explorer, APP.workspace.expanded[i]);
@@ -579,6 +621,10 @@ void KC_AppPoll(double now)
             default: break;
             }
         }
+    }
+    if (now >= APP.next_keep) {
+        APP.next_keep = now + KC_KEEP_S;
+        KC_AppKeepAll();
     }
     if (now >= APP.next_scan) {
         APP.next_scan = now + KC_SCAN_S;

@@ -232,12 +232,14 @@ static void KC_TerminalScreen(int slot, Rectangle area)
         int cursor_row, cursor_col;
         KC_TermCursor(term, &cursor_row, &cursor_col);
         bool blink_on = fmod(GetTime(), 1.0) < 0.6 || term->output_bytes == 0;
+        static KC_TermCell line[1024];
         for (int d = 0; d < rows; d++) {
             int row = d - view;
             float y = screen.y + d * ch;
-            for (int col = 0; col < cols; col++) {
-                KC_TermCell cell;
-                KC_TermGetCell(term, row, col, &cell);
+            int count = cols < 1024 ? cols : 1024;
+            for (int col = 0; col < count; col++) KC_TermGetCell(term, row, col, &line[col]);
+            for (int col = 0; col < count; col++) {
+                KC_TermCell cell = line[col];
                 bool reverse    = (cell.attr & KC_TERM_REVERSE) != 0;
                 bool selected   = KC_TermSelected(row, col);
                 bool has_bg     = reverse || !(cell.attr & KC_TERM_DEFAULT_BG) || selected;
@@ -248,9 +250,8 @@ static void KC_TerminalScreen(int slot, Rectangle area)
                 float width = (cell.attr & KC_TERM_WIDE) ? 2 * cw : cw;
                 DrawRectangleRec((Rectangle){ screen.x + col * cw, y, width, ch }, bg);
             }
-            for (int col = 0; col < cols; col++) {
-                KC_TermCell cell;
-                KC_TermGetCell(term, row, col, &cell);
+            for (int col = 0; col < count; col++) {
+                KC_TermCell cell = line[col];
                 if (cell.ch <= ' ' || cell.ch == KC_TERM_CONTINUED) continue;
                 bool reverse = (cell.attr & KC_TERM_REVERSE) != 0;
                 Color fg = (cell.attr & KC_TERM_DEFAULT_FG) ? KC_COLOR_TERM_FG : KC_TermColor(cell.fg);

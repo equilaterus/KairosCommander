@@ -22,7 +22,7 @@ void    KC_DeskBeforeWindows(void);
 void    KC_DeskAfterWindows(void);
 void    KC_DeskBars(void);
 void    KC_DeskShortcuts(void);
-void    KC_DeskFrame(GUI_State *state);
+void    KC_DeskFrame(GUI_State *state, bool update);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -375,19 +375,22 @@ static void KC_DeskSplash(double elapsed)
 }
 
 // One frame of the IDE: shortcuts, windows, bars, then the GUI buffer on
-// screen with the splash and the cursor
-void KC_DeskFrame(GUI_State *state)
+// screen with the splash and the cursor. Without `update` the last buffer
+// is shown again (nothing happened: no input, no output).
+void KC_DeskFrame(GUI_State *state, bool update)
 {
-    KC_DeskShortcuts();
-    KC_DeskBeforeWindows();
-    BeginTextureMode(state->buffer);
-        ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_0);
-        GUI_BeginDraw(EGUI_Cursor_Default);
-            GUI_UpdateAndDrawWindows(APP.limits);
-            KC_DeskAfterWindows();
-            KC_DeskBars();
-        GUI_EndDraw();
-    EndTextureMode();
+    if (update) {
+        KC_DeskShortcuts();
+        KC_DeskBeforeWindows();
+        BeginTextureMode(state->buffer);
+            ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_0);
+            GUI_BeginDraw(EGUI_Cursor_Default);
+                GUI_UpdateAndDrawWindows(APP.limits);
+                KC_DeskAfterWindows();
+                KC_DeskBars();
+            GUI_EndDraw();
+        EndTextureMode();
+    }
     BeginDrawing();
         ClearBackground(BLACK);
         DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);

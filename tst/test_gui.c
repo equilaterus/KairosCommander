@@ -24,7 +24,7 @@ static void Frames(int count)
 {
     for (int i = 0; i < count; i++) {
         KC_AppPoll(GetTime());
-        KC_DeskFrame(&gui_state);
+        KC_DeskFrame(&gui_state, true);
         TEST_EndFrame();
     }
 }
