@@ -17,12 +17,16 @@
 #include <string.h>
 #include "_explorer.h"
 #include "_terminal.h"
+#include "_session.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
-#define KC_MAX_TERMS        8
+#define KC_MAX_TERMS        32      // Of every project: a session's go on in the background
 #define KC_WIN_ID(win)      ((win) + 1)         // ImKairos window id of an EKC_Win
 #define KC_LAUNCHER_ID      10
 #define KC_ABOUT_ID         11
+#define KC_DIFF_ID          12
+#define KC_NEW_SHIP_ID      13
+#define KC_SAVE_SESSIONS_S  2.0
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0
 #define KC_KEEP_S           2.0
@@ -51,6 +55,7 @@ typedef struct {
     int             fallback;
     int             scale;
     float           cw, ch;         // Cell size in pixels
+    bool            pixel;          // ASCII and Latin-1 from raylib's pixel font, the rest from Unifont
 } KC_Mono;
 
 typedef struct {
@@ -93,10 +98,16 @@ typedef struct {
     bool            find_focus_request;
     bool            find_case;
     char            find_text[256];
-    // Terminals
+    // Terminals: every project's, the open project's in term_order
     KC_Terminal     terms[KC_MAX_TERMS];
     bool            term_used[KC_MAX_TERMS];
-    int             term_count;             // Used slots, in tab order: term_order[]
+    uint64_t        term_owner[KC_MAX_TERMS];       // KC_Hash of its project directory
+    int             term_command[KC_MAX_TERMS];     // EKC_Cmd it runs, -1 if none
+    unsigned        term_seq[KC_MAX_TERMS];         // Opening order
+    unsigned        term_next_seq;
+    double          term_started[KC_MAX_TERMS], term_ended[KC_MAX_TERMS];
+    uint64_t        owner;                  // KC_Hash of the open project
+    int             term_count;             // The open project's slots, in tab order: term_order[]
     int             term_order[KC_MAX_TERMS];
     int             term_selected;          // Index in term_order
     char            term_labels[KC_MAX_TERMS][64];
@@ -108,8 +119,12 @@ typedef struct {
     bool            term_selecting;
     bool            term_has_selection;
     int             term_sel_row0, term_sel_col0, term_sel_row1, term_sel_col1;
+    // Sessions: Claude Code in a worktree each, the ships
+    KC_Session      sessions[KC_MAX_SESSIONS];
+    int             session_count;
+    int             session;                // The selected one, -1 if none
+    double          next_sessions_save;
     // Project commands
-    int             command_term[EKC_Cmd_Count];    // Slot of the terminal running it, -1 if none
     EKC_Cmd         last_command;
     bool            command_active;                 // A command ran (status bar shows it)
     double          command_started, command_ended;
@@ -126,6 +141,8 @@ typedef struct {
     Texture2D       wallpaper;      // ImKairos's Voronoi, under the windows
     double          started;
     double          last_activity;
+    bool            windows_hidden;     // The Orbital view: no IDE window shows by itself
+    bool            opening_project;
     bool            quit;
 } KC_App;
 
@@ -150,6 +167,18 @@ void    KC_AppDiskChange(int index, EGUI_DocDisk disk);
 void    KC_AppRunCommand(EKC_Cmd command);
 void    KC_AppStop(void);
 int     KC_AppNewTerminal(const char *title, char *const argv[]);
+// A process in a terminal of `directory`'s project, open or not; its slot or -1
+int     KC_AppSpawnTerminal(const char *directory, const char *title, char *const argv[]);
+void    KC_AppCloseAllTerminals(void);
+// The slot running `command` in the open project, -1 if none
+int     KC_AppCommandSlot(EKC_Cmd command);
+// Sessions
+bool    KC_AppNewSession(const char *repo, const char *name, const char *mission);
+void    KC_AppEnterSession(int index);
+KC_Session *KC_AppSession(void);
+void    KC_AppSendToClaude(const char *text);
+void    KC_AppAnswerPermission(bool allow);
+void    KC_AppSaveSessions(void);
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 void    KC_AppPoll(double now);
@@ -193,7 +222,7 @@ void KC_AppInit(void)
     APP.term_selected   = -1;
     APP.doc_strip       = (GUI_Tabs){ .selected = &APP.doc_selected, .tabs = APP.doc_tabs, .clicked = -1, .right_clicked = -1 };
     APP.term_strip      = (GUI_Tabs){ .selected = &APP.term_selected, .tabs = APP.term_tabs, .clicked = -1, .right_clicked = -1 };
-    for (int i = 0; i < EKC_Cmd_Count; i++) APP.command_term[i] = -1;
+    APP.session         = -1;
     KC_SettingsLoad(&APP.settings);
     KC_HistoryLoad(&APP.history);
     KC_WorkspaceDefault(&APP.workspace);
@@ -373,6 +402,27 @@ static int KC_AppTermSlot(void)
     return -1;
 }
 
+// The open project's terminals, in the order they were opened
+static void KC_AppListTerminals(void)
+{
+    int selected = KC_AppSelectedTerminal() != NULL ? APP.term_order[APP.term_selected] : -1;
+    APP.term_count      = 0;
+    APP.term_selected   = -1;
+    if (!APP.project_open) return;
+    for (int i = 0; i < KC_MAX_TERMS; i++) {
+        if (!APP.term_used[i] || APP.term_owner[i] != APP.owner) continue;
+        int at = APP.term_count++;
+        while (at > 0 && APP.term_seq[APP.term_order[at - 1]] > APP.term_seq[i]) {
+            APP.term_order[at] = APP.term_order[at - 1];
+            at--;
+        }
+        APP.term_order[at] = i;
+    }
+    for (int i = 0; i < APP.term_count; i++)
+        if (APP.term_order[i] == selected) APP.term_selected = i;
+    if (APP.term_selected < 0 && APP.term_count > 0) APP.term_selected = APP.term_count - 1;
+}
+
 static void KC_AppSelectTermSlot(int slot)
 {
     for (int i = 0; i < APP.term_count; i++)
@@ -382,11 +432,8 @@ static void KC_AppSelectTermSlot(int slot)
     KC_AppShowWindow(EKC_Win_Terminal);
 }
 
-// Starts a process in a new terminal tab, in the project directory; returns
-// its slot or -1
-int KC_AppNewTerminal(const char *title, char *const argv[])
+int KC_AppSpawnTerminal(const char *directory, const char *title, char *const argv[])
 {
-    if (!APP.project_open) return -1;
     int slot = KC_AppTermSlot();
     if (slot < 0) {
         KC_AppStatus(true, "All %d terminals are in use: close one", KC_MAX_TERMS);
@@ -394,32 +441,65 @@ int KC_AppNewTerminal(const char *title, char *const argv[])
     }
     KC_Terminal *term = &APP.terms[slot];
     if (!KC_TermInit(term, 24, 80)) return -1;
-    bool started = argv != NULL ? KC_TermSpawn(term, title, APP.project, argv) : KC_TermSpawnShell(term, APP.project);
+    bool started = argv != NULL ? KC_TermSpawn(term, title, directory, argv) : KC_TermSpawnShell(term, directory);
     if (!started) {
         KC_TermClose(term);
         KC_AppStatus(true, "Cannot start %s", title);
         return -1;
     }
     APP.term_used[slot]     = true;
+    APP.term_owner[slot]    = KC_Hash(directory, strlen(directory));
+    APP.term_command[slot]  = -1;
+    APP.term_seq[slot]      = ++APP.term_next_seq;
     APP.term_view[slot]     = 0;
     APP.term_sb_seen[slot]  = 0;
-    APP.term_order[APP.term_count++] = slot;
-    KC_AppSelectTermSlot(slot);
+    APP.term_started[slot]  = GetTime();
+    APP.term_ended[slot]    = 0;
+    KC_AppListTerminals();
     return slot;
+}
+
+// Starts a process in a new terminal tab, in the project directory; returns
+// its slot or -1
+int KC_AppNewTerminal(const char *title, char *const argv[])
+{
+    if (!APP.project_open) return -1;
+    int slot = KC_AppSpawnTerminal(APP.project, title, argv);
+    if (slot >= 0) KC_AppSelectTermSlot(slot);
+    return slot;
+}
+
+static void KC_AppFreeTerminal(int slot)
+{
+    KC_TermClose(&APP.terms[slot]);
+    APP.term_used[slot] = false;
+    for (int i = 0; i < APP.session_count; i++)
+        if (APP.sessions[i].term == slot) APP.sessions[i].term = -1;
 }
 
 void KC_AppCloseTerminal(int order_index)
 {
     if (order_index < 0 || order_index >= APP.term_count) return;
-    int slot = APP.term_order[order_index];
-    KC_TermClose(&APP.terms[slot]);
-    APP.term_used[slot] = false;
-    for (int i = 0; i < EKC_Cmd_Count; i++)
-        if (APP.command_term[i] == slot) APP.command_term[i] = -1;
+    KC_AppFreeTerminal(APP.term_order[order_index]);
     memmove(&APP.term_order[order_index], &APP.term_order[order_index + 1], (size_t)(APP.term_count - order_index - 1) * sizeof(int));
     APP.term_count--;
     if (APP.term_selected >= APP.term_count) APP.term_selected = APP.term_count - 1;
     APP.term_has_selection = false;
+}
+
+void KC_AppCloseAllTerminals(void)
+{
+    for (int i = 0; i < KC_MAX_TERMS; i++)
+        if (APP.term_used[i]) KC_AppFreeTerminal(i);
+    APP.term_count      = 0;
+    APP.term_selected   = -1;
+}
+
+int KC_AppCommandSlot(EKC_Cmd command)
+{
+    for (int i = 0; i < KC_MAX_TERMS; i++)
+        if (APP.term_used[i] && APP.term_owner[i] == APP.owner && APP.term_command[i] == (int)command) return i;
+    return -1;
 }
 
 // Build, run, test or clean, in its own terminal tab (reused next time).
@@ -433,7 +513,7 @@ void KC_AppRunCommand(EKC_Cmd command)
         KC_AppStatus(true, "No %s command: add it to %s (Commands button)", name, KC_PROJECT_INI);
         return;
     }
-    int slot = APP.command_term[command];
+    int slot = KC_AppCommandSlot(command);
     if (slot >= 0 && APP.terms[slot].running) {
         KC_AppSelectTermSlot(slot);
         KC_AppStatus(true, "%s is still running: Stop it first", name);
@@ -455,22 +535,24 @@ void KC_AppRunCommand(EKC_Cmd command)
         char *argv[] = { "/bin/sh", "-c", (char *)text, NULL };
         slot = KC_AppNewTerminal(name, argv);
         if (slot < 0) return;
-        APP.command_term[command] = slot;
+        APP.term_command[slot] = command;
     }
     char banner[KC_COMMAND_MAX + 64];
     snprintf(banner, sizeof(banner), "\033[7m %s \033[0m %s\r\n", name, text);
     KC_TermEcho(&APP.terms[slot], banner);
-    APP.last_command    = command;
-    APP.command_active  = true;
-    APP.command_started = GetTime();
-    APP.command_ended   = 0;
+    APP.last_command        = command;
+    APP.command_active      = true;
+    APP.command_started     = GetTime();
+    APP.command_ended       = 0;
+    APP.term_started[slot]  = APP.command_started;
+    APP.term_ended[slot]    = 0;
     KC_AppStatus(false, "Running %s: %s", name, text);
 }
 
 // Stops the last command if it runs, otherwise the selected terminal
 void KC_AppStop(void)
 {
-    int slot = APP.command_active ? APP.command_term[APP.last_command] : -1;
+    int slot = APP.command_active ? KC_AppCommandSlot(APP.last_command) : -1;
     KC_Terminal *term = slot >= 0 && APP.terms[slot].running ? &APP.terms[slot] : KC_AppSelectedTerminal();
     if (term == NULL || !term->running) {
         KC_AppStatus(false, "Nothing is running");
@@ -485,7 +567,7 @@ void KC_AppStop(void)
 void KC_AppShowWindow(EKC_Win win)
 {
     GUI_Window *window = GUI_GetWindow(KC_WIN_ID(win));
-    if (window == NULL) return;
+    if (window == NULL || APP.windows_hidden || APP.opening_project) return;
     if (window->minimized) GUI_RestoreWindow(window->id);
 }
 // < WINDOWS
@@ -519,10 +601,13 @@ void KC_AppCloseProject(void)
     }
     APP.doc_count       = 0;
     APP.doc_selected    = -1;
-    while (APP.term_count > 0) KC_AppCloseTerminal(APP.term_count - 1);
+    // Its terminals go on (a session's Claude Code, a build): they show again
+    // when the project opens
     KC_ExplorerFree(&APP.explorer);
     APP.project_open    = false;
     APP.project[0]      = '\0';
+    APP.owner           = 0;
+    KC_AppListTerminals();
     APP.prompt          = EKC_Prompt_None;
     APP.command_active  = false;
 }
@@ -542,6 +627,8 @@ bool KC_AppOpenProject(const char *path)
     if (!KC_ExplorerInit(&APP.explorer, directory)) return false;
     snprintf(APP.project, sizeof(APP.project), "%s", directory);
     APP.project_open = true;
+    APP.owner        = KC_Hash(directory, strlen(directory));
+    KC_AppListTerminals();
     KC_WorkspaceLoad(directory, &APP.workspace);
     KC_CommandsLoad(directory, &APP.commands);
     // The windows go back where they were, docked or floating
@@ -550,20 +637,159 @@ bool KC_AppOpenProject(const char *path)
         if (KC_PathInside(directory, APP.workspace.expanded[i]))
             KC_ExplorerToggle(&APP.explorer, APP.workspace.expanded[i]);
     KC_ExplorerScan(&APP.explorer);
+    APP.opening_project = true;
     for (int i = 0; i < APP.workspace.file_count; i++)
         if (KC_PathInside(directory, APP.workspace.files[i]) && access(APP.workspace.files[i], F_OK) == 0)
             KC_AppOpenFile(APP.workspace.files[i], APP.workspace.file_lines[i]);
     if (APP.workspace.selected >= 0 && APP.workspace.selected < APP.doc_count) KC_AppSelectDoc(APP.workspace.selected);
-    KC_HistoryAdd(&APP.history, directory);
-    KC_HistorySave(&APP.history);
+    APP.opening_project = false;
+    // A session's worktree is not a project of the history
+    bool worktree = false;
+    for (int i = 0; i < APP.session_count; i++)
+        worktree |= APP.sessions[i].worktree && strcmp(APP.sessions[i].dir, directory) == 0;
+    if (!worktree) {
+        KC_HistoryAdd(&APP.history, directory);
+        KC_HistorySave(&APP.history);
+    }
     SetWindowTitle(TextFormat("%s - Kairos Commander", KC_Basename(directory)));
-    KC_AppNewTerminal("shell", NULL);
+    if (APP.term_count == 0) KC_AppNewTerminal("shell", NULL);
     APP.editor_focus_request = APP.doc_count > 0;
     APP.term_focus_request   = APP.doc_count == 0;
     KC_AppStatus(false, "Opened %s", directory);
     return true;
 }
 // < PROJECT
+
+// > SESSIONS
+KC_Session *KC_AppSession(void)
+{
+    return APP.session >= 0 && APP.session < APP.session_count ? &APP.sessions[APP.session] : NULL;
+}
+
+void KC_AppSaveSessions(void)
+{
+    if (!KC_SessionsSave(APP.sessions, APP.session_count)) return;
+    for (int i = 0; i < APP.session_count; i++) APP.sessions[i].dirty = false;
+}
+
+// Claude Code in the session's directory, with the hooks that report to it:
+// a new conversation, or the session's own resumed
+static void KC_AppStartClaude(KC_Session *session)
+{
+    char store[16384];
+    char *argv[16];
+    if (KC_SessionClaudeArgs(session, store, sizeof(store), argv, 16) == 0) return;
+    if (session->term >= 0) {
+        KC_AppFreeTerminal(session->term);
+        KC_AppListTerminals();
+    }
+    session->term = KC_AppSpawnTerminal(session->dir, "claude", argv);
+    if (session->term < 0) {
+        session->state = EKC_Ship_Dormant;
+        return;
+    }
+    session->state = EKC_Ship_Launching;
+    session->dirty = true;
+    snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
+}
+
+bool KC_AppNewSession(const char *repo, const char *name, const char *mission)
+{
+    char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
+    if (APP.session_count == KC_MAX_SESSIONS) {
+        KC_AppStatus(true, "%d ships already: dismiss one first", KC_MAX_SESSIONS);
+        return false;
+    }
+    if (repo[0] != '/' && repo[0] != '~') snprintf(expanded, sizeof(expanded), "%s/%s", APP.launch_dir, repo);
+    else snprintf(expanded, sizeof(expanded), "%s", repo);
+    if (!KC_NormalizeDirectory(expanded, directory, sizeof(directory))) {
+        KC_AppStatus(true, "Not a directory: %s", repo);
+        return false;
+    }
+    KC_Session *session = &APP.sessions[APP.session_count];
+    if (!KC_SessionNew(session, directory, name, mission)) {
+        KC_AppStatus(true, "Cannot make a session in %s", directory);
+        return false;
+    }
+    APP.session_count++;
+    KC_HistoryAdd(&APP.history, directory);
+    KC_HistorySave(&APP.history);
+    KC_AppSaveSessions();
+    KC_AppStatus(false, "Ship %s launched%s", session->name, session->worktree ? ": making its worktree" : "");
+    return true;
+}
+
+// The session's cockpit: its directory is the open project; Claude Code
+// resumes if it was not running
+void KC_AppEnterSession(int index)
+{
+    if (index < 0 || index >= APP.session_count) return;
+    KC_Session *session = &APP.sessions[index];
+    APP.session = index;
+    if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    if ((!APP.project_open || strcmp(APP.project, session->dir) != 0) && !session->setup.running && access(session->dir, F_OK) == 0)
+        KC_AppOpenProject(session->dir);
+}
+
+// Typed into Claude Code's prompt, then Enter
+void KC_AppSendToClaude(const char *text)
+{
+    KC_Session *session = KC_AppSession();
+    if (session == NULL || session->term < 0 || !APP.terms[session->term].running) {
+        KC_AppStatus(true, "Claude Code is not running in this ship");
+        return;
+    }
+    KC_Terminal *term = &APP.terms[session->term];
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p != '\0') {
+        // UTF-8 to codepoints, as the keyboard sends them
+        unsigned codepoint = *p++;
+        int more = codepoint >= 0xF0 ? 3 : codepoint >= 0xE0 ? 2 : codepoint >= 0xC0 ? 1 : 0;
+        if (more) codepoint &= 0x3F >> more;
+        while (more-- > 0 && (*p & 0xC0) == 0x80) codepoint = (codepoint << 6) | (*p++ & 0x3F);
+        if (codepoint == '\n') KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_SHIFT);
+        else KC_TermChar(term, codepoint, VTERM_MOD_NONE);
+    }
+    KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
+}
+
+// Claude Code's permission prompt: Enter takes its first choice (yes), Esc
+// refuses
+void KC_AppAnswerPermission(bool allow)
+{
+    KC_Session *session = KC_AppSession();
+    if (session == NULL || session->term < 0 || !APP.terms[session->term].running) return;
+    KC_TermKey(&APP.terms[session->term], allow ? VTERM_KEY_ENTER : VTERM_KEY_ESCAPE, VTERM_MOD_NONE);
+    session->state = allow ? EKC_Ship_Working : EKC_Ship_Waiting;
+    session->permission[0] = '\0';
+    KC_AppStatus(false, allow ? "Authorized" : "Refused");
+}
+
+static void KC_AppPollSessions(double now)
+{
+    bool dirty = false;
+    for (int i = 0; i < APP.session_count; i++) {
+        KC_Session *session = &APP.sessions[i];
+        KC_SessionPoll(session, now);
+        if (session->state == EKC_Ship_Launching && session->term < 0 && !session->setup.running) KC_AppStartClaude(session);
+        if (session->term >= 0 && !APP.terms[session->term].running
+            && session->state != EKC_Ship_Dormant && session->state != EKC_Ship_Failed) {
+            session->state = EKC_Ship_Dormant;
+            session->permission[0] = '\0';
+            snprintf(session->activity, sizeof(session->activity), "Claude Code exited (%d)", APP.terms[session->term].exit_status);
+        }
+        // The selected ship's directory, once its worktree exists
+        if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
+            && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
+            KC_AppOpenProject(session->dir);
+        dirty |= session->dirty;
+    }
+    if (dirty && now >= APP.next_sessions_save) {
+        APP.next_sessions_save = now + KC_SAVE_SESSIONS_S;
+        KC_AppSaveSessions();
+    }
+}
+// < SESSIONS
 
 // > POLL
 void KC_AppDiskChange(int index, EGUI_DocDisk disk)
@@ -578,19 +804,20 @@ void KC_AppDiskChange(int index, EGUI_DocDisk disk)
     }
 }
 
-static void KC_AppPollCommand(void)
+// A command that ended: its time, and a status line if it is the open project's
+static void KC_AppPollCommands(double now)
 {
-    if (!APP.command_active || APP.command_ended > 0) return;
-    int slot = APP.command_term[APP.last_command];
-    if (slot < 0) { APP.command_active = false; return; }
-    KC_Terminal *term = &APP.terms[slot];
-    if (term->running) return;
-    APP.command_ended = GetTime();
-    const char *name = KC_CommandName(APP.last_command);
-    if (term->exit_status == 0)
-        KC_AppStatus(false, "%s finished OK in %.1f s", name, APP.command_ended - APP.command_started);
-    else
-        KC_AppStatus(true, "%s FAILED: exit %d after %.1f s", name, term->exit_status, APP.command_ended - APP.command_started);
+    for (int slot = 0; slot < KC_MAX_TERMS; slot++) {
+        if (!APP.term_used[slot] || APP.term_command[slot] < 0 || APP.term_ended[slot] > 0 || APP.terms[slot].running) continue;
+        APP.term_ended[slot] = now;
+        if (APP.term_owner[slot] != APP.owner) continue;
+        const char *name    = KC_CommandName((EKC_Cmd)APP.term_command[slot]);
+        double seconds      = now - APP.term_started[slot];
+        int status          = APP.terms[slot].exit_status;
+        if (APP.command_active && APP.term_command[slot] == (int)APP.last_command) APP.command_ended = now;
+        if (status == 0) KC_AppStatus(false, "%s finished OK in %.1f s", name, seconds);
+        else KC_AppStatus(true, "%s FAILED: exit %d after %.1f s", name, status, seconds);
+    }
 }
 
 void KC_AppPoll(double now)
@@ -601,7 +828,8 @@ void KC_AppPoll(double now)
         KC_TermPoll(&APP.terms[i], now);
         if (APP.terms[i].output_bytes != before) APP.last_activity = now;
     }
-    KC_AppPollCommand();
+    KC_AppPollCommands(now);
+    KC_AppPollSessions(now);
     if (!APP.project_open) return;
     if (now >= APP.next_disk_poll) {
         APP.next_disk_poll = now + KC_DISK_POLL_S;

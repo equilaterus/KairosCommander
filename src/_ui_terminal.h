@@ -319,7 +319,7 @@ void KC_TerminalContents(GUI_Window *window)
     }
 
     KC_Terminal *term = KC_AppSelectedTerminal();
-    GUI_GridForCols(8, KC_ROW_H);
+    GUI_GridForCols(9, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) KC_AppNewTerminal("shell", NULL);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL)) KC_TerminalStartClaude(NULL);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Continue", NULL)) KC_TerminalStartClaude("--continue");
@@ -331,6 +331,12 @@ void KC_TerminalContents(GUI_Window *window)
         return;
     }
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Copy", NULL) && term != NULL) KC_TermCopySelection(term);
+    // The font: raylib's pixel font or Unifont (also the explorer's and the monitors')
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), APP.mono.pixel ? "Unifont" : "Pixel font", NULL)) {
+        APP.settings.pixel_font = !APP.mono.pixel;
+        APP.mono.pixel          = APP.settings.pixel_font;
+        KC_SettingsSave(&APP.settings);
+    }
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Paste", NULL) && term != NULL) {
         KC_TermPasteClipboard(term);
         APP.term_focus_request = true;

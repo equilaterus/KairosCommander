@@ -23,15 +23,36 @@ Without an argument it reopens the last project, or shows the launcher.
 
 ## Using it
 
-The screen has three windows, docked: **Project** (left), **Editor** and
-**Terminal**. Drag a window by its title to float it; while dragging, each place
-shows a target in its middle: drop the window there to dock it (a window already
-there swaps with it; hold Shift to keep it floating). Drag the edge between docked
-windows to resize them. **Dock all** puts each window back in its own place.
-The toolbar buttons **Project**, **Editor** and **Terminal** hide and show them.
+Kairos Commander looks like a 1993 PC space simulator, and has two views.
 
-- **Projects** (Ctrl+O): open a directory, reopen or remove recent ones, or browse
-  for one. A project is just a directory; nothing is written into it.
+- **Orbital**: the Earth and a ship per agent session. A session is Claude Code
+  working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
+  that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
+  the project, a name and an optional first instruction. Ships approach the Earth
+  as their real task list gets done (Claude's TodoWrite / Task tools); with no
+  list they keep a high orbit and only show activity. A ship that waits for you
+  (a permission, the end of a turn) flies a holding loop. One click on a ship (or
+  `1`-`9`) enters its cockpit. Sessions are kept: a dormant ship resumes its own
+  Claude Code conversation (`claude --resume <id>`) when you enter it.
+- **Cockpit**: the main monitor shows the ship's tasks and progress, what it is
+  doing, the conversation, pending authorizations (**ALLOW** / **DENY**) and the
+  instruction field: type and press Enter to send it to Claude Code. The small
+  monitors show the worktree (branch, changed files, lines added and deleted)
+  and the systems (build, test, run, running processes, the run's output). The
+  buttons act on the ship's worktree: **BUILD**, **RUN**, **TEST**, **STOP**,
+  **CODE** (Project and Editor windows), **DIFF** (`git diff HEAD`), **TERMINAL**
+  (Claude Code's own screen and the shells). These are ImKairos windows: move,
+  maximize, minimize or close them without leaving the ship. **BACK** or Escape
+  return to orbit; every session keeps running in the background.
+
+How Claude Code reports: it runs unchanged in a terminal, started with
+`--settings` hooks that write each event (prompt, tool, task list, permission,
+end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
+deleted by the IDE. Nothing is changed in your Claude Code configuration.
+
+- **Fonts**: the terminals, the explorer and the monitors use raylib's pixel font
+  or Unifont: **PIXEL / UNIFONT** in the Orbital view, `F` there, or the button
+  in the Terminal window (`font = pixel | unifont` in `settings.ini`).
 - **Project window**: click a directory to expand it, a file to open it. **+File**,
   **+Dir**, **Rename** and **Delete** ask first; Delete removes one file or one empty
   directory, never a tree. The tree follows changes made outside the IDE.
@@ -41,17 +62,15 @@ The toolbar buttons **Project**, **Editor** and **Terminal** hide and show them.
   on disk (Claude Code editing it) a clean file reloads by itself, and Ctrl+Z brings
   the previous text back; a file with unsaved changes asks: **Reload disk** or
   **Keep mine**.
-- **Terminal**: **Shell**, **Claude**, **Continue** (`claude --continue`) and
-  **Resume** (`claude --resume`) open tabs in the project directory, with your
-  environment. While the terminal has the focus every key goes to it.
-  Ctrl+Shift+C / Ctrl+Shift+V copy and paste, so does the right button; Shift+PgUp
-  and Shift+PgDn or the wheel scroll back. Ctrl+` switches between editor and
-  terminal.
-- **Build F7**, **Run F5**, **Test F6**, **Stop** (Shift+F5) run the project's
-  commands in their own tabs, after saving, and show how they ended. The commands
-  come from an optional `.kairos-commander.ini` in the project (the **Commands**
-  button creates it); without it they are guessed from `run/*-linux.sh`, a
-  Makefile, CMake, Cargo or npm.
+- **Terminal**: **Shell**, **Claude**, **Continue** and **Resume** open tabs in the
+  ship's worktree, with your environment. While the terminal has the focus every
+  key goes to it. Ctrl+Shift+C / Ctrl+Shift+V copy and paste, so does the right
+  button; Shift+PgUp and Shift+PgDn or the wheel scroll back. Ctrl+` switches
+  between editor and terminal.
+- **Build F7**, **Run F5**, **Test F6**, **Stop** (Shift+F5) also work as keys.
+  The commands come from an optional `.kairos-commander.ini` in the project;
+  without it they are guessed from `run/*-linux.sh`, a Makefile, CMake, Cargo or
+  npm.
 
 ```ini
 [commands]
@@ -61,13 +80,15 @@ test = make test
 clean = make clean
 ```
 
-- **Text - / Text +** (Ctrl+- / Ctrl+=) scale the editor and terminal text.
+- Ctrl+- / Ctrl+= scale the editor and terminal text.
 - Unsaved text is never lost: it is kept every few seconds and comes back, still
   unsaved, when the file opens again, also after a crash.
 
 What the IDE remembers lives in `~/.config/kairos-commander/` (or
-`$XDG_CONFIG_HOME`): `settings.ini`, `history.ini`, `workspaces/` (open files,
-layout, expanded directories per project) and `unsaved/`. An optional
+`$XDG_CONFIG_HOME`): `settings.ini`, `history.ini`, `sessions.ini` (the ships),
+`sessions/` (hook events not read yet), `worktrees/` (the ships' worktrees, never
+deleted by the IDE), `workspaces/` (open files, layout, expanded directories per
+project) and `unsaved/`. An optional
 `gui.ini` there changes ImKairos's settings (shadows, borders, scroll speed,
 tab width...; every key is in `lib/imkairos/examples/gui.ini`).
 
@@ -78,4 +99,5 @@ tab width...; every key is in `lib/imkairos/examples/gui.ini`).
 | How it is built, and why | [docs/technical-plan.md](docs/technical-plan.md) |
 | Checks that need a person | [docs/manual-tests.md](docs/manual-tests.md) |
 | Startup time and memory | [docs/performance.md](docs/performance.md) |
+| The pixel art and its pipeline | [docs/art.md](docs/art.md) |
 | Contributing | [AGENTS.md](AGENTS.md) |

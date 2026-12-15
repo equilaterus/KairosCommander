@@ -11,6 +11,8 @@
 void    KC_ExplorerContents(GUI_Window *window);
 void    KC_LauncherContents(GUI_Window *window);
 
+void    KC_SpaceOpenNewShip(const char *repo);  // _ui_space.h
+
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
@@ -196,8 +198,8 @@ void KC_ExplorerContents(GUI_Window *window)
     if (!APP.project_open) {
         GUI_GridForY(KC_ROW_H);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No project open.");
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "Open a project...", NULL))
-            GUI_RestoreWindow(KC_LAUNCHER_ID);
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "New ship...", NULL))
+            KC_SpaceOpenNewShip(NULL);
         return;
     }
     GUI_GridForXY(0, KC_ROW_H, 0);
@@ -243,9 +245,11 @@ static void KC_BrowseLoad(void)
     qsort(KC_BrowseNames, (size_t)KC_BrowseCount, KC_NAME_MAX, KC_NameCompare);
 }
 
+// The chosen directory goes to the New ship window
 static void KC_LauncherOpen(const char *path)
 {
-    if (KC_AppOpenProject(path)) GUI_MinimizeWindow(KC_LAUNCHER_ID);
+    GUI_MinimizeWindow(KC_LAUNCHER_ID);
+    KC_SpaceOpenNewShip(path);
 }
 
 void KC_LauncherContents(GUI_Window *window)
@@ -254,16 +258,16 @@ void KC_LauncherContents(GUI_Window *window)
     if (APP.browse_dir[0] == '\0') snprintf(APP.browse_dir, sizeof(APP.browse_dir), "%s", APP.launch_dir);
 
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBox(GUI_GridNextY()), "A project is a directory: nothing is written into it.");
+    GUI_Text(GUI_MakeBox(GUI_GridNextY()), "The project of the new ship: a directory, nothing is written into it.");
     GUI_GridForCols(6, KC_ROW_H);
     GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), APP.launcher_path, APP.launcher_path, sizeof(APP.launcher_path), EGUI_Input_Text);
     bool typed_enter = GUI_CTX.temp->control_focus_ptr == APP.launcher_path && IsKeyPressed(KEY_ENTER);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Open", NULL) || typed_enter)
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Choose", NULL) || typed_enter)
         KC_LauncherOpen(APP.launcher_path);
     if (APP.history.last[0] != '\0') {
         GUI_GridForXY(0, KC_ROW_H, 0);
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green),
-                TextFormat("Reopen last: %s", KC_Basename(APP.history.last)), NULL))
+                TextFormat("Last: %s", KC_Basename(APP.history.last)), NULL))
             KC_LauncherOpen(APP.history.last);
     }
 

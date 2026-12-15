@@ -2,6 +2,7 @@
 // > MODULE: UI TEXT
 // Monospaced text in cells, for the editor, the terminals and the explorer:
 // Unifont, the GUI's own font, loaded with the symbols terminal programs use
+// (or, by choice, raylib's pixel font for ASCII and Latin-1, Unifont for the rest)
 // (box drawing, blocks, arrows, braille spinners, dingbats) and drawn at whole
 // scales so it stays sharp.
 //
@@ -97,9 +98,25 @@ int KC_MonoWidth(int codepoint)
     return 1;
 }
 
+// raylib's own font (10 px, ASCII and Latin-1), centered in the 8x16 cell
+static bool KC_MonoPixelGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint)
+{
+    if (!((codepoint > ' ' && codepoint < 0x7F) || (codepoint >= 0xA1 && codepoint <= 0xFF))) return false;
+    Font font = GetFontDefault();
+    int index = GetGlyphIndex(font, codepoint);
+    if (font.glyphs[index].value != codepoint) return false;
+    float scale = (float)mono->scale;
+    Rectangle source = font.recs[index];
+    float left = floorf((mono->cw - source.width * scale) / 2 / scale) * scale;
+    Rectangle dest = { x + left, y + 3 * scale + font.glyphs[index].offsetY * scale, source.width * scale, source.height * scale };
+    DrawTexturePro(font.texture, source, dest, (Vector2){ 0, 0 }, 0, tint);
+    return true;
+}
+
 void KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint)
 {
     if (codepoint <= ' ') return;
+    if (mono->pixel && KC_MonoPixelGlyph(mono, codepoint, x, y, tint)) return;
     int index = codepoint < 0x10000 ? mono->glyph[codepoint] : -1;
     if (index < 0) index = mono->fallback;
     const Font *font    = &mono->font;

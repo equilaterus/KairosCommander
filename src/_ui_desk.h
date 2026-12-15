@@ -1,7 +1,8 @@
 #pragma once
 // > MODULE: UI DESK
-// What is around the windows: the toolbar, the status bar and the docking of
-// the three main windows.
+// The frame of the IDE: the Orbital or Cockpit view (_ui_space.h) on the
+// whole window, the ImKairos windows over it (Project, Editor, Terminal,
+// Diff, New ship), the shortcuts, and the docking of the three main windows.
 //
 // Docking is ImKairos's (_dock.h): a layout of three slots, the left column
 // and the right one split in two, sized from the workspace. Dragging a title
@@ -9,15 +10,7 @@
 // already there swaps), Shift moves without docking; dragging the edge
 // between two slots resizes them. The workspace keeps each window's slot,
 // its floating shape and the slots' sizes.
-#include "_ui_project.h"
-
-#define KC_TOP_H        38
-#define KC_BOTTOM_H     32
-
-#define KC_LOOK_WINDOWS EGUI_ThemeColor_Gray
-#define KC_LOOK_NAV     EGUI_ThemeColor_Gray
-#define KC_LOOK_TERM    EGUI_ThemeColor_Abstractica
-#define KC_LOOK_EDITOR  EGUI_ThemeColor_Abstractica
+#include "_ui_space.h"
 
 // > INDEX
 Rectangle KC_DeskLimits(void);
@@ -27,7 +20,6 @@ void    KC_DeskSetupLook(GUI_Setup *setup);
 void    KC_DeskApplyLayout(void);
 void    KC_DeskDockAll(void);
 void    KC_DeskCapture(void);
-void    KC_DeskBars(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
 
@@ -54,7 +46,7 @@ void KC_DeskSetupLook(GUI_Setup *setup)
 
 Rectangle KC_DeskLimits(void)
 {
-    return (Rectangle){ 0, KC_TOP_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_TOP_H - KC_BOTTOM_H };
+    return (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
 }
 
 static bool KC_DeskVisible(EKC_Win win)
@@ -80,7 +72,7 @@ void KC_DeskOpenLauncher(bool show)
     GUI_Window *window = GUI_GetWindow(KC_LAUNCHER_ID);
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_LAUNCHER_ID, KC_LauncherContents);
-        opt.title           = "Projects";
+        opt.title           = "Choose a project";
         opt.colors          = KC_LOOK_WINDOWS;
         opt.focused_face    = true;
         float width = fminf(860, (float)GetScreenWidth() - 40), height = fminf(620, (float)GetScreenHeight() - 120);
@@ -161,33 +153,12 @@ void KC_DeskCapture(void)
 // < DOCKING
 
 // > BARS
-static void KC_DeskToggleWindow(EKC_Win win)
-{
-    GUI_Window *window = GUI_GetWindow(KC_WIN_ID(win));
-    if (window == NULL)             KC_DeskOpenWindow(win);
-    else if (window->minimized)     GUI_RestoreWindow(window->id);
-    else                            GUI_MinimizeWindow(window->id);
-}
-
 static void KC_DeskSetScale(int scale)
 {
     KC_MonoSetScale(&APP.mono, scale);
     APP.settings.font_scale = APP.mono.scale;
     KC_SettingsSave(&APP.settings);
     KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
-}
-
-static void KC_DeskCommandsFile(void)
-{
-    char path[KC_PATH_MAX + 64];
-    if (!APP.project_open) return;
-    if (!KC_CommandsCreateFile(APP.project, &APP.commands)) {
-        KC_AppStatus(true, "Cannot create %s", KC_PROJECT_INI);
-        return;
-    }
-    snprintf(path, sizeof(path), "%s/%s", APP.project, KC_PROJECT_INI);
-    KC_AppOpenFile(path, 0);
-    KC_AppStatus(false, "Edit the commands and save: they apply on the next run");
 }
 
 static long KC_DeskMemoryKiB(void)
@@ -205,49 +176,6 @@ static long KC_DeskMemoryKiB(void)
     return resident;
 }
 
-void KC_DeskBars(void)
-{
-    bool project = APP.project_open;
-    GUI_ResetStyleDefaults();
-    GUI_SetThemeColors(KC_LOOK_NAV);
-    GUI_GridReset((Rectangle){ 2, 2, (float)GetScreenWidth() - 4, KC_TOP_H - 4 });
-    GUI_GridForCols(16, KC_TOP_H - 4);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Projects", NULL)) KC_DeskOpenLauncher(true);
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save", NULL)) KC_AppSaveDoc(APP.doc_selected);
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save all", NULL)) KC_AppSaveAll();
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Build F7", NULL) && project) KC_AppRunCommand(EKC_Cmd_Build);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Run F5", NULL) && project) KC_AppRunCommand(EKC_Cmd_Run);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Test F6", NULL) && project) KC_AppRunCommand(EKC_Cmd_Test);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Stop", NULL)) KC_AppStop();
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Commands", NULL)) KC_DeskCommandsFile();
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) KC_AppNewTerminal("shell", NULL);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL)) KC_TerminalStartClaude(NULL);
-    for (int i = 0; i < EKC_Win_Count; i++) {
-        EGUI_ThemeColor color = KC_DeskVisible(i) ? KC_LOOK_NAV : EGUI_ThemeColor_Red;
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), color), KC_WIN_TITLES[i], NULL)) KC_DeskToggleWindow(i);
-    }
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Dock all", NULL)) KC_DeskDockAll();
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Text -", NULL)) KC_DeskSetScale(APP.mono.scale - 1);
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Text +", NULL)) KC_DeskSetScale(APP.mono.scale + 1);
-
-    // Status: the last message, the last command, memory
-    GUI_GridReset((Rectangle){ 2, (float)GetScreenHeight() - KC_BOTTOM_H + 2, (float)GetScreenWidth() - 4, KC_BOTTOM_H - 4 });
-    GUI_GridForCols(8, KC_BOTTOM_H - 4);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(5), APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_NAV), APP.status);
-    if (APP.command_active) {
-        int slot = APP.command_term[APP.last_command];
-        bool running = slot >= 0 && APP.terms[slot].running;
-        int status = slot >= 0 ? APP.terms[slot].exit_status : -1;
-        const char *name = KC_CommandName(APP.last_command);
-        EGUI_ThemeColor color = running ? EGUI_ThemeColor_Abstractica : status == 0 ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Red;
-        const char *text = running ? TextFormat("%s: running %.0f s", name, GetTime() - APP.command_started)
-                         : status == 0 ? TextFormat("%s: OK", name) : TextFormat("%s: exit %d", name, status);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), color), text);
-    } else {
-        GUI_Text(GUI_MakeBox(GUI_GridNextXn(2)), project ? (APP.commands.from_file ? "commands: .kairos-commander.ini" : "commands: guessed") : "");
-    }
-    GUI_Text(GUI_MakeBox(GUI_GridNextX()), TextFormat("%ld MiB", KC_DeskMemoryKiB() / 1024));
-}
 // < BARS
 
 // > FRAME
@@ -266,32 +194,30 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
-// One frame of the IDE: shortcuts, windows, bars, then the GUI buffer on
-// screen with the splash and the cursor. Without `update` the last buffer
-// is shown again (nothing happened: no input, no output).
+// One frame of the IDE: shortcuts, the view into its pixel canvas, the
+// windows into the GUI buffer, then both on screen with the splash and the
+// cursor. Without `update` the last frames are shown again.
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
+        KC_SpaceBegin();
+        KC_SpaceDraw();
         BeginTextureMode(state->buffer);
-            ClearBackground(GUI_GetThemeColors(KC_LOOK_NAV).bg_color_0);
-            // ImKairos's Voronoi wallpaper, tinted as in its smoke demo
-            if (IsTextureValid(APP.wallpaper))
-                DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2,
-                    GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
+            ClearBackground(BLANK);
             GUI_BeginDraw(EGUI_Cursor_Default);
                 GUI_UpdateAndDrawWindows(APP.limits);
                 KC_DeskCapture();
-                KC_DeskBars();
             GUI_EndDraw();
         EndTextureMode();
     }
     BeginDrawing();
         ClearBackground(BLACK);
+        KC_SpacePresent();
         DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);
         KC_DeskSplash(GetTime() - APP.started);
-        GUI_DrawCursor();
+        KC_SpaceDrawCursor();
     EndDrawing();
 }
 // < FRAME
@@ -314,7 +240,7 @@ void KC_DeskShortcuts(void)
     if (in_terminal || !ctrl) return;
     if (IsKeyPressed(KEY_S) && shift)   KC_AppSaveAll();
     else if (IsKeyPressed(KEY_S))       KC_AppSaveDoc(APP.doc_selected);
-    if (IsKeyPressed(KEY_O))            KC_DeskOpenLauncher(true);
+    if (IsKeyPressed(KEY_O))            KC_SpaceOpenNewShip(NULL);
     if (IsKeyPressed(KEY_W) && APP.doc_selected >= 0) {
         if (APP.docs[APP.doc_selected].dirty) { APP.prompt = EKC_Prompt_CloseDoc; APP.prompt_doc = APP.doc_selected; }
         else KC_AppCloseDoc(APP.doc_selected);

@@ -56,6 +56,7 @@ static void TestWorkspace(void)
     workspace.selected = 1;
     workspace.explorer_width = 0.3f;
     workspace.windows[EKC_Win_Terminal] = (KC_Placement){ false, 10, 20, 700, 300, EKC_Win_Terminal };
+    workspace.windows[EKC_Win_Editor].docked = true;
     workspace.windows[EKC_Win_Explorer].slot = EKC_Win_Editor;     // Swapped
     workspace.windows[EKC_Win_Editor].slot   = EKC_Win_Explorer;
     workspace.expanded_count = 1;
@@ -71,7 +72,8 @@ static void TestWorkspace(void)
     CHECK(loaded.expanded_count == 1);
     // Another project starts from the defaults
     KC_WorkspaceLoad("/elsewhere", &loaded);
-    CHECK(loaded.file_count == 0 && loaded.windows[EKC_Win_Terminal].docked);
+    // (floating over the cockpit)
+    CHECK(loaded.file_count == 0 && !loaded.windows[EKC_Win_Terminal].docked && !loaded.windows[EKC_Win_Editor].docked);
 
     KC_Settings settings;
     KC_SettingsLoad(&settings);

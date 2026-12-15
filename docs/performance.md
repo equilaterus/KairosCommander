@@ -17,9 +17,8 @@ Most of the memory is the GL driver and the GUI's render texture (the size of th
 largest monitor); the IDE's own data is a few MiB (5,000 lines of scrollback per
 terminal at most, the open files).
 
-Idle means no input and no process output for 1.5 s: the IDE then runs at 15
-frames per second and redraws the GUI twice a second, showing the last frame in
-between. Gamescope's presentation dominates what remains; on a desktop compositor
+Idle means no input and no process output for 1.5 s: the IDE then runs at 30
+frames per second instead of 60 (the ships keep moving, so every frame is drawn). Gamescope's presentation dominates what remains; on a desktop compositor
 expect less.
 
 To measure again:

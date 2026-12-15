@@ -14,7 +14,8 @@
   chrome. Only generally reusable controls go upstream.
 - `lib/libvterm` is vendored libvterm 0.3.3 (MIT), unmodified; `run/build-libs.sh`
   builds it. Do not edit it.
-- Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`) have
+- Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`,
+  `_session.h`) have
   tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
@@ -32,6 +33,14 @@
   Never delete a project tree recursively.
 - The PTY terminal is the one process substrate for shells, Claude Code and the
   project commands. Keep the inherited environment and the project directory.
+- Sessions (ships) know what Claude Code does only from real events: the hooks
+  added with `--settings` (`_session.h`), git, the processes. Never make up
+  progress. `KC_CLAUDE` replaces the `claude` executable (the GUI test's
+  stand-in). Git and other helpers run as `KC_Proc`, never blocking a frame.
+- The Orbital and Cockpit views are pixel art at about 640x480, whole-factor
+  nearest-neighbor scaling; the art comes from `run/build-art.sh` (`docs/art.md`),
+  text and data on it are drawn by the program. A session's worktree is never
+  removed by the IDE.
 - Unsaved text must survive anything: keep the `unsaved/` copies working.
 - Configuration is human-readable INI outside the project. A project never needs
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.

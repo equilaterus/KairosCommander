@@ -83,6 +83,7 @@ typedef struct {
     int             x, y;
     bool            maximized;
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
+    bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
 } KC_Settings;
 
 // > INDEX
@@ -319,8 +320,11 @@ void KC_WorkspaceDefault(KC_Workspace *workspace)
     memset(workspace, 0, sizeof(*workspace));
     workspace->explorer_width   = 0.22f;
     workspace->terminal_height  = 0.36f;
-    for (int i = 0; i < EKC_Win_Count; i++)
-        workspace->windows[i] = (KC_Placement){ true, 80.0f + 40 * i, 80.0f + 40 * i, 640, 420, i };
+    // Floating over the cockpit: the project at the left, the editor and the
+    // terminal at the right, one over the other
+    workspace->windows[EKC_Win_Explorer]    = (KC_Placement){ false, 24, 40, 320, 620, EKC_Win_Explorer };
+    workspace->windows[EKC_Win_Editor]      = (KC_Placement){ false, 356, 40, 920, 620, EKC_Win_Editor };
+    workspace->windows[EKC_Win_Terminal]    = (KC_Placement){ false, 300, 160, 960, 560, EKC_Win_Terminal };
 }
 
 static void KC_WorkspaceEntry(const char *section, const char *key, const char *value, void *user)
@@ -410,13 +414,15 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         if (strcmp(key, "maximized") == 0)  settings->maximized = atoi(value) != 0;
     } else if (strcmp(section, "text") == 0 && strcmp(key, "scale") == 0) {
         settings->font_scale = atoi(value);
+    } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
+        settings->pixel_font = strcmp(value, "unifont") != 0;
     }
 }
 
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1 };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = true };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
@@ -429,8 +435,11 @@ bool KC_SettingsSave(const KC_Settings *settings)
     if (!KC_ConfigPath("settings.ini", path, sizeof(path))) return false;
     snprintf(text, sizeof(text),
         "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\n\n"
-        "# Editor and terminal text: 1 = 16 px Unifont, 2 = 32 px...\n[text]\nscale = %d\n",
-        settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale);
+        "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
+        "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
+        "[text]\nscale = %d\nfont = %s\n",
+        settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
+        settings->pixel_font ? "pixel" : "unifont");
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS

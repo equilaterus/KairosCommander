@@ -6,7 +6,9 @@
 //   _project.h _explorer.h _terminal.h                         no drawing, tested in tst/
 //   _app.h                                                      state and actions
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
-//   _ui_desk.h                                                  docking, bars, shortcuts
+//   _session.h                                                  agent sessions: hooks, worktrees (tested)
+//   _ui_diff.h _ui_space.h                                      the Diff window; Orbital and Cockpit views
+//   _ui_desk.h                                                  the frame, docking, shortcuts
 //   _script.h                                                   KC_SCRIPT, headless checks
 #define IDE_SYNTAX_HL 0
 #define IMPLEMENT_ALL 1
@@ -22,8 +24,7 @@
 
 #define KC_IDLE_S       1.5     // Without input or output this long, draw fewer frames
 #define KC_FPS          60
-#define KC_IDLE_FPS     15
-#define KC_IDLE_DRAW_S  0.5     // Idle, the GUI is drawn again this often (caret, clocks)
+#define KC_IDLE_FPS     30      // The ships keep moving: fewer frames, all drawn
 
 static GUI_State    KC_GUI_STATE;
 static GUI_Setup    KC_GUI_SETUP;
@@ -107,6 +108,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "Cannot load %s\n", KC_MONO_PATH);
         return 1;
     }
+    APP.mono.pixel = APP.settings.pixel_font;
     APP.splash      = LoadTexture(BROKY_AI_ROOT "/commander.png");
     // At half the size, drawn twice as big: a quarter of the time before the
     // first frame (0.9 s for 2560x1440 unoptimized), its cells look the same
@@ -114,17 +116,16 @@ int main(int argc, char **argv)
     APP.started = GetTime();
     APP.limits  = KC_DeskLimits();
 
+    // The Orbital view with the sessions of last time, dormant until selected;
+    // the IDE windows open from a cockpit
+    KC_SpaceLoad();
+    KC_SessionsLoad(APP.sessions, &APP.session_count);
     KC_DeskOpenLauncher(false);
-    for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
     KC_DeskApplyLayout();
-    bool opened = false;
-    if (argc > 1)                           opened = KC_AppOpenProject(argv[1]);
-    else if (APP.history.last[0] != '\0')   opened = KC_AppOpenProject(APP.history.last);
-    if (!opened) KC_DeskOpenLauncher(true);
-    KC_AppStatus(false, "Kairos Commander ready");
+    if (argc > 1 || APP.session_count == 0) KC_SpaceOpenNewShip(argc > 1 ? argv[1] : NULL);
+    KC_AppStatus(false, "Kairos Commander ready: %d ship%s in orbit", APP.session_count, APP.session_count == 1 ? "" : "s");
 
     int frames = 0;
-    double next_idle_draw = 0;
     while (!APP.quit) {
         double now = GetTime();
         if (KC_InputActivity()) APP.last_activity = now;
@@ -134,9 +135,7 @@ int main(int argc, char **argv)
         KC_ScriptStep(now);
         // Closing the window keeps unsaved text for the next time
         if (WindowShouldClose()) APP.quit = true;
-        bool update = !idle || now >= next_idle_draw || APP.quit;
-        if (update) next_idle_draw = now + KC_IDLE_DRAW_S;
-        KC_DeskFrame(&KC_GUI_STATE, update);
+        KC_DeskFrame(&KC_GUI_STATE, true);
 
         frames++;
         if (frames == 1) fprintf(stderr, "KC_METRICS first_frame_ms=%.1f\n", KC_Milliseconds(process_start));
@@ -145,6 +144,11 @@ int main(int argc, char **argv)
 
     KC_SaveWindowSettings();
     KC_AppCloseProject();
+    // Claude Code ends with the IDE; each session resumes the next time
+    KC_AppSaveSessions();
+    KC_AppCloseAllTerminals();
+    for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
+    KC_SpaceUnload();
     KC_HistorySave(&APP.history);
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);

@@ -287,6 +287,122 @@ static void TestDocking(void)
     TEST_Expect("the explorer is still docked", explorer->docked);
 }
 
+// Writes a hook event into the session's events directory, as Claude Code's
+// hook does (a temporary name, then the final one)
+static void HookEvent(KC_Session *session, const char *json)
+{
+    static int sequence;
+    char directory[KC_PATH_MAX], path[KC_PATH_MAX + 64], final[KC_PATH_MAX + 64];
+    KC_SessionEventsDir(session, directory, sizeof(directory));
+    snprintf(path, sizeof(path), "%s/.e.test", directory);
+    snprintf(final, sizeof(final), "%s/%019d-1.json", directory, ++sequence);
+    FILE *file = fopen(path, "w");
+    fputs(json, file);
+    fclose(file);
+    rename(path, final);
+}
+
+static bool WaitFor(bool (*condition)(void), double seconds)
+{
+    double end = RealTime() + seconds;
+    while (!condition() && RealTime() < end) Frame();
+    return condition();
+}
+
+static bool ShipReady(void)    { return APP.session_count == 1 && APP.sessions[0].term >= 0; }
+static bool ShipWorking(void)  { return APP.sessions[0].state == EKC_Ship_Working && APP.sessions[0].task_count == 2; }
+static bool ShipAsks(void)     { return APP.sessions[0].state == EKC_Ship_Permission; }
+static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
+
+// The Claude Code stand-in's screen (cat: it shows what it is sent)
+static bool ClaudeShows(const char *text, double seconds)
+{
+    static char screen[1 << 16];
+    double end = RealTime() + seconds;
+    do {
+        Frame();
+        KC_Terminal *term = &APP.terms[APP.sessions[0].term];
+        KC_TermText(term, -term->sb_count, 0, term->rows - 1, term->cols - 1, screen, sizeof(screen));
+        if (strstr(screen, text) != NULL) return true;
+    } while (RealTime() < end);
+    return false;
+}
+
+// A ship: a session in its own worktree, its state from hook events, its
+// cockpit's monitor and buttons, and back to orbit with it still running
+static void TestShips(void)
+{
+    char command[2048], repo[600];
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+    snprintf(command, sizeof(command),
+        "mkdir -p '%s' && cd '%s' && git init -q && git config user.email t@t && git config user.name t && "
+        "printf 'int main;\n' > main.c && printf '[commands]\nbuild = echo built-in-$(basename $PWD)\n' > .kairos-commander.ini && "
+        "git add -A && git commit -qm init", repo, repo);
+    TEST_Expect("a repository to fly from", system(command) == 0);
+    for (int i = 0; i < EKC_Win_Count; i++) GUI_MinimizeWindow(KC_WIN_ID(i));     // The cockpit in sight
+    KC_SpaceEnterOrbital();
+    TEST_Expect("a ship is launched", KC_AppNewSession(repo, "Probe", "") && APP.session_count == 1);
+    KC_Session *session = &APP.sessions[0];
+    TEST_Expect("in a worktree of its own", session->worktree && strstr(session->dir, "/worktrees/probe-") != NULL);
+    TEST_Expect("Claude Code starts once the worktree exists", WaitFor(ShipReady, 10) && APP.terms[session->term].running);
+
+    HookEvent(session, "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}");
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Port it\"}");
+    HookEvent(session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
+        "{\"content\":\"One\",\"status\":\"completed\",\"activeForm\":\"Doing one\"},"
+        "{\"content\":\"Two\",\"status\":\"in_progress\",\"activeForm\":\"Doing two\"}]}}");
+    TEST_Expect("its hook events give its state and tasks", WaitFor(ShipWorking, 3));
+    Frames(30);
+    TEST_Expect("half its tasks done: it came nearer", SPACE.ships_view[0].radius < 0.9f);
+
+    // A click on the ship: its cockpit, its worktree the open project
+    Rectangle ship = KC_SpaceShipRect(0);
+    TEST_IN.mouse = Center(ship); Frame();
+    TEST_Click(Center(ship)); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("a click on the ship enters its cockpit", SPACE.view == EKC_View_Cockpit && APP.session == 0);
+    TEST_Expect("its worktree is the open project", WaitFor(WorktreeOpen, 3));
+    TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
+
+    // The instruction field: typed, Enter sends it to Claude Code
+    GUI_SetFocus(NULL);
+    TEST_IN.mouse = (Vector2){ 5, 5 };
+    TEST_Type("hello ship"); Frame();
+    TEST_ExpectString("typing goes to the instruction field", SPACE.input, "hello ship");
+    TEST_Key(KEY_ENTER); Frame();
+    TEST_Expect("Enter sends it to Claude Code", ClaudeShows("hello ship", 3) && SPACE.input[0] == '\0');
+
+    // An authorization: ALLOW answers Claude Code's prompt
+    HookEvent(session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"make test\"}}");
+    TEST_Expect("a permission request shows", WaitFor(ShipAsks, 3) && strcmp(session->permission, "Bash make test") == 0);
+    KC_AppAnswerPermission(true);
+    TEST_Expect("answered, it works again", session->state == EKC_Ship_Working && session->permission[0] == '\0');
+
+    // BUILD runs the worktree's build; CODE and DIFF open their windows
+    Rectangle build = KC_SpaceButtonRect(EKC_Button_Build);
+    TEST_IN.mouse = Center(build); Frame();
+    TEST_Click(Center(build)); Frame();
+    TEST_Release(); Frame();
+    char built[128];
+    snprintf(built, sizeof(built), "built-in-%s", KC_Basename(session->dir));
+    TEST_Expect("BUILD runs the build in the worktree", WaitTerminal(built, 5));
+    KC_SpaceButton(EKC_Button_Code); Frame();
+    GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+    TEST_Expect("CODE shows the editor", editor != NULL && !editor->minimized);
+    KC_SpaceButton(EKC_Button_Diff); Frame();
+    TEST_Expect("DIFF opens the diff window", GUI_GetWindow(KC_DIFF_ID) != NULL && !GUI_GetWindow(KC_DIFF_ID)->minimized);
+
+    // Escape: back to orbit, the windows hidden, the session still running
+    GUI_SetFocus(NULL);
+    TEST_IN.mouse = (Vector2){ 5, 5 };
+    TEST_Key(KEY_ESCAPE); Frame();
+    TEST_Expect("Escape goes back to the orbital view", SPACE.view == EKC_View_Orbital && GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor))->minimized);
+    TEST_Expect("its Claude Code goes on", APP.terms[session->term].running);
+    KC_SpaceEnterCockpit(0); Frame();
+    TEST_Expect("the cockpit again: its windows as they were", !GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor))->minimized);
+    TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
+}
+
 static void TestExplorerPrompts(void)
 {
     char path[1024];
@@ -322,6 +438,14 @@ int main(void)
     WriteFile("src/a.c", "int a;\n");
     setenv("XDG_CONFIG_HOME", config, 1);
     setenv("SHELL", "/bin/sh", 1);
+    // Claude Code's stand-in: shows what it is sent
+    char fake[400];
+    snprintf(fake, sizeof(fake), "%s/fake-claude", base);
+    FILE *script = fopen(fake, "w");
+    fputs("#!/bin/sh\nexec cat\n", script);
+    fclose(script);
+    chmod(fake, 0755);
+    setenv("KC_CLAUDE", fake, 1);
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) return 1;
 
     KC_AppInit();
@@ -335,10 +459,12 @@ int main(void)
     gui_temp  = GUI_MakeTempDefault();
     GUI_SetContext(&gui_state, &gui_setup, &gui_temp);
     TEST_Expect("monospaced font loads", KC_MonoLoad(&APP.mono, 1));
+    KC_SpaceLoad();
     KC_DeskOpenLauncher(false);
     for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
     KC_DeskApplyLayout();
     TEST_Expect("project opens", KC_AppOpenProject(project));
+    KC_DeskDockAll();       // The windows tested docked, as in the desk of before
     Frames(3);
 
     TestExplorerOpensFile();
@@ -349,8 +475,12 @@ int main(void)
     TestCommands();
     TestDocking();
     TestExplorerPrompts();
+    TestShips();
 
     KC_AppCloseProject();
+    KC_AppCloseAllTerminals();
+    for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
+    KC_SpaceUnload();
     KC_MonoUnload(&APP.mono);
     GUI_UnloadSetup(&gui_setup);
     GUI_UnloadState(&gui_state);

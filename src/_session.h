@@ -1,0 +1,920 @@
+#pragma once
+// > MODULE: SESSION
+// An agent session: Claude Code working on a project, in its own git
+// worktree when the project is a repository. Each one is a ship in the
+// Orbital view; this module only keeps its real state, nothing here draws.
+//
+// What a session knows comes from real events:
+//
+//   Claude Code's hooks       Kairos Commander starts `claude` with --settings
+//                             adding hooks that write each event (the JSON on
+//                             their stdin) to a file of its own in the
+//                             session's events directory. KC_SessionPoll reads
+//                             them in order, applies them and deletes them:
+//                             prompts, tools, the task list (TodoWrite,
+//                             TaskCreate, TaskUpdate), permission requests,
+//                             the end of a turn with Claude's last message.
+//   git                       `git status` and `git diff --numstat` in the
+//                             worktree, run as child processes that are read
+//                             without blocking.
+//
+//   $XDG_CONFIG_HOME/kairos-commander/
+//       sessions.ini                    the sessions and what they knew
+//       sessions/<id>/events/           events not read yet
+//       worktrees/<name>-<id8>/         the worktrees (branch kc/<name>-<id8>)
+//
+// Nothing is ever deleted from a worktree; dismissing a session keeps it.
+#include <dirent.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include "_project.h"
+
+#define KC_MAX_SESSIONS     12
+#define KC_MAX_TASKS        32
+#define KC_MAX_MESSAGES     8
+#define KC_MAX_CHANGED      12
+#define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
+#define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
+
+// > TYPES
+// A child process whose output (stdout and stderr) is read without blocking
+typedef struct {
+    pid_t           pid;            // -1 when none
+    int             fd;
+    char            *out;
+    size_t          length, capacity;
+    bool            running;
+    int             exit_status;
+} KC_Proc;
+
+typedef enum {
+    EKC_Task_Pending,
+    EKC_Task_Active,
+    EKC_Task_Done,
+} EKC_Task;
+
+typedef struct {
+    char            id[16];         // TaskCreate's number; empty for TodoWrite
+    char            text[160];
+    char            active[160];    // What Claude says while doing it
+    EKC_Task        state;
+} KC_Task;
+
+typedef enum {
+    EKC_Ship_Dormant,       // Claude Code is not running: it resumes when selected
+    EKC_Ship_Launching,     // The worktree is being made, or Claude Code starting
+    EKC_Ship_Ready,         // Claude Code started and waits for a first instruction
+    EKC_Ship_Working,
+    EKC_Ship_Permission,    // A tool waits for the user's authorization
+    EKC_Ship_Waiting,       // A turn ended: waits for the user
+    EKC_Ship_Failed,        // The worktree could not be made
+    EKC_Ship_Count
+} EKC_Ship;
+
+typedef struct {
+    bool            from_user;
+    char            text[1024];
+} KC_Message;
+
+typedef struct {
+    char            id[40];                 // Claude Code's session id (a UUID)
+    char            name[48];
+    char            repo[KC_PATH_MAX];      // The project
+    char            dir[KC_PATH_MAX];       // Where it works: its worktree, or the project
+    char            branch[96];
+    char            mission[256];           // The first instruction
+    bool            worktree;
+    bool            started;                // Claude Code ran once: it resumes, not starts
+    int             hull;                   // Ship design
+    EKC_Ship        state;
+    char            activity[160];          // What it is doing now
+    char            permission[200];        // The pending authorization
+    char            error[200];
+    KC_Task         tasks[KC_MAX_TASKS];
+    int             task_count;
+    KC_Message      messages[KC_MAX_MESSAGES];  // Oldest first
+    int             message_count;
+    int             events;                 // Events read since it opened
+    double          last_event;
+    // git, in the worktree
+    bool            git_ok;
+    int             files, untracked, added, deleted;     // Files in `git status`, lines in the diff
+    int             changed_count;
+    char            changed[KC_MAX_CHANGED][128];   // "M src/a.c", as git status
+    KC_Proc         git;
+    double          next_git, next_poll;
+    KC_Proc         setup;                  // git worktree add
+    // The application's
+    int             term;                   // Slot of its Claude Code terminal, -1 if none
+    bool            dirty;                  // To be saved
+} KC_Session;
+
+// > INDEX
+// JSON, enough to read Claude Code's hook events: `value` points at a value
+const char *KC_JsonSkip(const char *value);
+const char *KC_JsonGet(const char *object, const char *key);
+const char *KC_JsonFirst(const char *array);
+const char *KC_JsonNext(const char *item);
+bool    KC_JsonString(const char *value, char *out, size_t cap);
+bool    KC_JsonField(const char *object, const char *key, char *out, size_t cap);
+
+bool    KC_ProcStart(KC_Proc *proc, const char *cwd, char *const argv[]);
+bool    KC_ProcPoll(KC_Proc *proc);         // True once, when it ended
+void    KC_ProcFree(KC_Proc *proc);
+
+// A new session on `repo`: its worktree is made in the background
+// (KC_SessionPoll); `mission` may be empty
+bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *mission);
+void    KC_SessionPoll(KC_Session *session, double now);
+void    KC_SessionApplyEvent(KC_Session *session, const char *json);
+bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
+// The argv to start Claude Code for it (resuming once it ran), in `store`
+int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
+void    KC_SessionProgress(const KC_Session *session, int *done, int *total);
+const char *KC_SessionCurrentTask(const KC_Session *session);
+bool    KC_SessionWaitsForUser(const KC_Session *session);
+const char *KC_ShipStateName(EKC_Ship state);
+void    KC_SessionFree(KC_Session *session);
+
+bool    KC_SessionsLoad(KC_Session *list, int *count);
+bool    KC_SessionsSave(const KC_Session *list, int count);
+
+// > IMPLEMENTATION
+#ifdef IMPLEMENT_ALL
+
+// > JSON
+static const char *KC_JsonSpace(const char *p)
+{
+    while (p != NULL && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    return p;
+}
+
+static const char *KC_JsonSkipString(const char *p)
+{
+    for (p++; *p != '\0' && *p != '"'; p++)
+        if (*p == '\\' && p[1] != '\0') p++;
+    return *p == '"' ? p + 1 : p;
+}
+
+// Past one value, and the spaces after it
+const char *KC_JsonSkip(const char *value)
+{
+    const char *p = KC_JsonSpace(value);
+    if (p == NULL || *p == '\0') return p;
+    if (*p == '"') return KC_JsonSpace(KC_JsonSkipString(p));
+    if (*p == '{' || *p == '[') {
+        int depth = 0;
+        while (*p != '\0') {
+            if (*p == '"') { p = KC_JsonSkipString(p); continue; }
+            if (*p == '{' || *p == '[') depth++;
+            if (*p == '}' || *p == ']') depth--;
+            p++;
+            if (depth == 0) break;
+        }
+        return KC_JsonSpace(p);
+    }
+    while (*p != '\0' && *p != ',' && *p != '}' && *p != ']') p++;     // Number, true, false, null
+    return KC_JsonSpace(p);
+}
+
+// The value of `key` in the object, NULL if it has none
+const char *KC_JsonGet(const char *object, const char *key)
+{
+    const char *p = KC_JsonSpace(object);
+    if (p == NULL || *p != '{') return NULL;
+    size_t length = strlen(key);
+    p = KC_JsonSpace(p + 1);
+    while (*p == '"') {
+        const char *name = p + 1;
+        const char *end = KC_JsonSkipString(p);
+        bool match = (size_t)(end - 1 - name) == length && strncmp(name, key, length) == 0;
+        p = KC_JsonSpace(end);
+        if (*p != ':') return NULL;
+        p = KC_JsonSpace(p + 1);
+        if (match) return p;
+        p = KC_JsonSkip(p);
+        if (*p == ',') p = KC_JsonSpace(p + 1);
+    }
+    return NULL;
+}
+
+const char *KC_JsonFirst(const char *array)
+{
+    const char *p = KC_JsonSpace(array);
+    if (p == NULL || *p != '[') return NULL;
+    p = KC_JsonSpace(p + 1);
+    return *p == ']' || *p == '\0' ? NULL : p;
+}
+
+const char *KC_JsonNext(const char *item)
+{
+    const char *p = KC_JsonSkip(item);
+    if (p == NULL || *p != ',') return NULL;
+    return KC_JsonSpace(p + 1);
+}
+
+static void KC_Utf8Put(char *out, size_t cap, size_t *at, unsigned codepoint)
+{
+    char bytes[4];
+    int count;
+    if (codepoint < 0x80)       { bytes[0] = (char)codepoint; count = 1; }
+    else if (codepoint < 0x800) { bytes[0] = (char)(0xC0 | (codepoint >> 6)); bytes[1] = (char)(0x80 | (codepoint & 0x3F)); count = 2; }
+    else if (codepoint < 0x10000) {
+        bytes[0] = (char)(0xE0 | (codepoint >> 12)); bytes[1] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+        bytes[2] = (char)(0x80 | (codepoint & 0x3F)); count = 3;
+    } else {
+        bytes[0] = (char)(0xF0 | (codepoint >> 18)); bytes[1] = (char)(0x80 | ((codepoint >> 12) & 0x3F));
+        bytes[2] = (char)(0x80 | ((codepoint >> 6) & 0x3F)); bytes[3] = (char)(0x80 | (codepoint & 0x3F)); count = 4;
+    }
+    if (*at + (size_t)count >= cap) return;
+    memcpy(out + *at, bytes, (size_t)count);
+    *at += (size_t)count;
+}
+
+// A string value, unescaped and cut to `cap` (whole characters); false if
+// it is not a string
+bool KC_JsonString(const char *value, char *out, size_t cap)
+{
+    const char *p = KC_JsonSpace(value);
+    if (cap == 0) return false;
+    out[0] = '\0';
+    if (p == NULL || *p != '"') return false;
+    size_t at = 0;
+    for (p++; *p != '\0' && *p != '"'; p++) {
+        if (*p != '\\') {
+            unsigned char c = (unsigned char)*p;
+            size_t bytes = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+            if (at + bytes >= cap) {    // Whole characters only
+                while (*p != '\0' && *p != '"') { if (*p == '\\' && p[1]) p++; p++; }
+                break;
+            }
+            out[at++] = *p;
+            continue;
+        }
+        p++;
+        switch (*p) {
+        case 'n': KC_Utf8Put(out, cap, &at, '\n'); break;
+        case 't': KC_Utf8Put(out, cap, &at, '\t'); break;
+        case 'r': break;
+        case 'b': case 'f': break;
+        case 'u': {
+            unsigned codepoint = 0;
+            if (sscanf(p + 1, "%4x", &codepoint) != 1) break;
+            p += 4;
+            if (codepoint >= 0xD800 && codepoint < 0xDC00 && p[1] == '\\' && p[2] == 'u') {
+                unsigned low = 0;
+                if (sscanf(p + 3, "%4x", &low) == 1 && low >= 0xDC00 && low < 0xE000) {
+                    codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                    p += 6;
+                }
+            }
+            KC_Utf8Put(out, cap, &at, codepoint);
+            break;
+        }
+        case '\0': p--; break;
+        default: KC_Utf8Put(out, cap, &at, (unsigned char)*p); break;
+        }
+    }
+    out[at] = '\0';
+    return true;
+}
+
+bool KC_JsonField(const char *object, const char *key, char *out, size_t cap)
+{
+    const char *value = KC_JsonGet(object, key);
+    if (value == NULL) { if (cap) out[0] = '\0'; return false; }
+    return KC_JsonString(value, out, cap);
+}
+// < JSON
+
+// > PROCESSES
+bool KC_ProcStart(KC_Proc *proc, const char *cwd, char *const argv[])
+{
+    int pipe_fds[2];
+    memset(proc, 0, sizeof(*proc));
+    proc->pid = -1;
+    proc->fd  = -1;
+    if (pipe(pipe_fds) != 0) return false;
+    pid_t pid = fork();
+    if (pid < 0) { close(pipe_fds[0]); close(pipe_fds[1]); return false; }
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDONLY);
+        if (null >= 0) dup2(null, 0);
+        dup2(pipe_fds[1], 1);
+        dup2(pipe_fds[1], 2);
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+        if (cwd != NULL && chdir(cwd) != 0) _exit(126);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(pipe_fds[1]);
+    fcntl(pipe_fds[0], F_SETFL, fcntl(pipe_fds[0], F_GETFL) | O_NONBLOCK);
+    fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
+    proc->pid           = pid;
+    proc->fd            = pipe_fds[0];
+    proc->running       = true;
+    proc->exit_status   = -1;
+    return true;
+}
+
+bool KC_ProcPoll(KC_Proc *proc)
+{
+    if (!proc->running) return false;
+    char buffer[4096];
+    for (;;) {
+        ssize_t count = read(proc->fd, buffer, sizeof(buffer));
+        if (count <= 0) break;
+        if (proc->length + (size_t)count + 1 > proc->capacity) {
+            size_t capacity = proc->capacity ? proc->capacity * 2 : 8192;
+            while (capacity < proc->length + (size_t)count + 1) capacity *= 2;
+            char *grown = realloc(proc->out, capacity);
+            if (grown == NULL) break;
+            proc->out       = grown;
+            proc->capacity  = capacity;
+        }
+        memcpy(proc->out + proc->length, buffer, (size_t)count);
+        proc->length += (size_t)count;
+        proc->out[proc->length] = '\0';
+    }
+    int status;
+    if (waitpid(proc->pid, &status, WNOHANG) != proc->pid) return false;
+    // The rest of its output, now that it ended
+    ssize_t count;
+    while ((count = read(proc->fd, buffer, sizeof(buffer))) > 0) {
+        char *grown = realloc(proc->out, proc->length + (size_t)count + 1);
+        if (grown == NULL) break;
+        proc->out = grown;
+        memcpy(proc->out + proc->length, buffer, (size_t)count);
+        proc->length += (size_t)count;
+        proc->out[proc->length] = '\0';
+    }
+    close(proc->fd);
+    proc->fd            = -1;
+    proc->running       = false;
+    proc->pid           = -1;
+    proc->exit_status   = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (proc->out == NULL) { proc->out = calloc(1, 1); proc->capacity = 1; }
+    return true;
+}
+
+void KC_ProcFree(KC_Proc *proc)
+{
+    if (proc->running && proc->pid > 0) {
+        kill(proc->pid, SIGTERM);
+        waitpid(proc->pid, NULL, 0);
+    }
+    if (proc->fd >= 0) close(proc->fd);
+    free(proc->out);
+    memset(proc, 0, sizeof(*proc));
+    proc->pid = -1;
+    proc->fd  = -1;
+}
+// < PROCESSES
+
+// > SESSION
+const char *KC_ShipStateName(EKC_Ship state)
+{
+    static const char *names[EKC_Ship_Count] = {
+        "DORMANT", "LAUNCHING", "READY", "WORKING", "AUTHORIZE", "WAITING", "FAILED"
+    };
+    return state < EKC_Ship_Count ? names[state] : "?";
+}
+
+bool KC_SessionWaitsForUser(const KC_Session *session)
+{
+    return session->state == EKC_Ship_Ready || session->state == EKC_Ship_Permission || session->state == EKC_Ship_Waiting;
+}
+
+void KC_SessionProgress(const KC_Session *session, int *done, int *total)
+{
+    *done = 0;
+    *total = session->task_count;
+    for (int i = 0; i < session->task_count; i++) *done += session->tasks[i].state == EKC_Task_Done;
+}
+
+const char *KC_SessionCurrentTask(const KC_Session *session)
+{
+    for (int i = 0; i < session->task_count; i++)
+        if (session->tasks[i].state == EKC_Task_Active)
+            return session->tasks[i].active[0] ? session->tasks[i].active : session->tasks[i].text;
+    for (int i = 0; i < session->task_count; i++)
+        if (session->tasks[i].state == EKC_Task_Pending) return session->tasks[i].text;
+    return session->mission;
+}
+
+static void KC_SessionUuid(char *out, size_t size)
+{
+    unsigned char bytes[16] = { 0 };
+    FILE *file = fopen("/dev/urandom", "rb");
+    if (file == NULL || fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes)) {
+        uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 32) ^ (uint64_t)clock();
+        for (int i = 0; i < 16; i++) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; bytes[i] = (unsigned char)(seed >> 56); }
+    }
+    if (file != NULL) fclose(file);
+    bytes[6] = (unsigned char)((bytes[6] & 0x0F) | 0x40);      // Version 4
+    bytes[8] = (unsigned char)((bytes[8] & 0x3F) | 0x80);
+    snprintf(out, size, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
+}
+
+// Letters, digits and '-' only: a name for the branch and the directory
+static void KC_SessionSlug(const char *name, char *out, size_t size)
+{
+    size_t at = 0;
+    for (const char *p = name; *p != '\0' && at + 1 < size && at < 24; p++) {
+        char c = (char)tolower((unsigned char)*p);
+        if (isalnum((unsigned char)c)) out[at++] = c;
+        else if (at > 0 && out[at - 1] != '-') out[at++] = '-';
+    }
+    while (at > 0 && out[at - 1] == '-') at--;
+    if (at == 0 && size > 4) { memcpy(out, "ship", 4); at = 4; }
+    out[at] = '\0';
+}
+
+bool KC_SessionEventsDir(const KC_Session *session, char *out, size_t size)
+{
+    char name[96];
+    snprintf(name, sizeof(name), "sessions/%s", session->id);
+    if (!KC_ConfigPath("sessions", out, size)) return false;
+    mkdir(out, 0700);
+    if (!KC_ConfigPath(name, out, size)) return false;
+    mkdir(out, 0700);
+    snprintf(name, sizeof(name), "sessions/%s/events", session->id);
+    if (!KC_ConfigPath(name, out, size)) return false;
+    mkdir(out, 0700);
+    return true;
+}
+
+static void KC_SessionStartGit(KC_Session *session)
+{
+    char *argv[] = { "sh", "-c", "git status --porcelain=v1 -b && echo '##KC##' && git diff --numstat HEAD", NULL };
+    KC_ProcStart(&session->git, session->dir, argv);
+}
+
+bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *mission)
+{
+    char slug[32], git_dir[KC_PATH_MAX + 8];
+    memset(session, 0, sizeof(*session));
+    session->term       = -1;
+    session->git.pid    = -1;
+    session->setup.pid  = -1;
+    KC_SessionUuid(session->id, sizeof(session->id));
+    snprintf(session->name, sizeof(session->name), "%s", name[0] ? name : KC_Basename(repo));
+    snprintf(session->repo, sizeof(session->repo), "%s", repo);
+    snprintf(session->mission, sizeof(session->mission), "%s", mission);
+    session->hull   = (int)(KC_Hash(session->id, strlen(session->id)) % 3);
+    session->dirty  = true;
+    KC_SessionSlug(session->name, slug, sizeof(slug));
+    snprintf(git_dir, sizeof(git_dir), "%s/.git", repo);
+    session->worktree = access(git_dir, F_OK) == 0;
+    if (!session->worktree) {
+        // Not a repository: it works in the project itself
+        snprintf(session->dir, sizeof(session->dir), "%s", repo);
+        session->state = EKC_Ship_Launching;
+        return true;
+    }
+    char relative[96];
+    snprintf(relative, sizeof(relative), "worktrees/%s-%.8s", slug, session->id);
+    if (!KC_ConfigPath("worktrees", session->dir, sizeof(session->dir))) return false;
+    mkdir(session->dir, 0700);
+    if (!KC_ConfigPath(relative, session->dir, sizeof(session->dir))) return false;
+    snprintf(session->branch, sizeof(session->branch), "kc/%s-%.8s", slug, session->id);
+    char *argv[] = { "git", "worktree", "add", "-b", session->branch, session->dir, NULL };
+    if (!KC_ProcStart(&session->setup, repo, argv)) return false;
+    session->state = EKC_Ship_Launching;
+    snprintf(session->activity, sizeof(session->activity), "Making worktree %s", session->branch);
+    return true;
+}
+
+// > EVENTS
+static void KC_SessionMessage(KC_Session *session, bool from_user, const char *text)
+{
+    if (text[0] == '\0') return;
+    if (session->message_count == KC_MAX_MESSAGES) {
+        memmove(&session->messages[0], &session->messages[1], (KC_MAX_MESSAGES - 1) * sizeof(KC_Message));
+        session->message_count--;
+    }
+    KC_Message *message = &session->messages[session->message_count++];
+    message->from_user = from_user;
+    snprintf(message->text, sizeof(message->text), "%s", text);
+}
+
+static EKC_Task KC_TaskState(const char *status)
+{
+    if (strcmp(status, "completed") == 0)   return EKC_Task_Done;
+    if (strcmp(status, "in_progress") == 0) return EKC_Task_Active;
+    return EKC_Task_Pending;
+}
+
+// What a tool does, in a few words: "Edit main.c", "Bash make test"
+static void KC_SessionToolSummary(const char *tool, const char *input, char *out, size_t size)
+{
+    static const char *keys[] = { "file_path", "command", "pattern", "url", "description", "query", "path", "prompt" };
+    char detail[160] = "";
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]) && detail[0] == '\0'; i++)
+        KC_JsonField(input, keys[i], detail, sizeof(detail));
+    for (char *p = detail; *p; p++) if (*p == '\n' || *p == '\t') *p = ' ';
+    const char *shown = strchr(detail, '/') != NULL && strchr(detail, ' ') == NULL ? KC_Basename(detail) : detail;
+    snprintf(out, size, "%s%s%s", tool, shown[0] ? " " : "", shown);
+}
+
+static void KC_SessionTasks(KC_Session *session, const char *tool, const char *input)
+{
+    char text[160], status[32], id[16];
+    if (strcmp(tool, "TodoWrite") == 0) {
+        session->task_count = 0;
+        for (const char *item = KC_JsonFirst(KC_JsonGet(input, "todos")); item != NULL && session->task_count < KC_MAX_TASKS; item = KC_JsonNext(item)) {
+            KC_Task *task = &session->tasks[session->task_count++];
+            memset(task, 0, sizeof(*task));
+            KC_JsonField(item, "content", task->text, sizeof(task->text));
+            KC_JsonField(item, "activeForm", task->active, sizeof(task->active));
+            KC_JsonField(item, "status", status, sizeof(status));
+            task->state = KC_TaskState(status);
+        }
+    } else if (strcmp(tool, "TaskCreate") == 0 && session->task_count < KC_MAX_TASKS) {
+        // Claude Code numbers its tasks from 1, in the order they are made
+        KC_Task *task = &session->tasks[session->task_count];
+        memset(task, 0, sizeof(*task));
+        snprintf(task->id, sizeof(task->id), "%d", session->task_count + 1);
+        KC_JsonField(input, "subject", task->text, sizeof(task->text));
+        KC_JsonField(input, "activeForm", task->active, sizeof(task->active));
+        session->task_count++;
+    } else if (strcmp(tool, "TaskUpdate") == 0) {
+        KC_JsonField(input, "taskId", id, sizeof(id));
+        for (int i = 0; i < session->task_count; i++) {
+            KC_Task *task = &session->tasks[i];
+            if (strcmp(task->id, id) != 0) continue;
+            if (KC_JsonField(input, "status", status, sizeof(status))) {
+                if (strcmp(status, "deleted") == 0) {
+                    memmove(task, task + 1, (size_t)(session->task_count - i - 1) * sizeof(KC_Task));
+                    session->task_count--;
+                    break;
+                }
+                task->state = KC_TaskState(status);
+            }
+            if (KC_JsonField(input, "subject", text, sizeof(text))) snprintf(task->text, sizeof(task->text), "%s", text);
+            if (KC_JsonField(input, "activeForm", text, sizeof(text))) snprintf(task->active, sizeof(task->active), "%s", text);
+            break;
+        }
+    }
+}
+
+// One hook event of Claude Code (the JSON it gives the hook)
+void KC_SessionApplyEvent(KC_Session *session, const char *json)
+{
+    char event[48], tool[64], text[1024];
+    if (!KC_JsonField(json, "hook_event_name", event, sizeof(event))) return;
+    session->events++;
+    session->dirty = true;
+    KC_JsonField(json, "tool_name", tool, sizeof(tool));
+    const char *input = KC_JsonGet(json, "tool_input");
+    if (strcmp(event, "SessionStart") == 0) {
+        session->started = true;
+        if (session->state == EKC_Ship_Launching || session->state == EKC_Ship_Dormant) {
+            session->state = session->message_count > 0 ? EKC_Ship_Waiting : EKC_Ship_Ready;
+            snprintf(session->activity, sizeof(session->activity), "Claude Code ready");
+        }
+    } else if (strcmp(event, "UserPromptSubmit") == 0) {
+        KC_JsonField(json, "prompt", text, sizeof(text));
+        KC_SessionMessage(session, true, text);
+        session->state = EKC_Ship_Working;
+        session->permission[0] = '\0';
+        snprintf(session->activity, sizeof(session->activity), "Thinking");
+    } else if (strcmp(event, "PreToolUse") == 0) {
+        session->state = EKC_Ship_Working;
+        session->permission[0] = '\0';
+        if (input != NULL) KC_SessionTasks(session, tool, input);
+        if (input != NULL) KC_SessionToolSummary(tool, input, session->activity, sizeof(session->activity));
+    } else if (strcmp(event, "PostToolUse") == 0 || strcmp(event, "PostToolUseFailure") == 0) {
+        if (session->state == EKC_Ship_Permission) session->state = EKC_Ship_Working;
+        session->permission[0] = '\0';
+    } else if (strcmp(event, "PermissionRequest") == 0) {
+        session->state = EKC_Ship_Permission;
+        if (input != NULL) KC_SessionToolSummary(tool, input, session->permission, sizeof(session->permission));
+        else snprintf(session->permission, sizeof(session->permission), "%s", tool);
+    } else if (strcmp(event, "Notification") == 0) {
+        char type[48];
+        KC_JsonField(json, "notification_type", type, sizeof(type));
+        KC_JsonField(json, "message", text, sizeof(text));
+        if (strcmp(type, "permission_prompt") == 0) {
+            session->state = EKC_Ship_Permission;
+            if (session->permission[0] == '\0') snprintf(session->permission, sizeof(session->permission), "%s", text);
+        } else if (strcmp(type, "idle_prompt") == 0 && session->state != EKC_Ship_Permission) {
+            session->state = session->message_count > 0 ? EKC_Ship_Waiting : EKC_Ship_Ready;
+        }
+    } else if (strcmp(event, "Stop") == 0) {
+        KC_JsonField(json, "last_assistant_message", text, sizeof(text));
+        KC_SessionMessage(session, false, text);
+        session->state = EKC_Ship_Waiting;
+        session->permission[0] = '\0';
+        snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
+    } else if (strcmp(event, "SessionEnd") == 0) {
+        session->state = EKC_Ship_Dormant;
+        session->permission[0] = '\0';
+        snprintf(session->activity, sizeof(session->activity), "Claude Code exited");
+    }
+}
+
+static int KC_NameCompare2(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// Reads the events written since the last poll, oldest first, then deletes
+// each file (a hook writes `.e.*` first and renames it when complete)
+static void KC_SessionReadEvents(KC_Session *session, double now)
+{
+    char directory[KC_PATH_MAX];
+    if (!KC_SessionEventsDir(session, directory, sizeof(directory))) return;
+    DIR *dir = opendir(directory);
+    if (dir == NULL) return;
+    char *names[256];
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL && count < 256) {
+        size_t length = strlen(entry->d_name);
+        if (entry->d_name[0] == '.' || length < 6 || strcmp(entry->d_name + length - 5, ".json") != 0) continue;
+        names[count] = strdup(entry->d_name);
+        if (names[count] != NULL) count++;
+    }
+    closedir(dir);
+    qsort(names, (size_t)count, sizeof(char *), KC_NameCompare2);
+    for (int i = 0; i < count; i++) {
+        char path[KC_PATH_MAX + 300];
+        snprintf(path, sizeof(path), "%s/%s", directory, names[i]);
+        FILE *file = fopen(path, "rb");
+        if (file != NULL) {
+            fseek(file, 0, SEEK_END);
+            long size = ftell(file);
+            fseek(file, 0, SEEK_SET);
+            char *json = size >= 0 ? malloc((size_t)size + 1) : NULL;
+            if (json != NULL) {
+                size_t got = fread(json, 1, (size_t)size, file);
+                json[got] = '\0';
+                KC_SessionApplyEvent(session, json);
+                session->last_event = now;
+            }
+            free(json);
+            fclose(file);
+        }
+        unlink(path);
+        free(names[i]);
+    }
+}
+
+static void KC_SessionReadGit(KC_Session *session)
+{
+    session->git_ok         = session->git.exit_status == 0;
+    session->changed_count  = 0;
+    session->files          = 0;
+    session->untracked      = 0;
+    session->added          = 0;
+    session->deleted        = 0;
+    if (!session->git_ok) return;
+    bool numstat = false;
+    for (char *line = strtok(session->git.out, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+        if (strcmp(line, "##KC##") == 0) { numstat = true; continue; }
+        if (numstat) {
+            int added = 0, deleted = 0;
+            if (sscanf(line, "%d %d", &added, &deleted) >= 1) { session->added += added; session->deleted += deleted; }
+        } else if (strncmp(line, "## ", 3) == 0) {
+            if (session->branch[0] == '\0') {
+                char *dots = strstr(line + 3, "...");
+                snprintf(session->branch, sizeof(session->branch), "%.*s", dots ? (int)(dots - line - 3) : (int)strlen(line + 3), line + 3);
+            }
+        } else if (strlen(line) > 3) {
+            session->files++;
+            if (line[0] == '?') session->untracked++;
+            if (session->changed_count < KC_MAX_CHANGED)
+                snprintf(session->changed[session->changed_count++], sizeof(session->changed[0]), "%.2s %s", line, line + 3);
+        }
+    }
+}
+
+void KC_SessionPoll(KC_Session *session, double now)
+{
+    if (session->setup.running && KC_ProcPoll(&session->setup)) {
+        if (session->setup.exit_status != 0) {
+            session->state = EKC_Ship_Failed;
+            snprintf(session->error, sizeof(session->error), "git worktree add: %.150s", session->setup.out);
+            for (char *p = session->error; *p; p++) if (*p == '\n') *p = ' ';
+            snprintf(session->activity, sizeof(session->activity), "Worktree failed");
+        } else {
+            snprintf(session->activity, sizeof(session->activity), "Worktree ready on %s", session->branch);
+        }
+        KC_ProcFree(&session->setup);
+        session->dirty = true;
+    }
+    if (now >= session->next_poll) {
+        session->next_poll = now + KC_SESSION_POLL_S;
+        KC_SessionReadEvents(session, now);
+    }
+    if (session->git.running) {
+        if (KC_ProcPoll(&session->git)) {
+            KC_SessionReadGit(session);
+            KC_ProcFree(&session->git);
+        }
+    } else if (now >= session->next_git && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0) {
+        session->next_git = now + KC_SESSION_GIT_S;
+        KC_SessionStartGit(session);
+    }
+}
+
+// The hook command: the event's JSON to a file of its own, renamed when complete
+static void KC_SessionHookCommand(const char *events, char *out, size_t size)
+{
+    snprintf(out, size, "d='%s'; t=$(mktemp \"$d/.e.XXXXXX\") && cat > \"$t\" && mv \"$t\" \"$d/$(date +%%s%%N)-$$.json\"", events);
+}
+
+static void KC_JsonEscape(const char *text, char *out, size_t size)
+{
+    size_t at = 0;
+    for (const char *p = text; *p != '\0' && at + 3 < size; p++) {
+        if (*p == '"' || *p == '\\') out[at++] = '\\';
+        out[at++] = *p;
+    }
+    out[at] = '\0';
+}
+
+int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
+{
+    static const char *events_names[] = {
+        "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+        "PermissionRequest", "Notification", "Stop",
+    };
+    char events[KC_PATH_MAX], command[KC_PATH_MAX + 200], escaped[2 * KC_PATH_MAX + 400];
+    if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 10) return 0;
+    KC_SessionHookCommand(events, command, sizeof(command));
+    KC_JsonEscape(command, escaped, sizeof(escaped));
+    // store: the settings JSON, then the name, then the mission
+    size_t at = 0;
+    int written = snprintf(store, size, "{\"hooks\":{");
+    at = (size_t)written;
+    for (size_t i = 0; i < sizeof(events_names) / sizeof(events_names[0]) && at < size; i++)
+        at += (size_t)snprintf(store + at, size - at, "%s\"%s\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"%s\"}]}]",
+            i ? "," : "", events_names[i], escaped);
+    if (at + 3 >= size) return 0;
+    at += (size_t)snprintf(store + at, size - at, "}}") + 1;
+    char *settings = store;
+    char *name = store + at;
+    at += (size_t)snprintf(name, size - at, "%s", session->name) + 1;
+    char *id = store + at;
+    at += (size_t)snprintf(id, size - at, "%s", session->id) + 1;
+    if (at >= size) return 0;
+    int count = 0;
+    // KC_CLAUDE: another program in its place (the tests' stand-in)
+    const char *claude = getenv("KC_CLAUDE");
+    argv[count++] = (char *)(claude != NULL && claude[0] != '\0' ? claude : "claude");
+    argv[count++] = "--settings";
+    argv[count++] = settings;
+    argv[count++] = "-n";
+    argv[count++] = name;
+    argv[count++] = session->started ? "--resume" : "--session-id";
+    argv[count++] = id;
+    if (!session->started && session->mission[0] != '\0') {
+        argv[count++] = "--";
+        argv[count++] = (char *)session->mission;
+    }
+    argv[count] = NULL;
+    return count;
+}
+
+void KC_SessionFree(KC_Session *session)
+{
+    KC_ProcFree(&session->git);
+    KC_ProcFree(&session->setup);
+}
+// < EVENTS
+
+// > STORAGE
+// sessions.ini: a [session N] section per session. Line breaks in the
+// messages are kept as "\n".
+static void KC_IniEscape(const char *text, char *out, size_t size)
+{
+    size_t at = 0;
+    for (const char *p = text; *p != '\0' && at + 3 < size; p++) {
+        if (*p == '\n')         { out[at++] = '\\'; out[at++] = 'n'; }
+        else if (*p == '\\')    { out[at++] = '\\'; out[at++] = '\\'; }
+        else if (*p != '\r')    out[at++] = *p;
+    }
+    out[at] = '\0';
+}
+
+static void KC_IniUnescape(const char *text, char *out, size_t size)
+{
+    size_t at = 0;
+    for (const char *p = text; *p != '\0' && at + 1 < size; p++) {
+        if (*p == '\\' && p[1] == 'n')       { out[at++] = '\n'; p++; }
+        else if (*p == '\\' && p[1] == '\\') { out[at++] = '\\'; p++; }
+        else out[at++] = *p;
+    }
+    out[at] = '\0';
+}
+
+typedef struct {
+    KC_Session      *list;
+    int             count;
+    char            section[64];
+} KC_SessionsReading;
+
+static void KC_SessionsEntry(const char *section, const char *key, const char *value, void *user)
+{
+    KC_SessionsReading *reading = user;
+    if (strncmp(section, "session", 7) != 0) return;
+    if (strcmp(section, reading->section) != 0) {
+        if (reading->count == KC_MAX_SESSIONS) return;
+        snprintf(reading->section, sizeof(reading->section), "%s", section);
+        KC_Session *session = &reading->list[reading->count++];
+        memset(session, 0, sizeof(*session));
+        session->term       = -1;
+        session->git.pid    = -1;
+        session->setup.pid  = -1;
+        session->git.fd     = -1;
+        session->setup.fd   = -1;
+        session->state      = EKC_Ship_Dormant;
+    }
+    KC_Session *session = &reading->list[reading->count - 1];
+    char text[1100];
+    KC_IniUnescape(value, text, sizeof(text));
+    if (strcmp(key, "id") == 0)             snprintf(session->id, sizeof(session->id), "%s", text);
+    else if (strcmp(key, "name") == 0)      snprintf(session->name, sizeof(session->name), "%s", text);
+    else if (strcmp(key, "repo") == 0)      snprintf(session->repo, sizeof(session->repo), "%s", text);
+    else if (strcmp(key, "dir") == 0)       snprintf(session->dir, sizeof(session->dir), "%s", text);
+    else if (strcmp(key, "branch") == 0)    snprintf(session->branch, sizeof(session->branch), "%s", text);
+    else if (strcmp(key, "mission") == 0)   snprintf(session->mission, sizeof(session->mission), "%s", text);
+    else if (strcmp(key, "worktree") == 0)  session->worktree = atoi(text) != 0;
+    else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
+    else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
+    else if (strcmp(key, "task") == 0 && session->task_count < KC_MAX_TASKS) {
+        // state|id|text|active
+        KC_Task *task = &session->tasks[session->task_count++];
+        char *fields[4] = { text, NULL, NULL, NULL };
+        for (int i = 1; i < 4; i++) {
+            fields[i] = fields[i - 1] ? strchr(fields[i - 1], '|') : NULL;
+            if (fields[i] != NULL) *fields[i]++ = '\0';
+        }
+        int state = atoi(fields[0]);
+        task->state = state == EKC_Task_Done ? EKC_Task_Done : state == EKC_Task_Active ? EKC_Task_Active : EKC_Task_Pending;
+        snprintf(task->id, sizeof(task->id), "%s", fields[1] ? fields[1] : "");
+        snprintf(task->text, sizeof(task->text), "%s", fields[2] ? fields[2] : "");
+        snprintf(task->active, sizeof(task->active), "%s", fields[3] ? fields[3] : "");
+    } else if (strcmp(key, "message") == 0 && strlen(text) > 2) {
+        KC_SessionMessage(session, text[0] == 'u', text + 2);
+    }
+}
+
+bool KC_SessionsLoad(KC_Session *list, int *count)
+{
+    char path[KC_PATH_MAX];
+    KC_SessionsReading reading = { list, 0, "" };
+    *count = 0;
+    if (!KC_ConfigPath("sessions.ini", path, sizeof(path))) return false;
+    bool ok = KC_IniRead(path, KC_SessionsEntry, &reading);
+    // A session without its directory cannot go on
+    *count = 0;
+    for (int i = 0; i < reading.count; i++) {
+        if (list[i].id[0] == '\0' || list[i].dir[0] == '\0') continue;
+        if (*count != i) list[*count] = list[i];
+        (*count)++;
+    }
+    return ok;
+}
+
+bool KC_SessionsSave(const KC_Session *list, int count)
+{
+    char path[KC_PATH_MAX], text[2200];
+    if (!KC_ConfigPath("sessions.ini", path, sizeof(path))) return false;
+    KC_Text out = { 0 };
+    KC_TextAdd(&out, "# Kairos Commander sessions: each one a Claude Code session and its worktree\n");
+    for (int i = 0; i < count; i++) {
+        const KC_Session *session = &list[i];
+        KC_IniEscape(session->mission, text, sizeof(text));
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nmission = %s\nworktree = %d\nstarted = %d\nhull = %d\n",
+            i, session->id, session->name, session->repo, session->dir, session->branch, text,
+            session->worktree, session->started, session->hull);
+        for (int t = 0; t < session->task_count; t++) {
+            const KC_Task *task = &session->tasks[t];
+            char task_text[400];
+            snprintf(task_text, sizeof(task_text), "%s", task->text);
+            for (char *p = task_text; *p; p++) if (*p == '|' || *p == '\n') *p = ' ';
+            size_t length = strlen(task_text);
+            snprintf(task_text + length, sizeof(task_text) - length, "|%s", task->active);
+            for (char *p = task_text + length + 1; *p; p++) if (*p == '|' || *p == '\n') *p = ' ';
+            KC_TextAdd(&out, "task = %d|%s|%s\n", (int)task->state, task->id, task_text);
+        }
+        for (int m = 0; m < session->message_count; m++) {
+            KC_IniEscape(session->messages[m].text, text, sizeof(text));
+            KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
+        }
+    }
+    bool ok = out.text != NULL && KC_WriteFileAtomic(path, out.text);
+    free(out.text);
+    return ok;
+}
+// < STORAGE
+// < SESSION
+#endif
+// < MODULE: SESSION

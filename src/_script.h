@@ -15,6 +15,12 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
+//   ship dir|name|mission    a new session (a ship) on a project
+//   cockpit N | orbital      the views (N from 1)
+//   button BUILD|...|BACK    a cockpit button
+//   say text                 an instruction to the ship's Claude Code
+//   event {json}             a hook event, as Claude Code would send it
+//   move x y                 the mouse, in screen pixels
 #include "_ui_desk.h"
 
 // > INDEX
@@ -83,6 +89,25 @@ static void KC_ScriptRun(char *command)
             if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) GUI_UndockWindow(KC_WIN_ID(i));
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
+    else if (strcmp(command, "ship") == 0) {
+        char *name = strchr(argument, '|'), *mission = NULL;
+        if (name != NULL) { *name++ = '\0'; mission = strchr(name, '|'); }
+        if (mission != NULL) *mission++ = '\0';
+        KC_AppNewSession(argument, name ? name : "", mission ? mission : "");
+    }
+    else if (strcmp(command, "cockpit") == 0)   KC_SpaceEnterCockpit(atoi(argument) - 1);
+    else if (strcmp(command, "orbital") == 0)   KC_SpaceEnterOrbital();
+    else if (strcmp(command, "button") == 0) {
+        for (int i = 0; i < EKC_Button_Count; i++)
+            if (strcasecmp(argument, KC_BUTTON_LABELS[i]) == 0) KC_SpaceButton(i);
+    }
+    else if (strcmp(command, "say") == 0)       KC_AppSendToClaude(argument);
+    else if (strcmp(command, "event") == 0 && KC_AppSession() != NULL) KC_SessionApplyEvent(KC_AppSession(), argument);
+    else if (strcmp(command, "move") == 0) {
+        float x = 0, y = 0;
+        sscanf(argument, "%f %f", &x, &y);
+        SetMousePosition((int)x, (int)y);
+    }
 }
 
 // Runs the next command when the last wait is over

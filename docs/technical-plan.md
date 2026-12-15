@@ -96,3 +96,32 @@ width and disk poll...; its keys in ImKairos's `examples/gui.ini`). In the proje
 processes, and `tst/test_gui.c`, which runs the whole IDE in a real raylib window
 (headless in gamescope) with scripted mouse and keyboard: explorer, editor,
 clipboard, saving, a real shell, Ctrl+C, build and test commands, docking.
+
+## Ships: sessions, Orbital and Cockpit (December 2026)
+
+The unit of work is the agent session, not the file. `_session.h` (no drawing,
+`tst/test_session.c`) keeps each session's real state: its worktree (`git worktree
+add -b kc/<name>-<id8>` under the configuration directory, made by a child process
+read without blocking), its Claude Code session id (`--session-id` the first time,
+`--resume` after), and what Claude Code reports through hooks added with
+`--settings`: each hook writes its event's JSON to a file of its own (written to a
+temporary name, then renamed), the IDE reads them in order and deletes them.
+SessionStart, UserPromptSubmit, PreToolUse (activity, TodoWrite / TaskCreate /
+TaskUpdate task lists), PostToolUse, PermissionRequest and Notification (pending
+authorizations), Stop (end of turn, Claude's last message) and SessionEnd. Git
+status and `git diff --numstat` run every three seconds the same way. The
+streaming JSON and ACP alternatives were not needed: the interactive CLI stays
+Claude Code's own, and the hooks give structured events.
+
+Terminals belong to a project directory (`term_owner`): every session's Claude
+Code and commands keep running while another project, or none, is open; the
+Terminal window lists the open project's. Entering a cockpit opens the ship's
+worktree as the project.
+
+`_ui_space.h` draws the two views into a logical canvas (640x450 or more, the
+window divided by a whole factor), shown with nearest-neighbor scaling; the
+ImKairos windows are drawn over it at the screen's resolution. Ships' positions
+(`KC_ShipView`) only follow the sessions' state: distance from done / total tasks,
+a holding loop when a session waits for the user, a slow breathing of the orbit
+when it works without a task list. The art and its pipeline are in
+[art.md](art.md).
