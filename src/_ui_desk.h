@@ -15,8 +15,8 @@
 #define KC_BOTTOM_H     32
 
 #define KC_LOOK_WINDOWS EGUI_ThemeColor_Gray
-#define KC_LOOK_NAV     EGUI_ThemeColor_KairosEditor
-#define KC_LOOK_CODE    EGUI_ThemeColor_KairosEditor
+#define KC_LOOK_NAV     EGUI_ThemeColor_Gray
+#define KC_LOOK_TERM    EGUI_ThemeColor_Abstractica
 
 // > INDEX
 Rectangle KC_DeskLimits(void);
@@ -36,8 +36,8 @@ void    KC_DeskFrame(GUI_State *state, bool update);
 static const char *KC_WIN_TITLES[EKC_Win_Count] = { "Project", "Editor", "Terminal" };
 static void (*KC_WIN_CONTENTS[EKC_Win_Count])(GUI_Window *) = { KC_ExplorerContents, KC_EditorContents, KC_TerminalContents };
 
-// The look of ImKairos's smoke demo: ShareTech for the chrome, Gray windows,
-// KairosEditor (charcoal) bars and code windows. Text areas keep Unifont
+// ShareTech for the chrome, Gray windows and bars, the terminal in
+// Abstractica. Text areas keep Unifont
 // (KC_Mono): monospaced, so columns line up.
 void KC_DeskSetupLook(GUI_Setup *setup)
 {
@@ -68,7 +68,7 @@ void KC_DeskOpenWindow(EKC_Win win)
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Explorer ? KC_LOOK_WINDOWS : KC_LOOK_CODE;
+    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : KC_LOOK_WINDOWS;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     GUI_OpenWindowOpt(opt);
     if (placement->docked) GUI_DockWindow(opt.id, placement->slot);
@@ -211,18 +211,18 @@ void KC_DeskBars(void)
     GUI_SetThemeColors(KC_LOOK_NAV);
     GUI_GridReset((Rectangle){ 2, 2, (float)GetScreenWidth() - 4, KC_TOP_H - 4 });
     GUI_GridForCols(16, KC_TOP_H - 4);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), "Projects", NULL)) KC_DeskOpenLauncher(true);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Projects", NULL)) KC_DeskOpenLauncher(true);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save", NULL)) KC_AppSaveDoc(APP.doc_selected);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save all", NULL)) KC_AppSaveAll();
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Build F7", NULL) && project) KC_AppRunCommand(EKC_Cmd_Build);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Run F5", NULL) && project) KC_AppRunCommand(EKC_Cmd_Run);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Test F6", NULL) && project) KC_AppRunCommand(EKC_Cmd_Test);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Stop", NULL)) KC_AppStop();
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Build F7", NULL) && project) KC_AppRunCommand(EKC_Cmd_Build);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Run F5", NULL) && project) KC_AppRunCommand(EKC_Cmd_Run);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Test F6", NULL) && project) KC_AppRunCommand(EKC_Cmd_Test);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Stop", NULL)) KC_AppStop();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Commands", NULL)) KC_DeskCommandsFile();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) KC_AppNewTerminal("shell", NULL);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosPurple), "Claude", NULL)) KC_TerminalStartClaude(NULL);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL)) KC_TerminalStartClaude(NULL);
     for (int i = 0; i < EKC_Win_Count; i++) {
-        EGUI_ThemeColor color = KC_DeskVisible(i) ? KC_LOOK_NAV : EGUI_ThemeColor_KairosRed;
+        EGUI_ThemeColor color = KC_DeskVisible(i) ? KC_LOOK_NAV : EGUI_ThemeColor_Red;
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), color), KC_WIN_TITLES[i], NULL)) KC_DeskToggleWindow(i);
     }
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Dock all", NULL)) KC_DeskDockAll();
@@ -232,13 +232,13 @@ void KC_DeskBars(void)
     // Status: the last message, the last command, memory
     GUI_GridReset((Rectangle){ 2, (float)GetScreenHeight() - KC_BOTTOM_H + 2, (float)GetScreenWidth() - 4, KC_BOTTOM_H - 4 });
     GUI_GridForCols(8, KC_BOTTOM_H - 4);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(5), APP.status_error ? EGUI_ThemeColor_KairosRed : KC_LOOK_NAV), APP.status);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(5), APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_NAV), APP.status);
     if (APP.command_active) {
         int slot = APP.command_term[APP.last_command];
         bool running = slot >= 0 && APP.terms[slot].running;
         int status = slot >= 0 ? APP.terms[slot].exit_status : -1;
         const char *name = KC_CommandName(APP.last_command);
-        EGUI_ThemeColor color = running ? EGUI_ThemeColor_KairosSky : status == 0 ? EGUI_ThemeColor_KairosGreen : EGUI_ThemeColor_KairosRed;
+        EGUI_ThemeColor color = running ? EGUI_ThemeColor_Abstractica : status == 0 ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Red;
         const char *text = running ? TextFormat("%s: running %.0f s", name, GetTime() - APP.command_started)
                          : status == 0 ? TextFormat("%s: OK", name) : TextFormat("%s: exit %d", name, status);
         GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), color), text);
@@ -274,7 +274,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
         BeginTextureMode(state->buffer);
-            ClearBackground(GUI_GetThemeColors(KC_LOOK_NAV).bg_color_3);
+            ClearBackground(GUI_GetThemeColors(KC_LOOK_NAV).bg_color_0);
             GUI_BeginDraw(EGUI_Cursor_Default);
                 GUI_UpdateAndDrawWindows(APP.limits);
                 KC_DeskCapture();

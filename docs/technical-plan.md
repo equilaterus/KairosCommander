@@ -24,9 +24,10 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
   line index, operation-based undo (typing grouped by second), a per-line
   highlighter with the state carried between lines. Tree-sitter is not needed for
   six languages: it would add a library and a generated grammar per language.
-- **Look**: as ImKairos's smoke demo: ShareTech for the chrome, Gray windows,
-  KairosEditor bars, editor and terminal; the highlighter's classes and colors
-  follow its C highlighter (`examples/highlight_c.h`).
+- **Look**: ShareTech for the chrome; Gray windows and bars, the terminal
+  window in Abstractica, Green/Red/Abstractica for actions. The text areas are
+  charcoal, and the highlighter's classes and colors follow ImKairos's C
+  highlighter (`examples/highlight_c.h`), raylib types included.
 - **Text** (`_ui_text.h`): Unifont, ImKairos's own font, loaded with about 4,000
   glyphs (box drawing, blocks, braille, dingbats) and drawn in cells at whole
   scales, with a codepoint index instead of raylib's linear glyph search.

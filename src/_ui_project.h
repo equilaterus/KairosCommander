@@ -99,10 +99,10 @@ static void KC_ExplorerPrompt(void)
         struct stat info;
         bool is_dir = stat(APP.prompt_path, &info) == 0 && S_ISDIR(info.st_mode);
         GUI_GridForXY(0, KC_ROW_H, 0);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_KairosRed),
+        GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Red),
             TextFormat("Delete %s%s?", KC_Basename(APP.prompt_path), is_dir ? " (only if empty)" : ""));
         GUI_GridForCols(2, KC_ROW_H);
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Delete", NULL)) KC_ExplorerConfirm();
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Delete", NULL)) KC_ExplorerConfirm();
         if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) APP.prompt = EKC_Prompt_None;
         return;
     }
@@ -119,7 +119,7 @@ static void KC_ExplorerPrompt(void)
     GUI_Input(GUI_MakeBox(GUI_GridNextY()), APP.prompt_text, APP.prompt_text, sizeof(APP.prompt_text), EGUI_Input_Text);
     bool focused = GUI_CTX.temp->control_focus_ptr == APP.prompt_text;
     GUI_GridForCols(2, KC_ROW_H);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "OK", NULL) ||
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "OK", NULL) ||
         (focused && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))))
         KC_ExplorerConfirm();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL) || (focused && IsKeyPressed(KEY_ESCAPE)))
@@ -196,7 +196,7 @@ void KC_ExplorerContents(GUI_Window *window)
     if (!APP.project_open) {
         GUI_GridForY(KC_ROW_H);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No project open.");
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_KairosGreen), "Open a project...", NULL))
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "Open a project...", NULL))
             GUI_RestoreWindow(KC_LAUNCHER_ID);
         return;
     }
@@ -206,7 +206,7 @@ void KC_ExplorerContents(GUI_Window *window)
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+File", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewFile);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+Dir", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewDir);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Rename", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_Rename);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Delete", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_Delete);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Delete", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_Delete);
     KC_ExplorerPrompt();
     GUI_GridForXY(0, -60, 0);
     KC_ExplorerTree(GUI_GridNextY());
@@ -258,18 +258,18 @@ void KC_LauncherContents(GUI_Window *window)
     GUI_GridForCols(6, KC_ROW_H);
     GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), APP.launcher_path, APP.launcher_path, sizeof(APP.launcher_path), EGUI_Input_Text);
     bool typed_enter = GUI_CTX.temp->control_focus_ptr == APP.launcher_path && IsKeyPressed(KEY_ENTER);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Open", NULL) || typed_enter)
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Open", NULL) || typed_enter)
         KC_LauncherOpen(APP.launcher_path);
     if (APP.history.last[0] != '\0') {
         GUI_GridForXY(0, KC_ROW_H, 0);
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_KairosGreen),
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green),
                 TextFormat("Reopen last: %s", KC_Basename(APP.history.last)), NULL))
             KC_LauncherOpen(APP.history.last);
     }
 
     // Recent projects
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_KairosSky), "Recent projects");
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Abstractica), "Recent projects");
     if (APP.history.count == 0) {
         GUI_GridForXY(0, KC_ROW_H, 0);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "(none yet)");
@@ -282,7 +282,7 @@ void KC_LauncherContents(GUI_Window *window)
             return;
         }
         GUI_Text(GUI_MakeBox(GUI_GridNextXn(5)), path);
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Remove", NULL)) {
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Remove", NULL)) {
             KC_HistoryRemove(&APP.history, i);
             KC_HistorySave(&APP.history);
             return;
@@ -292,7 +292,7 @@ void KC_LauncherContents(GUI_Window *window)
     // Folder browser
     KC_BrowseLoad();
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_KairosSky), TextFormat("Browse: %s", APP.browse_dir));
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Abstractica), TextFormat("Browse: %s", APP.browse_dir));
     GUI_GridForCols(3, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Up", NULL)) {
         char *slash = strrchr(APP.browse_dir, '/');
@@ -301,7 +301,7 @@ void KC_LauncherContents(GUI_Window *window)
     }
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Home", NULL) && getenv("HOME") != NULL)
         snprintf(APP.browse_dir, sizeof(APP.browse_dir), "%s", getenv("HOME"));
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Open this one", NULL)) {
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Open this one", NULL)) {
         KC_LauncherOpen(APP.browse_dir);
         return;
     }

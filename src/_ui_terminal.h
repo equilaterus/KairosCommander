@@ -319,10 +319,10 @@ void KC_TerminalContents(GUI_Window *window)
     KC_Terminal *term = KC_AppSelectedTerminal();
     GUI_GridForCols(8, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) KC_AppNewTerminal("shell", NULL);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Claude", NULL)) KC_TerminalStartClaude(NULL);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL)) KC_TerminalStartClaude(NULL);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Continue", NULL)) KC_TerminalStartClaude("--continue");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Resume", NULL)) KC_TerminalStartClaude("--resume");
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Stop", NULL) && term != NULL)
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Stop", NULL) && term != NULL)
         KC_TermStop(term, GetTime());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), term != NULL && term->running ? "Kill tab" : "Close tab", NULL)) {
         KC_AppCloseTerminal(APP.term_selected);

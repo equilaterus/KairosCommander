@@ -68,7 +68,8 @@ static const char *KC_SYN_CPP_KEYWORDS[] = {
 };
 static const char *KC_SYN_C_TYPES[] = {
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
-    "bool", "auto", "_Bool", NULL
+    "bool", "auto", "_Bool",
+    "Rectangle", "Vector2", "Vector3", "Color", "Texture2D", "Font", "Image", NULL
 };
 static const char *KC_SYN_SHELL_KEYWORDS[] = {
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until",
