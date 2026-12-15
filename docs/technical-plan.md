@@ -18,8 +18,8 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
   saved per project. Not in ImKairos yet: custom layouts (task 07-D: the IDE
   sets the rects of a built-in one), saving layouts (07-G: the IDE's workspace
   does it), docked windows behind floating ones (07-E), tabs of windows in one
-  slot (07-F), Dock/Undock in the window menu (07-C); a hidden window leaves
-  its slot empty.
+  slot (07-F), Dock/Undock in the window menu (07-C). A hidden window leaves
+  its slot empty on purpose: the other windows keep their place.
 - **Editor** (`_document.h`, `_syntax.h`, `_ui_editor.h`): one UTF-8 buffer with a
   line index, operation-based undo (typing grouped by second), a per-line
   highlighter with the state carried between lines. Tree-sitter is not needed for
