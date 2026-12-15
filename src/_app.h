@@ -141,7 +141,6 @@ typedef struct {
     Texture2D       wallpaper;      // ImKairos's Voronoi, under the windows
     double          started;
     double          last_activity;
-    bool            windows_hidden;     // The Orbital view: no IDE window shows by itself
     bool            opening_project;
     bool            quit;
 } KC_App;
@@ -567,7 +566,7 @@ void KC_AppStop(void)
 void KC_AppShowWindow(EKC_Win win)
 {
     GUI_Window *window = GUI_GetWindow(KC_WIN_ID(win));
-    if (window == NULL || APP.windows_hidden || APP.opening_project) return;
+    if (window == NULL || APP.opening_project) return;
     if (window->minimized) GUI_RestoreWindow(window->id);
 }
 // < WINDOWS

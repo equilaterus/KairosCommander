@@ -32,18 +32,21 @@ Kairos Commander looks like a 1993 PC space simulator, and has two views.
   as their real task list gets done (Claude's TodoWrite / Task tools); with no
   list they keep a high orbit and only show activity. A ship that waits for you
   (a permission, the end of a turn) flies a holding loop. One click on a ship (or
-  `1`-`9`) enters its cockpit. Sessions are kept: a dormant ship resumes its own
+  `1`-`9`) opens its cockpit. Sessions are kept: a dormant ship resumes its own
   Claude Code conversation (`claude --resume <id>`) when you enter it.
-- **Cockpit**: the main monitor shows the ship's tasks and progress, what it is
-  doing, the conversation, pending authorizations (**ALLOW** / **DENY**) and the
-  instruction field: type and press Enter to send it to Claude Code. The small
-  monitors show the worktree (branch, changed files, lines added and deleted)
-  and the systems (build, test, run, running processes, the run's output). The
-  buttons act on the ship's worktree: **BUILD**, **RUN**, **TEST**, **STOP**,
-  **CODE** (Project and Editor windows), **DIFF** (`git diff HEAD`), **TERMINAL**
-  (Claude Code's own screen and the shells). These are ImKairos windows: move,
-  maximize, minimize or close them without leaving the ship. **BACK** or Escape
-  return to orbit; every session keeps running in the background.
+- **Cockpit**: an ImKairos window per ship, over the space background: open
+  as many as you like (they tile side by side), or maximize one for the full
+  cockpit. The cockpit art scales to the window; over its monitors, ImKairos
+  controls show the ship's tasks and progress, what it is doing, the
+  conversation, pending authorizations (**Allow** / **Deny**) and the
+  instruction field (Enter or **Send** sends it to Claude Code), the worktree
+  (branch, changed files, lines added and deleted) and the systems (build, test,
+  run, running processes, the run's output). The buttons act on that ship's
+  worktree: **BUILD**, **RUN**, **TEST**, **STOP**, **CODE** (Project and Editor
+  windows), **DIFF** (`git diff HEAD`), **TERMINAL** (Claude Code's own screen and
+  the shells). The cockpit in front is the selected ship: the IDE windows show
+  its worktree. **BACK** or Escape put the cockpit away; every session keeps
+  running in the background.
 
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,

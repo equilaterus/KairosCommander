@@ -16,8 +16,9 @@
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
 //   ship dir|name|prompt    a new session (a ship) on a project
-//   cockpit N | orbital      the views (N from 1)
-//   button BUILD|...|BACK    a cockpit button
+//   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
+//   maximize N               ship N's cockpit filling the screen
+//   button BUILD|...|BACK    a button of the selected ship's cockpit
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
 //   move x y                 the mouse, in screen pixels
@@ -95,11 +96,17 @@ static void KC_ScriptRun(char *command)
         if (prompt != NULL) *prompt++ = '\0';
         KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "");
     }
-    else if (strcmp(command, "cockpit") == 0)   KC_SpaceEnterCockpit(atoi(argument) - 1);
-    else if (strcmp(command, "orbital") == 0)   KC_SpaceEnterOrbital();
+    else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
+    else if (strcmp(command, "maximize") == 0) {
+        KC_SpaceOpenCockpit(atoi(argument) - 1);
+        GUI_MaximizeWindow(KC_SHIP_WIN_ID(atoi(argument) - 1));
+    }
+    else if (strcmp(command, "orbital") == 0) {
+        for (int i = 0; i < APP.session_count; i++) KC_SpaceCloseCockpit(i);
+    }
     else if (strcmp(command, "button") == 0) {
         for (int i = 0; i < EKC_Button_Count; i++)
-            if (strcasecmp(argument, KC_BUTTON_LABELS[i]) == 0) KC_SpaceButton(i);
+            if (strcasecmp(argument, KC_BUTTON_LABELS[i]) == 0) KC_SpaceButton(APP.session, i);
     }
     else if (strcmp(command, "say") == 0)       KC_AppSendToClaude(argument);
     else if (strcmp(command, "event") == 0 && KC_AppSession() != NULL) KC_SessionApplyEvent(KC_AppSession(), argument);

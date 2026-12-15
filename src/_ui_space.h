@@ -1,20 +1,24 @@
 #pragma once
 // > MODULE: UI SPACE
-// The two perspectives of Kairos Commander, drawn as a 1993 PC space
-// simulator: pixel art at a logical resolution of about 640x480, scaled by a
-// whole factor with nearest-neighbor.
+// Kairos Commander drawn as a 1993 PC space simulator. Space is always the
+// background, everything else is an ImKairos window over it.
 //
-//   Orbital   space, the Earth and a ship per session. A ship's distance comes
-//             from its real task list (done / total); with no list it keeps a
-//             high orbit and shows activity, never a made-up percentage. A
-//             ship that waits for the user (a permission, the end of a turn)
-//             flies a holding pattern. A click on a ship enters its cockpit.
-//   Cockpit   the selected ship from inside: the Earth through the windshield
-//             where the ship is, the main monitor (tasks, progress, activity,
-//             the conversation, the instruction field, authorizations), the
-//             instruments (worktree, build and test, processes, the run's
-//             output) and eight physical buttons. CODE, DIFF and TERMINAL open
-//             ImKairos windows over the cockpit; Escape or BACK go back.
+//   Orbital   the background: space, the Earth and a ship per session, pixel
+//             art at about 640x480 scaled by a whole factor with
+//             nearest-neighbor. A ship's distance comes from its real task
+//             list (done / total); with no list it keeps a high orbit and
+//             shows activity, never a made-up percentage. A ship that waits
+//             for the user flies a slow holding loop. A click on a ship opens
+//             its cockpit.
+//   Cockpit   an ImKairos window per ship: the cockpit art (its windshield
+//             showing the Earth where the ship is) scaled to the window, and
+//             over its monitors ImKairos controls laid out with the grid: the
+//             tasks, progress, activity and conversation, the instruction
+//             field, the authorizations, the worktree, the build, test, run
+//             and processes; eight buttons act on the ship's worktree. Any
+//             number of cockpits open at once, side by side, or one maximized
+//             for the full view. CODE, DIFF and TERMINAL open the IDE windows
+//             on the ship's worktree; Escape or BACK put the cockpit away.
 //
 // The art is in assets/space (docs/art.md, run/build-art.sh); its layout in
 // assets/space/cockpit.ini. Sessions are KC_Session (_session.h): this module
@@ -46,10 +50,8 @@
 #define KC_CRT_WHITE        (Color){ 236, 226, 206, 255 }
 #define KC_HULL_COLOR       (Color){  24,  26,  28, 255 }
 
-typedef enum {
-    EKC_View_Orbital,
-    EKC_View_Cockpit,
-} EKC_View;
+#define KC_SHIP_WIN_ID(i)   (20 + (i))      // ImKairos window of ship i's cockpit
+#define KC_SHIP_OF_WIN(id)  ((id) - 20)
 
 typedef enum {
     EKC_Button_Build,
@@ -62,6 +64,14 @@ typedef enum {
     EKC_Button_Back,
     EKC_Button_Count
 } EKC_Button;
+
+// A ship's cockpit window: its scene (the art, 640x480) and its controls
+typedef struct {
+    RenderTexture2D scene;
+    char            input[1024];        // The instruction field
+    float           scroll;             // Conversation lines scrolled back
+    Rectangle       buttons[8];         // Where its buttons were drawn
+} KC_Cockpit;
 
 // Where a ship is drawn: follows its session's state smoothly
 typedef struct {
@@ -94,12 +104,9 @@ typedef struct {
     Vector2         offset;         // Of the canvas on the screen
     Vector2         mouse;          // In logical pixels
     bool            mouse_free;     // Not over an ImKairos window
-    // Views
-    EKC_View        view;
+    // Ships
     KC_ShipView     ships_view[KC_MAX_SESSIONS];
-    bool            windows_shown[EKC_Win_Count + 1];   // The IDE windows (and Diff) left open in the cockpit
-    char            input[1024];    // The instruction field
-    float           conversation_scroll;
+    KC_Cockpit      cockpits[KC_MAX_SESSIONS];
     int             hovered_ship;
     double          last_time;
     // New ship window
@@ -117,16 +124,18 @@ void    KC_SpaceLoad(void);
 void    KC_SpaceUnload(void);
 // Logical canvas for the window size; the mouse in it
 void    KC_SpaceBegin(void);
-void    KC_SpaceDraw(void);                     // Into the canvas: the view
+void    KC_SpaceDraw(void);                     // The orbital canvas and the open cockpits' scenes
 void    KC_SpacePresent(void);                  // The canvas on the screen
 void    KC_SpaceDrawCursor(void);
-void    KC_SpaceEnterCockpit(int session);
-void    KC_SpaceEnterOrbital(void);
+void    KC_SpaceOpenCockpit(int session);       // Its window, in front; it becomes the selected ship
+void    KC_SpaceCloseCockpit(int session);      // Minimized: the session goes on
+bool    KC_SpaceCockpitShown(int session);
 void    KC_SpaceOpenNewShip(const char *repo);
-void    KC_SpaceButton(EKC_Button button);      // What a cockpit button does
+void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit button does
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
-Rectangle KC_SpaceButtonRect(EKC_Button button);// Where a cockpit button is, on the screen
+Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
+void    KC_CockpitContents(GUI_Window *window);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -633,9 +642,9 @@ static void KC_ShipDraw(int index, bool hovered)
 }
 // < SHIPS
 
-// > BUTTONS
-// A physical button of the art: its cap in the state the mouse gives it, the
-// label drawn on it. True when clicked.
+// > ORBITAL BUTTONS
+// A physical button of the art on the orbital canvas: its cap in the state
+// the mouse gives it, the label drawn on it. True when clicked.
 static bool KC_PixButton(Rectangle rect, int colorway, const char *label, bool lit)
 {
     bool over       = KC_SpaceOver(rect);
@@ -649,35 +658,20 @@ static bool KC_PixButton(Rectangle rect, int colorway, const char *label, bool l
         DrawRectangleLinesEx(rect, 1, (Color){ 20, 22, 24, 255 });
     }
     Rectangle face = { rect.x, rect.y + (pressed ? 1 : 0), rect.width, rect.height - 3 };
-    KC_PixCentered(label, (Rectangle){ face.x + 1, face.y + 1, face.width, face.height }, (Color){ 16, 16, 18, 200 });
     KC_PixCentered(label, face, colorway == 0 ? KC_CRT_WHITE : (Color){ 250, 236, 210, 255 });
     return over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
+// < ORBITAL BUTTONS
 
-static Vector2 KC_CockpitOrigin(void)
-{
-    return (Vector2){ (float)((SPACE.width - KC_SPACE_W) / 2), (float)(SPACE.height - KC_SPACE_H) };
-}
-
-static Rectangle KC_CockpitRect(Rectangle rect)
-{
-    Vector2 origin = KC_CockpitOrigin();
-    return (Rectangle){ origin.x + rect.x, origin.y + rect.y, rect.width, rect.height };
-}
-
-Rectangle KC_SpaceButtonRect(EKC_Button button)
-{
-    Vector2 at = SPACE.button_at[button];
-    return KC_SpaceToScreen(KC_CockpitRect((Rectangle){ at.x, at.y, KC_BUTTON_W, KC_BUTTON_H }));
-}
-
+// > IDE WINDOWS
+// Shown and in front; a click again when it is in front minimizes it
 static void KC_SpaceToggleWindow(int id, void (*open)(void))
 {
     GUI_Window *window = GUI_GetWindow(id);
-    if (window == NULL)                         open();
-    else if (window->minimized)                 { GUI_RestoreWindow(id); GUI_RaiseWindow(id); }
-    else if (GUI_GetWindowZ(id) == GUI_CountWindows() - 1) GUI_MinimizeWindow(id);
-    else                                        GUI_RaiseWindow(id);
+    if (window == NULL)                     open();
+    else if (window->minimized)             { GUI_RestoreWindow(id); GUI_RaiseWindow(id); }
+    else if (GUI_GetWindowZ(id) <= 1)       GUI_MinimizeWindow(id);     // In front (or just under the cockpit)
+    else                                    GUI_RaiseWindow(id);
 }
 
 static void KC_SpaceOpenEditor(void)
@@ -704,80 +698,529 @@ static void KC_SpaceOpenDiff(void)
     KC_DiffRefresh();
 }
 
-void KC_SpaceButton(EKC_Button button)
+// The buttons act on their ship: it becomes the selected one (its worktree
+// the open project) first
+void KC_SpaceButton(int index, EKC_Button button)
 {
-    KC_Session *session = KC_AppSession();
+    if (index < 0 || index >= APP.session_count) return;
+    KC_Session *session = &APP.sessions[index];
+    if (APP.session != index || !APP.project_open) KC_AppEnterSession(index);
+    bool here = APP.project_open && strcmp(APP.project, session->dir) == 0;
+    if (!here && button != EKC_Button_Back) {
+        KC_AppStatus(true, "%s: its worktree is not ready yet", session->name);
+        return;
+    }
     switch (button) {
-    case EKC_Button_Build:  if (session) KC_AppRunCommand(EKC_Cmd_Build); break;
-    case EKC_Button_Run:    if (session) KC_AppRunCommand(EKC_Cmd_Run); break;
-    case EKC_Button_Test:   if (session) KC_AppRunCommand(EKC_Cmd_Test); break;
-    case EKC_Button_Stop:   if (session) KC_AppStop(); break;
+    case EKC_Button_Build:  KC_AppRunCommand(EKC_Cmd_Build); break;
+    case EKC_Button_Run:    KC_AppRunCommand(EKC_Cmd_Run); break;
+    case EKC_Button_Test:   KC_AppRunCommand(EKC_Cmd_Test); break;
+    case EKC_Button_Stop:   KC_AppStop(); break;
     case EKC_Button_Code: {
-        GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
-        bool visible = editor != NULL && !editor->minimized;
         KC_SpaceToggleWindow(KC_WIN_ID(EKC_Win_Editor), KC_SpaceOpenEditor);
         GUI_Window *explorer = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
-        editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
-        if (explorer != NULL && editor != NULL && editor->minimized != explorer->minimized) {
+        GUI_Window *editor   = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+        if (explorer != NULL && editor != NULL) {
             if (editor->minimized) GUI_MinimizeWindow(explorer->id);
-            else GUI_RestoreWindow(explorer->id);
+            else { GUI_RestoreWindow(explorer->id); GUI_RaiseWindow(explorer->id); GUI_RaiseWindow(editor->id); }
         }
-        if (!visible && editor != NULL && !editor->minimized) APP.editor_focus_request = APP.doc_count > 0;
+        if (editor != NULL && !editor->minimized) APP.editor_focus_request = APP.doc_count > 0;
         break;
     }
-    case EKC_Button_Diff:       KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff); break;
-    case EKC_Button_Terminal:
+    case EKC_Button_Diff:   KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff); break;
+    case EKC_Button_Terminal: {
         KC_SpaceToggleWindow(KC_WIN_ID(EKC_Win_Terminal), KC_SpaceOpenTerminal);
-        if (session != NULL && session->term >= 0) {
-            for (int i = 0; i < APP.term_count; i++)
-                if (APP.term_order[i] == session->term && GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal)) != NULL
-                    && !GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal))->minimized && APP.term_selected != i) {
-                    APP.term_selected       = i;
-                    APP.term_focus_request  = true;
-                }
-        }
+        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal));
+        for (int i = 0; window != NULL && !window->minimized && i < APP.term_count; i++)
+            if (APP.term_order[i] == session->term) {
+                APP.term_selected       = i;
+                APP.term_focus_request  = true;
+            }
         break;
-    case EKC_Button_Back:       KC_SpaceEnterOrbital(); break;
+    }
+    case EKC_Button_Back:   KC_SpaceCloseCockpit(index); break;
     default: break;
     }
 }
-// < BUTTONS
+// < IDE WINDOWS
 
-// > VIEWS
-static void KC_SpaceSetWindows(bool show)
+// > COCKPIT WINDOWS
+bool KC_SpaceCockpitShown(int index)
 {
-    APP.windows_hidden = !show;
-    static const int ids[EKC_Win_Count + 1] = { KC_WIN_ID(EKC_Win_Explorer), KC_WIN_ID(EKC_Win_Editor), KC_WIN_ID(EKC_Win_Terminal), KC_DIFF_ID };
-    for (int i = 0; i < EKC_Win_Count + 1; i++) {
-        GUI_Window *window = GUI_GetWindow(ids[i]);
-        if (window == NULL) { if (!show) SPACE.windows_shown[i] = false; continue; }
-        if (show && SPACE.windows_shown[i]) GUI_RestoreWindow(ids[i]);
-        if (!show) {
-            SPACE.windows_shown[i] = !window->minimized;
-            GUI_MinimizeWindow(ids[i]);
-        }
+    GUI_Window *window = GUI_GetWindow(KC_SHIP_WIN_ID(index));
+    return window != NULL && !window->minimized;
+}
+
+// The cockpits in sight side by side (two rows from four on), as many as
+// there are; a maximized one stays so
+static void KC_SpaceTileCockpits(void)
+{
+    int ids[KC_MAX_SESSIONS], count = 0;
+    for (int i = 0; i < APP.session_count; i++)
+        if (KC_SpaceCockpitShown(i) && !GUI_GetWindow(KC_SHIP_WIN_ID(i))->maximized) ids[count++] = KC_SHIP_WIN_ID(i);
+    if (count == 0) return;
+    int columns = count <= 3 ? count : (count + 1) / 2, rows = (count + columns - 1) / columns;
+    float margin = 8, top = 34;
+    float width  = (GetScreenWidth() - margin * (columns + 1)) / columns;
+    float height = (GetScreenHeight() - top - margin * (rows + 1)) / rows;
+    // One alone is not as wide as the screen: the cockpit's own shape
+    if (count == 1) width = fminf(width, (height - 30) * 4 / 3 + 8);
+    for (int k = 0; k < count; k++) {
+        int column = k % columns, row = k / columns;
+        float x = count == 1 ? (GetScreenWidth() - width) / 2 : margin + column * (width + margin);
+        GUI_GetWindow(ids[k])->shape = (Rectangle){ floorf(x), floorf(top + margin + row * (height + margin)), floorf(width), floorf(height) };
     }
 }
 
-void KC_SpaceEnterCockpit(int index)
+void KC_SpaceOpenCockpit(int index)
 {
     if (index < 0 || index >= APP.session_count) return;
-    bool other = index != APP.session;
+    int id = KC_SHIP_WIN_ID(index);
+    bool shown = KC_SpaceCockpitShown(index);
+    if (GUI_GetWindow(id) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(id, KC_CockpitContents);
+        opt.title           = APP.sessions[index].name;
+        opt.colors          = EGUI_ThemeColor_Gray;
+        opt.focused_face    = false;
+        opt.shape           = (Rectangle){ 40, 40, 800, 640 };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(id);
+    GUI_RaiseWindow(id);
+    if (!shown) KC_SpaceTileCockpits();
     KC_AppEnterSession(index);
-    if (APP.windows_hidden) KC_SpaceSetWindows(true);
-    SPACE.view = EKC_View_Cockpit;
-    if (other) SPACE.conversation_scroll = 0;
-    GUI_MinimizeWindow(KC_NEW_SHIP_ID);
-    GUI_SetFocus(NULL);
 }
 
-void KC_SpaceEnterOrbital(void)
+void KC_SpaceCloseCockpit(int index)
 {
-    if (!APP.windows_hidden) KC_SpaceSetWindows(false);
-    SPACE.view = EKC_View_Orbital;
+    if (GUI_GetWindow(KC_SHIP_WIN_ID(index)) != NULL) GUI_MinimizeWindow(KC_SHIP_WIN_ID(index));
     GUI_SetFocus(NULL);
 }
 
+// The art of ship i's cockpit, 640x480: space, the Earth through the
+// windshield where the ship is, the cockpit, its lamps
+static void KC_CockpitScene(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_ShipView *ship   = &SPACE.ships_view[index];
+    ClearBackground(BLACK);
+    if (IsTextureValid(SPACE.space)) DrawTexture(SPACE.space, 0, 0, WHITE);
+    Rectangle glass = SPACE.windshield;
+    int diameter = ship->radius > 0.75f ? 48 : ship->radius > 0.45f ? 96 : ship->radius > 0.15f ? 192 : 320;
+    float sway = sinf(ship->angle) * glass.width * 0.22f;
+    KC_SpaceEarth((Vector2){ glass.x + glass.width / 2 + sway, glass.y + glass.height * 0.55f + diameter * 0.25f }, diameter);
+    if (IsTextureValid(SPACE.cockpit)) DrawTexture(SPACE.cockpit, 0, 0, WHITE);
+    else {
+        DrawRectangle(0, (int)(glass.y + glass.height), KC_SPACE_W, KC_SPACE_H, KC_HULL_COLOR);
+    }
+    if (!IsTextureValid(SPACE.lights)) return;
+    bool blink = fmod(GetTime(), 1.6) < 0.8;
+    // Lamp: 0 off, 1 green, 2 amber, 3 red, 4 blue
+    int lamps[8] = {
+        session->term >= 0 && APP.terms[session->term].running ? 1 : 0,
+        session->state == EKC_Ship_Working ? 4 : 0,
+        (session->state == EKC_Ship_Waiting || session->state == EKC_Ship_Ready) && blink ? 2 : 0,
+        session->state == EKC_Ship_Permission && blink ? 3 : 0,
+        session->files > 0 ? 2 : 0,
+        session->git_ok ? 1 : 0,
+        session->task_count > 0 ? 4 : 0,
+        session->worktree ? 1 : 0,
+    };
+    for (int i = 0; i < SPACE.light_count; i++)
+        DrawTextureRec(SPACE.lights, (Rectangle){ (float)lamps[i % 8] * KC_LIGHT_CELL, 0, KC_LIGHT_CELL, KC_LIGHT_CELL }, SPACE.light_at[i], WHITE);
+}
+
+// > MONITOR TEXT
+// The monitors' text is the IDE's monospaced text (KC_Mono: Unifont, or the
+// pixel font by choice), at the screen's resolution, over the scaled art
+static float KC_ScreenText(const char *text, float x, float y, float max_x, Color color)
+{
+    char line[1024];
+    snprintf(line, sizeof(line), "%s", text);
+    for (char *p = line; *p; p++) if (*p == '\n' || *p == '\t' || *p == '\r') *p = ' ';
+    return KC_MonoText(&APP.mono, line, x, y, max_x, color);
+}
+
+// Text in the middle of a box
+static void KC_ScreenCentered(const char *text, Rectangle box, Color color)
+{
+    int count = 0;
+    for (const char *p = text; *p; ) { int bytes = 0; GetCodepointNext(p, &bytes); p += bytes; count++; }
+    float width = count * APP.mono.cw;
+    KC_ScreenText(text, floorf(box.x + (box.width - width) / 2), floorf(box.y + (box.height - APP.mono.ch) / 2), box.x + box.width, color);
+}
+
+// Word wrap in columns: calls `line` with each line; returns the count
+static int KC_ScreenWrap(const char *text, int columns, void (*line)(const char *, void *), void *user)
+{
+    int count = 0;
+    if (columns < 4) columns = 4;
+    const char *p = text;
+    while (*p != '\0') {
+        const char *start = p, *cut = NULL;
+        int cells = 0;
+        while (*p != '\0' && *p != '\n' && cells < columns) {
+            if (*p == ' ') cut = p;
+            p += KC_PixCharBytes(p);
+            cells++;
+        }
+        const char *end = p;
+        if (*p != '\0' && *p != '\n' && cut != NULL && cut > start) { end = cut; p = cut + 1; }
+        else if (*p == '\n') p++;
+        char row[1024];
+        snprintf(row, sizeof(row), "%.*s", (int)(end - start), start);
+        if (line != NULL) line(row, user);
+        count++;
+    }
+    return count;
+}
+
+typedef struct {
+    Rectangle   area;
+    float       y;
+    int         skip;       // Lines scrolled away above
+    Color       color;
+    const char  *mark;      // Before its first line
+} KC_ScreenWrapDraw;
+
+static void KC_ScreenWrapLine(const char *text, void *user)
+{
+    KC_ScreenWrapDraw *draw = user;
+    if (draw->skip > 0) { draw->skip--; draw->mark = NULL; return; }
+    if (draw->y + APP.mono.ch > draw->area.y + draw->area.height + 1) return;
+    if (draw->mark != NULL) KC_ScreenText(draw->mark, draw->area.x, draw->y, draw->area.x + 2 * APP.mono.cw, KC_CRT_DIM);
+    draw->mark = NULL;
+    KC_ScreenText(text, draw->area.x + 2 * APP.mono.cw, draw->y, draw->area.x + draw->area.width, draw->color);
+    draw->y += APP.mono.ch;
+}
+
+// The last lines of a terminal with text, in `area`
+static void KC_TermTail(KC_Terminal *term, Rectangle area, Color color)
+{
+    int rows = (int)(area.height / APP.mono.ch);
+    if (rows < 1) return;
+    char lines[64][256];
+    int count = 0;
+    for (int row = term->rows - 1; row >= -term->sb_count && row >= term->rows - 200 && count < rows && count < 64; row--) {
+        char text[512];
+        KC_TermText(term, row, 0, row, term->cols - 1, text, sizeof(text));
+        char *end = text + strlen(text);
+        while (end > text && (end[-1] == ' ' || end[-1] == '\n')) *--end = '\0';
+        if (text[0] == '\0' && count == 0) continue;     // Empty rows under the last one
+        snprintf(lines[count++], sizeof(lines[0]), "%s", text);
+    }
+    for (int i = 0; i < count; i++)
+        KC_ScreenText(lines[i], area.x, area.y + (count - 1 - i) * APP.mono.ch, area.x + area.width, color);
+}
+
+static void KC_ScreenBar(Rectangle bar, int done, int total, bool unknown)
+{
+    DrawRectangleLinesEx(bar, 1, KC_CRT_DIM);
+    Rectangle inner = { bar.x + 3, bar.y + 3, bar.width - 6, bar.height - 6 };
+    if (unknown) {
+        // Activity without a measure: a block that sweeps, slowly
+        float t = (float)fmod(GetTime() * 0.25, 2.0);
+        float x = inner.x + (t < 1 ? t : 2 - t) * (inner.width - 24);
+        DrawRectangleRec((Rectangle){ x, inner.y, 24, inner.height }, KC_CRT_TEAL);
+        return;
+    }
+    if (total <= 0) return;
+    float step = 6, cells = floorf(inner.width / step);
+    int lit = (int)(cells * done / total);
+    for (int i = 0; i < lit; i++) DrawRectangleRec((Rectangle){ inner.x + i * step, inner.y, step - 2, inner.height }, KC_CRT_TEXT);
+}
+
+static Color KC_ScreenTitle(Rectangle screen, const char *title)
+{
+    DrawRectangleRec(screen, KC_CRT_BG);
+    Rectangle bar = { screen.x, screen.y, screen.width, APP.mono.ch + 2 };
+    DrawRectangleRec(bar, (Color){ 30, 56, 58, 255 });
+    KC_ScreenText(title, bar.x + 4, bar.y + 1, bar.x + bar.width - 4, KC_CRT_TEAL);
+    return KC_CRT_TEAL;
+}
+// < MONITOR TEXT
+
+// > MONITORS
+// The main monitor, laid out with the grid: the ship and its state, the
+// progress, the tasks, the activity, the conversation, the authorization and
+// the instruction field
+static void KC_MainScreen(int index, Rectangle screen)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    float row = APP.mono.ch + 2, cw = APP.mono.cw;
+    DrawRectangleRec(screen, KC_CRT_BG);
+    GUI_GridReset((Rectangle){ screen.x + 6, screen.y + 4, screen.width - 12, screen.height - 8 });
+
+    // The ship, its state, its branch
+    GUI_GridForCols(3, row);
+    Rectangle name = GUI_GridNextX(), state = GUI_GridNextX(), branch = GUI_GridNextX();
+    KC_ScreenText(session->name, name.x, name.y, name.x + name.width, KC_CRT_WHITE);
+    bool blink = session->state == EKC_Ship_Permission && fmod(GetTime(), 1.2) < 0.6;
+    KC_ScreenText(KC_ShipStateName(session->state), state.x, state.y, state.x + state.width, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
+    KC_ScreenText(session->branch, branch.x, branch.y, branch.x + branch.width, KC_CRT_DIM);
+
+    // Progress, from the task list only
+    int done, total;
+    KC_SessionProgress(session, &done, &total);
+    bool active = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching;
+    GUI_GridForCols(6, row);
+    KC_ScreenBar(GUI_GridNextXn(5), done, total, total == 0 && active);
+    Rectangle count = GUI_GridNextX();
+    KC_ScreenText(total > 0 ? TextFormat(" %d/%d", done, total) : active ? " ACTIVE" : " --", count.x, count.y, count.x + count.width, KC_CRT_TEXT);
+
+    // Tasks: up to a third of the screen, the active one in sight
+    int max_tasks = (int)fmaxf(1, screen.height * 0.3f / row);
+    int first = 0;
+    for (int i = 0; i < session->task_count; i++)
+        if (session->tasks[i].state == EKC_Task_Active && i >= max_tasks) first = i - max_tasks + 1;
+    GUI_GridForXY(0, row, 0);
+    if (session->task_count == 0) {
+        Rectangle line = GUI_GridNextY();
+        KC_ScreenText("No task list reported by Claude", line.x, line.y, line.x + line.width, KC_CRT_DIM);
+    }
+    for (int i = first; i < session->task_count && i < first + max_tasks; i++) {
+        const KC_Task *task = &session->tasks[i];
+        Rectangle line = GUI_GridNextY();
+        const char *mark = task->state == EKC_Task_Done ? "[x]" : task->state == EKC_Task_Active ? "[>]" : "[ ]";
+        Color color = task->state == EKC_Task_Done ? KC_CRT_DIM : task->state == EKC_Task_Active ? KC_CRT_WHITE : KC_CRT_TEXT;
+        KC_ScreenText(mark, line.x, line.y, line.x + 4 * cw, color);
+        KC_ScreenText(task->state == EKC_Task_Active && task->active[0] ? task->active : task->text, line.x + 4 * cw, line.y, line.x + line.width, color);
+    }
+    // Activity
+    Rectangle activity = GUI_GridNextY();
+    DrawRectangleRec((Rectangle){ activity.x, activity.y, activity.width, 1 }, (Color){ 40, 70, 72, 255 });
+    const char *spinner = "|/-\\";
+    KC_ScreenText(TextFormat("%c %s", active ? spinner[(int)(GetTime() * 3) % 4] : '*', session->activity[0] ? session->activity : "-"),
+        activity.x, activity.y + 2, activity.x + activity.width, KC_CRT_TEAL);
+
+    // The conversation: what is left above the authorization and the field
+    bool permission = session->state == EKC_Ship_Permission;
+    float bottom = (permission ? 2 : 1) * (row + 6);
+    GUI_GridForXY(0, -row, bottom);
+    Rectangle conversation = GUI_GridNextY();
+    int columns = (int)((conversation.width - 2 * cw) / cw);
+    int lines = 0;
+    for (int m = 0; m < session->message_count; m++) lines += KC_ScreenWrap(session->messages[m].text, columns, NULL, NULL);
+    int visible = (int)(conversation.height / APP.mono.ch);
+    if (GUI_CheckCollisionCursorControlWin(conversation)) {
+        GUI_CTX.temp->window_wheel_child = true;
+        cockpit->scroll += GetMouseWheelMove() * 3;
+    }
+    cockpit->scroll = Clamp(cockpit->scroll, 0, fmaxf(0, (float)(lines - visible)));
+    if (session->state == EKC_Ship_Launching && session->term >= 0) {
+        // Until Claude Code reports (a question before it starts): its screen
+        KC_TermTail(&APP.terms[session->term], conversation, KC_CRT_DIM);
+    } else if (session->message_count == 0) {
+        KC_ScreenText("Type an instruction below and press Enter.", conversation.x, conversation.y, conversation.x + conversation.width, KC_CRT_DIM);
+    } else {
+        KC_ScreenWrapDraw draw = { conversation, conversation.y, lines - visible - (int)cockpit->scroll, KC_CRT_TEXT, NULL };
+        if (draw.skip < 0) draw.skip = 0;
+        for (int m = 0; m < session->message_count; m++) {
+            draw.color  = session->messages[m].from_user ? KC_CRT_WHITE : KC_CRT_TEXT;
+            draw.mark   = session->messages[m].from_user ? ">" : "C";
+            KC_ScreenWrap(session->messages[m].text, columns, KC_ScreenWrapLine, &draw);
+        }
+    }
+
+    // The authorization: ImKairos buttons answer Claude Code's prompt
+    if (permission) {
+        GUI_GridForCols(6, row + 6);
+        Rectangle what = GUI_GridNextXn(4);
+        DrawRectangleRec(what, (Color){ 60, 22, 16, 255 });
+        KC_ScreenText(TextFormat("ALLOW? %s", session->permission), what.x + 4, what.y + 3, what.x + what.width - 4, KC_CRT_WHITE);
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Allow", NULL)) { KC_AppEnterSession(index); KC_AppAnswerPermission(true); }
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Deny", NULL))    { KC_AppEnterSession(index); KC_AppAnswerPermission(false); }
+    }
+    // The instruction field, Enter sends it to this ship's Claude Code
+    GUI_GridForCols(6, row + 6);
+    bool typed_enter = GUI_IsFocused(cockpit->input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
+    GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Text);
+    bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Send", NULL);
+    if ((typed_enter || send) && cockpit->input[0] != '\0') {
+        KC_AppEnterSession(index);
+        KC_AppSendToClaude(cockpit->input);
+        cockpit->input[0]   = '\0';
+        cockpit->scroll     = 0;
+        GUI_SetFocus(cockpit->input);
+    }
+}
+
+static void KC_WorktreeScreen(int index, Rectangle screen)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_ScreenTitle(screen, "WORKTREE");
+    float row = APP.mono.ch;
+    GUI_GridReset((Rectangle){ screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 });
+    GUI_GridForXY(0, row, 0);
+    Rectangle line = GUI_GridNextY();
+    KC_ScreenText(session->worktree ? session->branch : "no git worktree", line.x, line.y, line.x + line.width, KC_CRT_WHITE);
+    if (!session->git_ok) {
+        line = GUI_GridNextY();
+        KC_ScreenText(session->worktree ? "reading git..." : "the project directory", line.x, line.y, line.x + line.width, KC_CRT_DIM);
+        return;
+    }
+    GUI_GridForCols(3, row);
+    Rectangle files = GUI_GridNextX(), added = GUI_GridNextX(), deleted = GUI_GridNextX();
+    KC_ScreenText(TextFormat("FILES %d", session->files), files.x, files.y, files.x + files.width, KC_CRT_TEXT);
+    KC_ScreenText(TextFormat("+%d", session->added), added.x, added.y, added.x + added.width, KC_CRT_GREEN);
+    KC_ScreenText(TextFormat("-%d", session->deleted), deleted.x, deleted.y, deleted.x + deleted.width, KC_CRT_RED);
+    GUI_GridForXY(0, row, 0);
+    for (int i = 0; i < session->changed_count; i++) {
+        line = GUI_GridNextY();
+        if (line.y + row > screen.y + screen.height) break;
+        KC_ScreenText(session->changed[i], line.x, line.y, line.x + line.width, session->changed[i][0] == '?' ? KC_CRT_DIM : KC_CRT_TEXT);
+    }
+    if (session->files == 0) { line = GUI_GridNextY(); KC_ScreenText("clean", line.x, line.y, line.x + line.width, KC_CRT_DIM); }
+}
+
+// A command of the ship's worktree: running, OK or failed
+static const char *KC_CommandState(const KC_Session *session, EKC_Cmd command, Color *color)
+{
+    uint64_t owner = KC_Hash(session->dir, strlen(session->dir));
+    *color = KC_CRT_DIM;
+    for (int slot = 0; slot < KC_MAX_TERMS; slot++) {
+        if (!APP.term_used[slot] || APP.term_owner[slot] != owner || APP.term_command[slot] != (int)command) continue;
+        KC_Terminal *term = &APP.terms[slot];
+        if (term->running) {
+            *color = KC_CRT_TEAL;
+            return TextFormat("RUNNING %.0fs", GetTime() - APP.term_started[slot]);
+        }
+        *color = term->exit_status == 0 ? KC_CRT_GREEN : KC_CRT_RED;
+        return term->exit_status == 0 ? "OK" : TextFormat("FAILED %d", term->exit_status);
+    }
+    return "--";
+}
+
+static KC_Terminal *KC_ShipCommandTerm(const KC_Session *session, EKC_Cmd command)
+{
+    uint64_t owner = KC_Hash(session->dir, strlen(session->dir));
+    for (int slot = 0; slot < KC_MAX_TERMS; slot++)
+        if (APP.term_used[slot] && APP.term_owner[slot] == owner && APP.term_command[slot] == (int)command) return &APP.terms[slot];
+    return NULL;
+}
+
+static void KC_SystemsScreen(int index, Rectangle screen, bool with_output)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_ScreenTitle(screen, "SYSTEMS");
+    float row = APP.mono.ch;
+    GUI_GridReset((Rectangle){ screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 });
+    static const EKC_Cmd commands[] = { EKC_Cmd_Build, EKC_Cmd_Test, EKC_Cmd_Run };
+    for (int i = 0; i < 3; i++) {
+        GUI_GridForCols(3, row);
+        Color color;
+        const char *state = KC_CommandState(session, commands[i], &color);
+        Rectangle name = GUI_GridNextX(), value = GUI_GridNextXn(2);
+        KC_ScreenText(KC_CommandName(commands[i]), name.x, name.y, name.x + name.width, KC_CRT_TEXT);
+        KC_ScreenText(state, value.x, value.y, value.x + value.width, color);
+    }
+    // Its processes
+    uint64_t owner = KC_Hash(session->dir, strlen(session->dir));
+    int running = 0;
+    for (int slot = 0; slot < KC_MAX_TERMS; slot++) running += APP.term_used[slot] && APP.term_owner[slot] == owner && APP.terms[slot].running;
+    GUI_GridForXY(0, row, 0);
+    Rectangle line = GUI_GridNextY();
+    KC_ScreenText(TextFormat("PROCESSES %d", running), line.x, line.y, line.x + line.width, KC_CRT_TEXT);
+    for (int slot = 0; slot < KC_MAX_TERMS; slot++) {
+        if (!APP.term_used[slot] || APP.term_owner[slot] != owner || !APP.terms[slot].running) continue;
+        line = GUI_GridNextY();
+        if (line.y + row > screen.y + screen.height) break;
+        KC_ScreenText(TextFormat("%d %s", (int)APP.terms[slot].pid, APP.terms[slot].title), line.x, line.y, line.x + line.width, KC_CRT_TEAL);
+    }
+    KC_Terminal *run = KC_ShipCommandTerm(session, EKC_Cmd_Run);
+    if (with_output && run != NULL) {
+        GUI_GridForXY(0, -row, 0);
+        Rectangle rest = GUI_GridNextY();
+        if (rest.y + rest.height > screen.y + screen.height) rest.height = screen.y + screen.height - rest.y - 2;
+        if (rest.height > row) KC_TermTail(run, rest, KC_CRT_DIM);
+    }
+}
+
+static void KC_OutputScreen(int index, Rectangle screen)
+{
+    KC_ScreenTitle(screen, "RUN OUTPUT");
+    float row = APP.mono.ch;
+    Rectangle area = { screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 };
+    KC_Terminal *run = KC_ShipCommandTerm(&APP.sessions[index], EKC_Cmd_Run);
+    if (run == NULL) KC_ScreenText("RUN starts the project here", area.x, area.y, area.x + area.width, KC_CRT_DIM);
+    else KC_TermTail(run, area, run->running ? KC_CRT_TEXT : KC_CRT_DIM);
+}
+// < MONITORS
+
+// The button caps of the art, scaled into their sockets, their labels in
+// the IDE's text; true when clicked
+static bool KC_CockpitButton(Rectangle rect, int colorway, const char *label, bool lit)
+{
+    bool over       = GUI_CheckCollisionCursorControlWin(rect);
+    bool pressed    = over && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    int state       = pressed ? 2 : (over || lit) ? 1 : 0;
+    if (IsTextureValid(SPACE.buttons)) {
+        Rectangle cell = { (float)colorway * KC_BUTTON_W, (float)state * KC_BUTTON_H, KC_BUTTON_W, KC_BUTTON_H };
+        DrawTexturePro(SPACE.buttons, cell, rect, (Vector2){ 0, 0 }, 0, WHITE);
+    } else {
+        DrawRectangleRec(rect, state ? (Color){ 84, 90, 96, 255 } : (Color){ 60, 64, 68, 255 });
+        DrawRectangleLinesEx(rect, 1, (Color){ 20, 22, 24, 255 });
+    }
+    Rectangle face = { rect.x, rect.y + (pressed ? 1 : 0), rect.width, rect.height * 0.9f };
+    KC_ScreenCentered(label, (Rectangle){ face.x + 1, face.y + 1, face.width, face.height }, (Color){ 10, 10, 12, 220 });
+    KC_ScreenCentered(label, face, colorway == 0 ? KC_CRT_WHITE : (Color){ 250, 236, 210, 255 });
+    if (over) GUI_CTX.temp->cursor = EGUI_Cursor_Default;
+    return over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+}
+
+Rectangle KC_SpaceButtonRect(int index, EKC_Button button)
+{
+    return index >= 0 && index < KC_MAX_SESSIONS ? SPACE.cockpits[index].buttons[button] : (Rectangle){ 0 };
+}
+
+// A ship's cockpit window: the art scaled to fit (nearest-neighbor, whole
+// factors when there is room for two), its monitors and buttons over it
+void KC_CockpitContents(GUI_Window *window)
+{
+    int index = KC_SHIP_OF_WIN(window->id);
+    if (index < 0 || index >= APP.session_count) return;
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    window->title = session->name;
+    Rectangle area = window->workspace;
+    float scale = fminf(area.width / KC_SPACE_W, area.height / KC_SPACE_H);
+    if (scale >= 2) scale = floorf(scale);
+    Rectangle art = { floorf(area.x + (area.width - KC_SPACE_W * scale) / 2), floorf(area.y + (area.height - KC_SPACE_H * scale) / 2),
+                      KC_SPACE_W * scale, KC_SPACE_H * scale };
+    DrawRectangleRec(area, KC_HULL_COLOR);
+    if (IsRenderTextureValid(cockpit->scene))
+        DrawTexturePro(cockpit->scene.texture, (Rectangle){ 0, 0, KC_SPACE_W, -KC_SPACE_H }, art, (Vector2){ 0, 0 }, 0, WHITE);
+    #define KC_ART(r) ((Rectangle){ art.x + (r).x * scale, art.y + (r).y * scale, (r).width * scale, (r).height * scale })
+
+    // The front cockpit is the selected ship: its worktree the open project
+    if (GUI_GetWindowZ(window->id) == 0 && APP.session != index) KC_AppEnterSession(index);
+
+    KC_MainScreen(index, KC_ART(SPACE.main_screen));
+    if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
+    if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
+    if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
+    for (int b = 0; b < EKC_Button_Count; b++) {
+        Rectangle socket = { SPACE.button_at[b].x, SPACE.button_at[b].y, KC_BUTTON_W, KC_BUTTON_H };
+        cockpit->buttons[b] = KC_ART(socket);
+        bool lit = false;
+        if (b == EKC_Button_Build || b == EKC_Button_Run || b == EKC_Button_Test) {
+            KC_Terminal *term = KC_ShipCommandTerm(session, b == EKC_Button_Build ? EKC_Cmd_Build : b == EKC_Button_Run ? EKC_Cmd_Run : EKC_Cmd_Test);
+            lit = term != NULL && term->running;
+        }
+        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], KC_BUTTON_LABELS[b], lit)) KC_SpaceButton(index, b);
+    }
+    #undef KC_ART
+    // Escape, while nothing in it has the keyboard, puts it away
+    if (GUI_GetWindowZ(window->id) == 0 && GUI_CTX.temp->control_focus_ptr == NULL && IsKeyPressed(KEY_ESCAPE))
+        KC_SpaceCloseCockpit(index);
+    // The art fills the window: no scroll
+    GUI_GridReset(area);
+    GUI_GridForY(area.height);
+    GUI_GridNextY();
+}
+// < COCKPIT WINDOWS
+
+// > NEW SHIP
 void KC_SpaceOpenNewShip(const char *repo)
 {
     if (repo != NULL) snprintf(SPACE.new_repo, sizeof(SPACE.new_repo), "%s", repo);
@@ -796,7 +1239,6 @@ void KC_SpaceOpenNewShip(const char *repo)
     GUI_RaiseWindow(KC_NEW_SHIP_ID);
     GUI_SetFocus(SPACE.new_prompt);
 }
-
 void KC_NewShipContents(GUI_Window *window)
 {
     (void)window;
@@ -841,10 +1283,19 @@ void KC_NewShipContents(GUI_Window *window)
     }
 }
 
-static void KC_OrbitalView(float dt)
+// < NEW SHIP
+
+// > ORBITAL
+// No window in sight takes the keys: the front one is minimized or none
+static bool KC_FrontIsBackground(void)
+{
+    GUI_Window *front = GUI_GetWindowByZindex(0);
+    return front == NULL || front->minimized;
+}
+
+static void KC_OrbitalView(void)
 {
     KC_SpaceBackground();
-    KC_ShipsUpdate(dt);
     Vector2 center = KC_OrbitalCenter();
     // The ship under the mouse: the nearest one's cell
     SPACE.hovered_ship = -1;
@@ -878,431 +1329,40 @@ static void KC_OrbitalView(float dt)
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8)
         KC_PixText(APP.status, 8, SPACE.height - 14, SPACE.width - 16, APP.status_error ? KC_CRT_RED : KC_CRT_DIM);
     else
-        KC_PixText("CLICK A SHIP: COCKPIT    N: NEW SHIP    1-9: SHIP N    F: FONT", 8, SPACE.height - 14, 0, KC_CRT_DIM);
-    if (SPACE.hovered_ship >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) KC_SpaceEnterCockpit(SPACE.hovered_ship);
+        KC_PixText("CLICK A SHIP: ITS COCKPIT    N: NEW SHIP    1-9: SHIP N    F: FONT", 8, SPACE.height - 14, 0, KC_CRT_DIM);
+    if (SPACE.hovered_ship >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) KC_SpaceOpenCockpit(SPACE.hovered_ship);
 
-    // Keys, when no ImKairos control has the keyboard
-    if (GUI_CTX.temp->control_focus_ptr == NULL) {
+    // Keys, when no ImKairos control has the keyboard and no window is in front
+    if (GUI_CTX.temp->control_focus_ptr == NULL && (GUI_CountWindows() == 0 || KC_FrontIsBackground())) {
         if (IsKeyPressed(KEY_N)) KC_SpaceOpenNewShip(NULL);
         if (IsKeyPressed(KEY_F)) KC_SpaceToggleFont();
         for (int key = KEY_ONE; key <= KEY_NINE; key++)
-            if (IsKeyPressed(key) && key - KEY_ONE < APP.session_count) KC_SpaceEnterCockpit(key - KEY_ONE);
-        while (GetCharPressed() > 0) { }
+            if (IsKeyPressed(key) && key - KEY_ONE < APP.session_count) KC_SpaceOpenCockpit(key - KEY_ONE);
     }
 }
-// < VIEWS
-
-// > COCKPIT
-static void KC_MonitorFrame(Rectangle screen, const char *title)
-{
-    DrawRectangleRec(screen, KC_CRT_BG);
-    // Scanlines: every other row a little darker
-    for (int y = (int)screen.y + 1; y < (int)(screen.y + screen.height); y += 2)
-        DrawRectangle((int)screen.x, y, (int)screen.width, 1, (Color){ 0, 0, 0, 40 });
-    if (title != NULL) {
-        DrawRectangle((int)screen.x, (int)screen.y, (int)screen.width, 11, (Color){ 30, 56, 58, 255 });
-        KC_PixText(title, screen.x + 3, screen.y + 1, screen.width - 6, KC_CRT_TEAL);
-    }
-}
-
-static void KC_ProgressBar(Rectangle bar, int done, int total, bool unknown)
-{
-    DrawRectangleLinesEx(bar, 1, KC_CRT_DIM);
-    Rectangle inner = { bar.x + 2, bar.y + 2, bar.width - 4, bar.height - 4 };
-    if (unknown) {
-        // Activity without a measure: a block that sweeps
-        float t = (float)fmod(GetTime() * 0.7, 2.0);
-        float x = inner.x + (t < 1 ? t : 2 - t) * (inner.width - 16);
-        DrawRectangle((int)x, (int)inner.y, 16, (int)inner.height, KC_CRT_TEAL);
-        return;
-    }
-    if (total <= 0) return;
-    int cells = (int)(inner.width / 4), lit = cells * done / total;
-    for (int i = 0; i < lit; i++) DrawRectangle((int)inner.x + i * 4, (int)inner.y, 3, (int)inner.height, KC_CRT_TEXT);
-}
-
-typedef struct {
-    Rectangle   area;
-    float       y;
-    int         skip;       // Lines scrolled away
-    Color       color;
-    const char  *prefix;
-} KC_WrapDraw;
-
-static void KC_WrapLine(const char *text, int index, void *user)
-{
-    KC_WrapDraw *draw = user;
-    (void)index;
-    if (draw->skip > 0) { draw->skip--; return; }
-    if (draw->y + 8 > draw->area.y + draw->area.height) return;
-    float x = draw->area.x;
-    if (draw->prefix != NULL) { KC_PixText(draw->prefix, x, draw->y, 0, KC_CRT_DIM); draw->prefix = NULL; }
-    KC_PixText(text, x + 10, draw->y, draw->area.width - 10, draw->color);
-    draw->y += KC_PIX_LINE;
-}
-
-// The last lines of a terminal with text, in `area`
-static void KC_TermTail(KC_Terminal *term, Rectangle area, Color color)
-{
-    int rows = (int)(area.height / KC_PIX_LINE);
-    if (rows < 1) return;
-    char lines[64][160];
-    int count = 0;
-    for (int row = term->rows - 1; row >= -term->sb_count && row >= term->rows - 200 && count < rows && count < 64; row--) {
-        char text[512];
-        KC_TermText(term, row, 0, row, term->cols - 1, text, sizeof(text));
-        char *end = text + strlen(text);
-        while (end > text && (end[-1] == ' ' || end[-1] == '\n')) *--end = '\0';
-        if (text[0] == '\0' && count == 0) continue;     // Empty rows under the last one
-        snprintf(lines[count++], sizeof(lines[0]), "%s", text);
-    }
-    for (int i = 0; i < count; i++)
-        KC_PixText(lines[i], area.x, area.y + (count - 1 - i) * KC_PIX_LINE, area.width, color);
-}
-
-// The main monitor: the ship, its tasks and progress, what it does, the
-// conversation, the authorization and the instruction field
-static void KC_MainMonitor(Rectangle screen, KC_Session *session)
-{
-    KC_MonitorFrame(screen, NULL);
-    Rectangle area = { screen.x + 4, screen.y + 3, screen.width - 8, screen.height - 6 };
-    float y = area.y;
-    if (session == NULL) {
-        KC_PixText("NO SHIP SELECTED", area.x, y, 0, KC_CRT_TEXT);
-        return;
-    }
-    // Header: name, state, branch
-    float width = KC_PixText(session->name, area.x, y, area.width * 0.5f, KC_CRT_WHITE);
-    bool blink = session->state == EKC_Ship_Permission && fmod(GetTime(), 0.8) < 0.4;
-    KC_PixText(KC_ShipStateName(session->state), area.x + width + 8, y, 0, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
-    if (session->branch[0]) {
-        float branch_w = fminf(KC_PixWidth(session->branch), area.width * 0.35f);
-        KC_PixText(session->branch, area.x + area.width - branch_w, y, area.width * 0.35f, KC_CRT_DIM);
-    }
-    y += KC_PIX_LINE + 2;
-
-    // Progress, from the task list only
-    int done, total;
-    KC_SessionProgress(session, &done, &total);
-    bool active = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching;
-    KC_ProgressBar((Rectangle){ area.x, y, area.width - 52, 8 }, done, total, total == 0 && active);
-    KC_PixText(total > 0 ? TextFormat("%d/%d", done, total) : active ? "ACTIVE" : "--", area.x + area.width - 46, y, 0, KC_CRT_TEXT);
-    y += 12;
-
-    // Tasks: as many as fit in a third of the screen, the active one shown
-    int max_tasks = (int)(screen.height * 0.32f / KC_PIX_LINE);
-    int first = 0;
-    for (int i = 0; i < session->task_count; i++)
-        if (session->tasks[i].state == EKC_Task_Active && i >= max_tasks) first = i - max_tasks + 1;
-    if (session->task_count == 0) {
-        KC_PixText("NO TASK LIST REPORTED BY CLAUDE", area.x, y, area.width, KC_CRT_DIM);
-        y += KC_PIX_LINE;
-    }
-    for (int i = first; i < session->task_count && i < first + max_tasks; i++) {
-        const KC_Task *task = &session->tasks[i];
-        const char *mark = task->state == EKC_Task_Done ? "[x]" : task->state == EKC_Task_Active ? "[>]" : "[ ]";
-        Color color = task->state == EKC_Task_Done ? KC_CRT_DIM : task->state == EKC_Task_Active ? KC_CRT_WHITE : KC_CRT_TEXT;
-        KC_PixText(mark, area.x, y, 0, color);
-        KC_PixText(task->state == EKC_Task_Active && task->active[0] ? task->active : task->text, area.x + 20, y, area.width - 20, color);
-        y += KC_PIX_LINE;
-    }
-    // Activity
-    DrawRectangle((int)area.x, (int)y + 1, (int)area.width, 1, (Color){ 40, 70, 72, 255 });
-    y += 4;
-    const char *spinner = "|/-\\";
-    char activity[200];
-    snprintf(activity, sizeof(activity), "%c %s", active ? spinner[(int)(GetTime() * 8) % 4] : '*',
-        session->activity[0] ? session->activity : "-");
-    KC_PixText(activity, area.x, y, area.width, KC_CRT_TEAL);
-    y += KC_PIX_LINE + 2;
-
-    // The bottom: the authorization and the instruction field
-    float bottom = area.y + area.height;
-    float input_y = bottom - 10;
-    float permission_y = input_y - 2 * KC_PIX_LINE - 4;
-    bool permission = session->state == EKC_Ship_Permission;
-    Rectangle conversation = { area.x, y, area.width, (permission ? permission_y : input_y - 4) - y };
-
-    // Conversation: the last messages, newest at the bottom; the wheel scrolls back
-    int lines = 0;
-    for (int m = 0; m < session->message_count; m++) lines += KC_PixWrap(session->messages[m].text, area.width - 10, NULL, NULL) + 1;
-    int visible = (int)(conversation.height / KC_PIX_LINE);
-    if (KC_SpaceOver(conversation)) SPACE.conversation_scroll += GetMouseWheelMove() * 3;
-    SPACE.conversation_scroll = Clamp(SPACE.conversation_scroll, 0, fmaxf(0, (float)(lines - visible)));
-    KC_WrapDraw draw = { conversation, conversation.y, lines - visible - (int)SPACE.conversation_scroll, KC_CRT_TEXT, NULL };
-    if (draw.skip < 0) draw.skip = 0;
-    BeginScissorMode((int)conversation.x, (int)conversation.y, (int)conversation.width, (int)conversation.height);
-    // In a render texture the scissor is in its own pixels: the canvas is the screen here
-    for (int m = 0; m < session->message_count; m++) {
-        const KC_Message *message = &session->messages[m];
-        draw.color  = message->from_user ? KC_CRT_WHITE : KC_CRT_TEXT;
-        draw.prefix = message->from_user ? ">" : "C";
-        KC_PixWrap(message->text, area.width - 10, KC_WrapLine, &draw);
-        if (draw.skip > 0) draw.skip--;
-        else draw.y += KC_PIX_LINE / 2;
-    }
-    EndScissorMode();
-    // Until Claude Code reports (a question before it starts, as trusting the
-    // folder), its screen: Enter in the empty field answers
-    if (session->state == EKC_Ship_Launching && session->term >= 0)
-        KC_TermTail(&APP.terms[session->term], conversation, KC_CRT_DIM);
-    else if (session->message_count == 0)
-        KC_PixText("Type an instruction below and press Enter.", conversation.x, conversation.y, conversation.width, KC_CRT_DIM);
-
-    if (permission) {
-        Rectangle box = { area.x, permission_y, area.width, 2 * KC_PIX_LINE + 2 };
-        DrawRectangleRec(box, (Color){ 60, 22, 16, 255 });
-        DrawRectangleLinesEx(box, 1, KC_CRT_RED);
-        KC_PixText("AUTHORIZATION REQUIRED", box.x + 3, box.y + 2, 0, KC_CRT_WHITE);
-        KC_PixText(session->permission, box.x + 3, box.y + 2 + KC_PIX_LINE, box.width - 100, KC_CRT_TEXT);
-        Rectangle allow = { box.x + box.width - 92, box.y + 3, 42, 16 };
-        Rectangle deny  = { box.x + box.width - 46, box.y + 3, 42, 16 };
-        bool over_allow = KC_SpaceOver(allow), over_deny = KC_SpaceOver(deny);
-        DrawRectangleRec(allow, over_allow ? KC_CRT_GREEN : (Color){ 40, 80, 40, 255 });
-        DrawRectangleRec(deny, over_deny ? KC_CRT_RED : (Color){ 90, 30, 24, 255 });
-        KC_PixCentered("ALLOW", allow, over_allow ? BLACK : KC_CRT_WHITE);
-        KC_PixCentered("DENY", deny, over_deny ? BLACK : KC_CRT_WHITE);
-        if (KC_SpaceClicked(allow)) KC_AppAnswerPermission(true);
-        if (KC_SpaceClicked(deny))  KC_AppAnswerPermission(false);
-    }
-
-    // The instruction field: typed when no ImKairos control has the keyboard
-    bool typing = GUI_CTX.temp->control_focus_ptr == NULL;
-    DrawRectangle((int)area.x - 2, (int)input_y - 2, (int)area.width + 4, 12, (Color){ 22, 40, 42, 255 });
-    char shown[1100];
-    snprintf(shown, sizeof(shown), "> %s", SPACE.input);
-    // The end of a long instruction: what is being typed
-    char ascii[1200];
-    KC_PixAscii(shown, ascii, sizeof(ascii));
-    const char *tail = ascii;
-    while (KC_PixWidth(tail) > area.width - 8 && tail[1] != '\0') tail++;
-    float text_w = KC_PixText(tail, area.x, input_y, area.width, typing ? KC_CRT_WHITE : KC_CRT_DIM);
-    if (typing && fmod(GetTime(), 1.0) < 0.6) DrawRectangle((int)(area.x + text_w + 1), (int)input_y, 5, 8, KC_CRT_TEXT);
-    if (SPACE.input[0] == '\0')
-        KC_PixText(session->term >= 0 ? "instruction for Claude, Enter sends" : "Claude Code is not running", area.x + 16, input_y, area.width - 16, KC_CRT_DIM);
-}
-
-static void KC_WorktreeMonitor(Rectangle screen, KC_Session *session)
-{
-    KC_MonitorFrame(screen, "WORKTREE");
-    if (session == NULL) return;
-    float x = screen.x + 4, y = screen.y + 14, width = screen.width - 8;
-    KC_PixText(session->worktree ? session->branch : "no git worktree", x, y, width, KC_CRT_WHITE);
-    y += KC_PIX_LINE;
-    if (!session->git_ok) {
-        KC_PixText(session->worktree ? "reading git..." : "project directory", x, y, width, KC_CRT_DIM);
-        return;
-    }
-    KC_PixText(TextFormat("FILES %d", session->files), x, y, 0, KC_CRT_TEXT);
-    float w = KC_PixText(TextFormat("+%d", session->added), x + width * 0.45f, y, 0, KC_CRT_GREEN);
-    KC_PixText(TextFormat("-%d", session->deleted), x + width * 0.45f + w + 6, y, 0, KC_CRT_RED);
-    y += KC_PIX_LINE;
-    if (session->untracked > 0) {
-        KC_PixText(TextFormat("NEW %d (untracked)", session->untracked), x, y, width, KC_CRT_DIM);
-        y += KC_PIX_LINE;
-    }
-    for (int i = 0; i < session->changed_count && y + 8 < screen.y + screen.height; i++) {
-        KC_PixText(session->changed[i], x, y, width, session->changed[i][0] == '?' ? KC_CRT_DIM : KC_CRT_TEXT);
-        y += KC_PIX_LINE;
-    }
-    if (session->files == 0) KC_PixText("clean", x, y, width, KC_CRT_DIM);
-}
-
-static const char *KC_CommandState(EKC_Cmd command, Color *color)
-{
-    int slot = KC_AppCommandSlot(command);
-    *color = KC_CRT_DIM;
-    if (slot < 0) return "--";
-    KC_Terminal *term = &APP.terms[slot];
-    if (term->running) {
-        *color = KC_CRT_TEAL;
-        return TextFormat("RUNNING %.0fs", GetTime() - APP.term_started[slot]);
-    }
-    *color = term->exit_status == 0 ? KC_CRT_GREEN : KC_CRT_RED;
-    return term->exit_status == 0 ? "OK" : TextFormat("FAILED %d", term->exit_status);
-}
-
-static void KC_SystemsMonitor(Rectangle screen, KC_Session *session, bool with_output)
-{
-    KC_MonitorFrame(screen, "SYSTEMS");
-    if (session == NULL) return;
-    float x = screen.x + 4, y = screen.y + 14, width = screen.width - 8;
-    static const EKC_Cmd commands[] = { EKC_Cmd_Build, EKC_Cmd_Test, EKC_Cmd_Run };
-    for (int i = 0; i < 3; i++) {
-        Color color;
-        const char *state = KC_CommandState(commands[i], &color);
-        KC_PixText(TextFormat("%-5s", KC_CommandName(commands[i])), x, y, 0, KC_CRT_TEXT);
-        KC_PixText(state, x + 36, y, width - 36, color);
-        y += KC_PIX_LINE;
-    }
-    // The processes of this ship
-    DrawRectangle((int)x, (int)y + 1, (int)width, 1, (Color){ 40, 70, 72, 255 });
-    y += 4;
-    int running = 0;
-    for (int i = 0; i < APP.term_count; i++) running += APP.terms[APP.term_order[i]].running;
-    KC_PixText(TextFormat("PROCESSES %d", running), x, y, 0, KC_CRT_TEXT);
-    y += KC_PIX_LINE;
-    for (int i = 0; i < APP.term_count && y + 8 < screen.y + screen.height - (with_output ? 34 : 0); i++) {
-        KC_Terminal *term = &APP.terms[APP.term_order[i]];
-        if (!term->running) continue;
-        KC_PixText(TextFormat("%d %s", (int)term->pid, term->title), x, y, width, KC_CRT_TEAL);
-        y += KC_PIX_LINE;
-    }
-    if (with_output) {
-        // The run's last lines
-        int slot = KC_AppCommandSlot(EKC_Cmd_Run);
-        float bottom = screen.y + screen.height - 3;
-        if (slot >= 0 && bottom - y > KC_PIX_LINE)
-            KC_TermTail(&APP.terms[slot], (Rectangle){ x, y + 2, width, bottom - y - 2 }, KC_CRT_DIM);
-    }
-}
-
-// The run's output, on a screen of its own
-static void KC_OutputMonitor(Rectangle screen)
-{
-    KC_MonitorFrame(screen, "RUN OUTPUT");
-    int slot = KC_AppCommandSlot(EKC_Cmd_Run);
-    float x = screen.x + 4, top = screen.y + 14, width = screen.width - 8;
-    if (slot < 0) {
-        KC_PixText("RUN starts the project here", x, top, width, KC_CRT_DIM);
-        return;
-    }
-    KC_Terminal *term = &APP.terms[slot];
-    KC_TermTail(term, (Rectangle){ x, top, width, screen.y + screen.height - 3 - top }, term->running ? KC_CRT_TEXT : KC_CRT_DIM);
-}
-
-static void KC_CockpitLights(KC_Session *session)
-{
-    if (!IsTextureValid(SPACE.lights) || session == NULL) return;
-    bool blink = fmod(GetTime(), 0.8) < 0.4;
-    Color build_color, test_color;
-    KC_CommandState(EKC_Cmd_Build, &build_color);
-    KC_CommandState(EKC_Cmd_Test, &test_color);
-    int run_slot = KC_AppCommandSlot(EKC_Cmd_Run);
-    // Lamp: 0 off, 1 green, 2 amber, 3 red, 4 blue
-    int lamps[KC_MAX_LIGHTS] = {
-        session->term >= 0 && APP.terms[session->term].running ? 1 : 0,                  // Claude Code
-        session->state == EKC_Ship_Working ? 4 : 0,                                         // Working
-        (session->state == EKC_Ship_Waiting || session->state == EKC_Ship_Ready) && blink ? 2 : 0,
-        session->state == EKC_Ship_Permission && blink ? 3 : 0,                             // Authorization
-        build_color.r == KC_CRT_GREEN.r ? 1 : build_color.r == KC_CRT_RED.r ? 3 : build_color.r == KC_CRT_TEAL.r ? 4 : 0,
-        test_color.r == KC_CRT_GREEN.r ? 1 : test_color.r == KC_CRT_RED.r ? 3 : test_color.r == KC_CRT_TEAL.r ? 4 : 0,
-        run_slot >= 0 && APP.terms[run_slot].running ? 4 : 0,
-        session->files > 0 ? 2 : 0,                                                         // Uncommitted changes
-    };
-    for (int i = 0; i < SPACE.light_count; i++) {
-        Rectangle at = KC_CockpitRect((Rectangle){ SPACE.light_at[i].x, SPACE.light_at[i].y, KC_LIGHT_CELL, KC_LIGHT_CELL });
-        Rectangle cell = { (float)lamps[i % 8] * KC_LIGHT_CELL, 0, KC_LIGHT_CELL, KC_LIGHT_CELL };
-        DrawTextureRec(SPACE.lights, cell, (Vector2){ at.x, at.y }, WHITE);
-    }
-}
-
-static void KC_CockpitKeys(void)
-{
-    if (GUI_CTX.temp->control_focus_ptr != NULL) return;
-    int codepoint;
-    while ((codepoint = GetCharPressed()) > 0) {
-        size_t length = strlen(SPACE.input);
-        int bytes = 0;
-        const char *utf8 = CodepointToUTF8(codepoint, &bytes);
-        if (length + (size_t)bytes + 1 < sizeof(SPACE.input)) {
-            memcpy(SPACE.input + length, utf8, (size_t)bytes);
-            SPACE.input[length + (size_t)bytes] = '\0';
-        }
-    }
-    if (KC_KeyRepeat(KEY_BACKSPACE)) {
-        size_t length = strlen(SPACE.input);
-        while (length > 0 && (SPACE.input[length - 1] & 0xC0) == 0x80) length--;   // A whole character
-        if (length > 0) length--;
-        SPACE.input[length] = '\0';
-    }
-    if (KC_CtrlDown() && IsKeyPressed(KEY_V)) {
-        const char *clipboard = GetClipboardText();
-        if (clipboard != NULL) strncat(SPACE.input, clipboard, sizeof(SPACE.input) - strlen(SPACE.input) - 1);
-    }
-    if ((IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && SPACE.input[0] != '\0') {
-        KC_AppSendToClaude(SPACE.input);
-        SPACE.input[0] = '\0';
-        SPACE.conversation_scroll = 0;
-    } else if (KC_AppSession() != NULL && KC_AppSession()->state == EKC_Ship_Launching && KC_AppSession()->term >= 0) {
-        // A question on Claude Code's screen before it starts: arrows and Enter answer it
-        KC_Terminal *term = &APP.terms[KC_AppSession()->term];
-        if (IsKeyPressed(KEY_ENTER))    KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
-        if (KC_KeyRepeat(KEY_UP))       KC_TermKey(term, VTERM_KEY_UP, VTERM_MOD_NONE);
-        if (KC_KeyRepeat(KEY_DOWN))     KC_TermKey(term, VTERM_KEY_DOWN, VTERM_MOD_NONE);
-    }
-    if (IsKeyPressed(KEY_ESCAPE)) KC_SpaceEnterOrbital();
-}
-
-static void KC_CockpitView(float dt)
-{
-    KC_Session *session = KC_AppSession();
-    KC_ShipsUpdate(dt);
-    KC_SpaceBackground();
-    Vector2 origin = KC_CockpitOrigin();
-
-    // The Earth through the windshield, where this ship is: nearer, bigger
-    if (session != NULL) {
-        KC_ShipView *ship = &SPACE.ships_view[APP.session];
-        Rectangle glass = KC_CockpitRect(SPACE.windshield);
-        int diameter = ship->radius > 0.75f ? 48 : ship->radius > 0.45f ? 96 : ship->radius > 0.15f ? 192 : 320;
-        float sway = sinf(ship->angle) * glass.width * 0.22f;
-        Vector2 center = { glass.x + glass.width / 2 + sway, glass.y + glass.height * 0.55f + diameter * 0.25f };
-        KC_SpaceEarth(center, diameter);
-    }
-
-    // The cockpit, its sides beyond the art in its hull color
-    if (origin.x > 0) {
-        DrawRectangle(0, 0, (int)origin.x, SPACE.height, KC_HULL_COLOR);
-        DrawRectangle((int)origin.x + KC_SPACE_W, 0, SPACE.width - (int)origin.x - KC_SPACE_W, SPACE.height, KC_HULL_COLOR);
-    }
-    if (IsTextureValid(SPACE.cockpit)) DrawTexture(SPACE.cockpit, (int)origin.x, (int)origin.y, WHITE);
-
-    KC_MainMonitor(KC_CockpitRect(SPACE.main_screen), session);
-    Rectangle screens[3];
-    for (int i = 0; i < SPACE.screen_count; i++) screens[i] = KC_CockpitRect(SPACE.screens[i]);
-    if (SPACE.screen_count > 0) KC_WorktreeMonitor(screens[0], session);
-    if (SPACE.screen_count > 1) KC_SystemsMonitor(screens[1], session, SPACE.screen_count < 3);
-    if (SPACE.screen_count > 2) KC_OutputMonitor(screens[2]);
-    if (IsTextureValid(SPACE.monitor_main))
-        DrawTextureV(SPACE.monitor_main, Vector2Add(origin, SPACE.monitor_main_at), WHITE);
-    for (int i = 0; i < SPACE.screen_count && IsTextureValid(SPACE.monitor_small); i++)
-        if (SPACE.monitor_small_at[i].x > 0 || SPACE.monitor_small_at[i].y > 0)
-            DrawTextureV(SPACE.monitor_small, Vector2Add(origin, SPACE.monitor_small_at[i]), WHITE);
-    KC_CockpitLights(session);
-
-    for (int i = 0; i < EKC_Button_Count; i++) {
-        Rectangle rect = KC_CockpitRect((Rectangle){ SPACE.button_at[i].x, SPACE.button_at[i].y, KC_BUTTON_W, KC_BUTTON_H });
-        bool lit = false;
-        if (i == EKC_Button_Run || i == EKC_Button_Build || i == EKC_Button_Test) {
-            static const EKC_Cmd commands[] = { EKC_Cmd_Build, EKC_Cmd_Run, EKC_Cmd_Test };
-            int slot = KC_AppCommandSlot(commands[i]);
-            lit = slot >= 0 && APP.terms[slot].running;
-        }
-        if (KC_PixButton(rect, KC_BUTTON_COLORWAY[i], KC_BUTTON_LABELS[i], lit)) KC_SpaceButton(i);
-    }
-    // The last status line, over the windshield's lower edge
-    if (APP.status[0] != '\0' && GetTime() - APP.status_time < 6) {
-        Rectangle glass = KC_CockpitRect(SPACE.windshield);
-        float y = fmaxf(2, glass.y + 4);
-        float w = fminf(KC_PixWidth(APP.status) + 8, glass.width - 16);
-        DrawRectangle((int)(glass.x + (glass.width - w) / 2), (int)y - 2, (int)w, 12, (Color){ 0, 0, 0, 170 });
-        KC_PixText(APP.status, glass.x + (glass.width - w) / 2 + 4, y, w - 8, APP.status_error ? KC_CRT_RED : KC_CRT_TEXT);
-    }
-    KC_CockpitKeys();
-}
-// < COCKPIT
+// < ORBITAL
 
 void KC_SpaceDraw(void)
 {
     double now = GetTime();
     float dt = SPACE.last_time > 0 ? (float)fmin(0.1, now - SPACE.last_time) : 0;
     SPACE.last_time = now;
+    KC_ShipsUpdate(dt);
     BeginTextureMode(SPACE.canvas);
-        if (SPACE.view == EKC_View_Cockpit && KC_AppSession() == NULL) SPACE.view = EKC_View_Orbital;
-        if (SPACE.view == EKC_View_Cockpit) KC_CockpitView(dt);
-        else KC_OrbitalView(dt);
+        KC_OrbitalView();
     EndTextureMode();
+    // The scenes of the cockpits in sight, drawn into their windows later
+    for (int i = 0; i < APP.session_count; i++) {
+        if (!KC_SpaceCockpitShown(i)) continue;
+        KC_Cockpit *cockpit = &SPACE.cockpits[i];
+        if (!IsRenderTextureValid(cockpit->scene)) {
+            cockpit->scene = LoadRenderTexture(KC_SPACE_W, KC_SPACE_H);
+            SetTextureFilter(cockpit->scene.texture, TEXTURE_FILTER_POINT);
+        }
+        BeginTextureMode(cockpit->scene);
+            KC_CockpitScene(i);
+        EndTextureMode();
+    }
 }
 #endif
 // < MODULE: UI SPACE

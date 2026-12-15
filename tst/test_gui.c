@@ -339,8 +339,7 @@ static void TestShips(void)
         "printf 'int main;\n' > main.c && printf '[commands]\nbuild = echo built-in-$(basename $PWD)\n' > .kairos-commander.ini && "
         "git add -A && git commit -qm init", repo, repo);
     TEST_Expect("a repository to fly from", system(command) == 0);
-    for (int i = 0; i < EKC_Win_Count; i++) GUI_MinimizeWindow(KC_WIN_ID(i));     // The cockpit in sight
-    KC_SpaceEnterOrbital();
+    for (int i = 0; i < EKC_Win_Count; i++) GUI_MinimizeWindow(KC_WIN_ID(i));     // Space in sight
     TEST_Expect("a ship is launched", KC_AppNewSession(repo, "Probe", "") && APP.session_count == 1);
     KC_Session *session = &APP.sessions[0];
     TEST_Expect("in a worktree of its own", session->worktree && strstr(session->dir, "/worktrees/probe-") != NULL);
@@ -361,17 +360,17 @@ static void TestShips(void)
     TEST_IN.mouse = Center(ship); Frame();
     TEST_Click(Center(ship)); Frame();
     TEST_Release(); Frame();
-    TEST_Expect("a click on the ship enters its cockpit", SPACE.view == EKC_View_Cockpit && APP.session == 0);
+    TEST_Expect("a click on the ship opens its cockpit window", KC_SpaceCockpitShown(0) && GUI_GetWindowZ(KC_SHIP_WIN_ID(0)) == 0 && APP.session == 0);
     TEST_Expect("its worktree is the open project", WaitFor(WorktreeOpen, 3));
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
-    // The instruction field: typed, Enter sends it to Claude Code
-    GUI_SetFocus(NULL);
-    TEST_IN.mouse = (Vector2){ 5, 5 };
+    // The instruction field, an ImKairos input in the main monitor: Enter
+    // sends it to Claude Code
+    GUI_SetFocus(SPACE.cockpits[0].input); Frame();
     TEST_Type("hello ship"); Frame();
-    TEST_ExpectString("typing goes to the instruction field", SPACE.input, "hello ship");
+    TEST_ExpectString("typing goes to the instruction field", SPACE.cockpits[0].input, "hello ship");
     TEST_Key(KEY_ENTER); Frame();
-    TEST_Expect("Enter sends it to Claude Code", ClaudeShows("hello ship", 3) && SPACE.input[0] == '\0');
+    TEST_Expect("Enter sends it to Claude Code", ClaudeShows("hello ship", 3) && SPACE.cockpits[0].input[0] == '\0');
 
     // An authorization: ALLOW answers Claude Code's prompt
     HookEvent(session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"make test\"}}");
@@ -380,27 +379,29 @@ static void TestShips(void)
     TEST_Expect("answered, it works again", session->state == EKC_Ship_Working && session->permission[0] == '\0');
 
     // BUILD runs the worktree's build; CODE and DIFF open their windows
-    Rectangle build = KC_SpaceButtonRect(EKC_Button_Build);
+    Rectangle build = KC_SpaceButtonRect(0, EKC_Button_Build);
     TEST_IN.mouse = Center(build); Frame();
     TEST_Click(Center(build)); Frame();
     TEST_Release(); Frame();
     char built[128];
     snprintf(built, sizeof(built), "built-in-%s", KC_Basename(session->dir));
     TEST_Expect("BUILD runs the build in the worktree", WaitTerminal(built, 5));
-    KC_SpaceButton(EKC_Button_Code); Frame();
+    KC_SpaceButton(0, EKC_Button_Code); Frame();
     GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
     TEST_Expect("CODE shows the editor", editor != NULL && !editor->minimized);
-    KC_SpaceButton(EKC_Button_Diff); Frame();
+    KC_SpaceButton(0, EKC_Button_Diff); Frame();
     TEST_Expect("DIFF opens the diff window", GUI_GetWindow(KC_DIFF_ID) != NULL && !GUI_GetWindow(KC_DIFF_ID)->minimized);
 
-    // Escape: back to orbit, the windows hidden, the session still running
+    // Escape in the cockpit in front puts it away, the session still running
+    KC_SpaceOpenCockpit(0); Frame();
     GUI_SetFocus(NULL);
-    TEST_IN.mouse = (Vector2){ 5, 5 };
     TEST_Key(KEY_ESCAPE); Frame();
-    TEST_Expect("Escape goes back to the orbital view", SPACE.view == EKC_View_Orbital && GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor))->minimized);
+    TEST_Expect("Escape puts the cockpit away", !KC_SpaceCockpitShown(0));
     TEST_Expect("its Claude Code goes on", APP.terms[session->term].running);
-    KC_SpaceEnterCockpit(0); Frame();
-    TEST_Expect("the cockpit again: its windows as they were", !GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor))->minimized);
+    KC_SpaceOpenCockpit(0); Frame();
+    TEST_Expect("the cockpit again", KC_SpaceCockpitShown(0));
+    GUI_MaximizeWindow(KC_SHIP_WIN_ID(0)); Frame();
+    TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Back].width > KC_BUTTON_W);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 
