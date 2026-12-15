@@ -97,6 +97,10 @@ int main(int argc, char **argv)
     KC_GUI_STATE = GUI_MakeStateDefault(screen_max);
     KC_GUI_SETUP = GUI_LoadSetupDefault();
     KC_DeskSetupLook(&KC_GUI_SETUP);
+    // ImKairos's own settings (shadows, scroll speed, tab width...) from
+    // gui.ini next to settings.ini; no file keeps the defaults
+    char gui_ini[KC_PATH_MAX];
+    if (KC_ConfigPath("gui.ini", gui_ini, sizeof(gui_ini))) GUI_LoadSettings(&KC_GUI_SETUP, &KC_GUI_STATE, gui_ini);
     KC_GUI_TEMP  = GUI_MakeTempDefault();
     GUI_SetContext(&KC_GUI_STATE, &KC_GUI_SETUP, &KC_GUI_TEMP);
     if (!KC_MonoLoad(&APP.mono, APP.settings.font_scale)) {

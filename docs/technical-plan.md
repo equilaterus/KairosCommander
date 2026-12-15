@@ -85,7 +85,9 @@ directories every second.
 
 Outside the project, in `$XDG_CONFIG_HOME/kairos-commander`: `settings.ini`,
 `history.ini`, `workspaces/<hash>.ini` and `unsaved/<hash>.txt` (unsaved text,
-kept every two seconds). In the project, only the optional
+kept every two seconds), and an optional `gui.ini` with ImKairos's own
+settings (`GUI_LoadSettings`: shadows, borders, scroll speed, the editor's tab
+width and disk poll...; its keys in ImKairos's `examples/gui.ini`). In the project, only the optional
 `.kairos-commander.ini` with the commands.
 
 ## Tests

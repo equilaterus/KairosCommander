@@ -67,7 +67,9 @@ clean = make clean
 
 What the IDE remembers lives in `~/.config/kairos-commander/` (or
 `$XDG_CONFIG_HOME`): `settings.ini`, `history.ini`, `workspaces/` (open files,
-layout, expanded directories per project) and `unsaved/`.
+layout, expanded directories per project) and `unsaved/`. An optional
+`gui.ini` there changes ImKairos's settings (shadows, borders, scroll speed,
+tab width...; every key is in `lib/imkairos/examples/gui.ini`).
 
 ## Documentation
 

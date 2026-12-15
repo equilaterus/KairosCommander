@@ -5,6 +5,7 @@
 //
 //   $XDG_CONFIG_HOME/kairos-commander/       (or ~/.config/kairos-commander)
 //       settings.ini                         window, font scale
+//       gui.ini                              ImKairos's settings (GUI_LoadSettings), optional
 //       history.ini                          recent projects, the last one
 //       workspaces/<hash>.ini                open files, layout, per project
 //
