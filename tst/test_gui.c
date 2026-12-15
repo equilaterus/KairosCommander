@@ -3,6 +3,8 @@
 // shell runs in the terminal and real files are edited, in /tmp.
 #define IDE_SYNTAX_HL 0
 #define IMPLEMENT_ALL 1
+#define GUI_SHADOWS   0     // Flat windows and menus: no shadows
+#define GUI_BORDERS   0     // and no outline around windows
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "3rd/stb_truetype.h"
 #include "global.h"
@@ -12,7 +14,6 @@
 #include "_script.h"
 
 // Input functions the IDE uses beyond the ones tests/input.h wraps
-bool __wrap_IsKeyPressedRepeat(int key)         { (void)key; return false; }
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
 
 static GUI_State    gui_state;
