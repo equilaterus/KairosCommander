@@ -273,8 +273,12 @@ static void TestSyntax(void)
     line = "Rectangle r = KC_MAX; size_t n; if (a < b) {}";
     KC_SyntaxLine(EKC_Lang_C, line, strlen(line), 0, classes);
     CHECK(classes[0] == EKC_Syn_Type && classes[10] == EKC_Syn_Text && classes[12] == EKC_Syn_Operator);
-    CHECK(classes[14] == EKC_Syn_Keyword && classes[22] == EKC_Syn_Name && classes[32] == EKC_Syn_Keyword);
+    CHECK(classes[14] == EKC_Syn_Keyword && classes[22] == EKC_Syn_Text && classes[32] == EKC_Syn_Keyword);
     CHECK(classes[35] == EKC_Syn_Punct && classes[38] == EKC_Syn_Operator);
+    line = "GUI_Box b = #a \\";
+    KC_SyntaxLine(EKC_Lang_C, line, strlen(line), 0, classes);
+    CHECK(classes[0] == EKC_Syn_Name && classes[10] == EKC_Syn_Operator);
+    CHECK(classes[12] == EKC_Syn_Preproc && classes[13] == EKC_Syn_Preproc && classes[15] == EKC_Syn_Text);
     line = "{\"key\": \"value\", \"n\": 1}";
     KC_SyntaxLine(EKC_Lang_Json, line, strlen(line), 0, classes);
     CHECK(classes[1] == EKC_Syn_Key && classes[9] == EKC_Syn_String && classes[22] == EKC_Syn_Number);

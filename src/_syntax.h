@@ -35,7 +35,7 @@ typedef enum {
     EKC_Syn_Heading,        // Markdown heading, INI section
     EKC_Syn_Key,            // JSON / INI key, shell variable
     EKC_Syn_Function,       // C: a name followed by (
-    EKC_Syn_Name,           // C: a type by its name (Capitalized, or ending in _t)
+    EKC_Syn_Name,           // C: a type by its name (Capitalized)
     EKC_Syn_Operator,       // C: = + - * < > ! & | ...
     EKC_Syn_Count
 } EKC_Syntax;
@@ -69,7 +69,7 @@ static const char *KC_SYN_CPP_KEYWORDS[] = {
 static const char *KC_SYN_C_TYPES[] = {
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
     "bool", "auto", "_Bool",
-    "Rectangle", "Vector2", "Vector3", "Color", "Texture2D", "Font", "Image", NULL
+    "Rectangle", "Vector2", "Color", "Texture2D", "Font", NULL
 };
 static const char *KC_SYN_SHELL_KEYWORDS[] = {
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until",
@@ -170,11 +170,17 @@ static int KC_SynC(bool cpp, const char *line, size_t length, int state, uint8_t
                 syntax = EKC_Syn_Function;
             else if (caps)
                 syntax = EKC_Syn_Keyword;   // A macro
-            else if (isupper((unsigned char)c) || (n > 2 && line[i - 2] == '_' && line[i - 1] == 't'))
-                syntax = EKC_Syn_Name;
+            else if (isupper((unsigned char)c))
+                syntax = EKC_Syn_Name;      // A type
             KC_SynSet(classes, start, i, syntax);
+        } else if (c == '#') {
+            // # in a macro's body, and its word
+            i++;
+            while (i < length && KC_SynIdent(line[i])) i++;
+            KC_SynSet(classes, start, i, EKC_Syn_Preproc);
         } else {
-            EKC_Syntax syntax = c != 0 && strchr("(){}[];,", c) ? EKC_Syn_Punct : ispunct((unsigned char)c) ? EKC_Syn_Operator : EKC_Syn_Text;
+            EKC_Syntax syntax = c != 0 && strchr("(){}[];,", c) ? EKC_Syn_Punct
+                              : c != 0 && strchr("*&=+-<>!|?:/%^~.", c) ? EKC_Syn_Operator : EKC_Syn_Text;
             KC_SynSet(classes, i, i + 1, syntax);
             i++;
         }
