@@ -415,14 +415,14 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
     } else if (strcmp(section, "text") == 0 && strcmp(key, "scale") == 0) {
         settings->font_scale = atoi(value);
     } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
-        settings->pixel_font = strcmp(value, "unifont") != 0;
+        settings->pixel_font = strcmp(value, "pixel") == 0;
     }
 }
 
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = true };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;

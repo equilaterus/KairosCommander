@@ -173,7 +173,7 @@ void    KC_AppCloseAllTerminals(void);
 // The slot running `command` in the open project, -1 if none
 int     KC_AppCommandSlot(EKC_Cmd command);
 // Sessions
-bool    KC_AppNewSession(const char *repo, const char *name, const char *mission);
+bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
 void    KC_AppSendToClaude(const char *text);
@@ -693,7 +693,7 @@ static void KC_AppStartClaude(KC_Session *session)
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }
 
-bool KC_AppNewSession(const char *repo, const char *name, const char *mission)
+bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
     if (APP.session_count == KC_MAX_SESSIONS) {
@@ -707,7 +707,7 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *mission)
         return false;
     }
     KC_Session *session = &APP.sessions[APP.session_count];
-    if (!KC_SessionNew(session, directory, name, mission)) {
+    if (!KC_SessionNew(session, directory, name, prompt)) {
         KC_AppStatus(true, "Cannot make a session in %s", directory);
         return false;
     }

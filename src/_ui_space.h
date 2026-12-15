@@ -105,7 +105,7 @@ typedef struct {
     // New ship window
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
-    char            new_mission[256];
+    char            new_prompt[2048];
 } KC_Space;
 
 static KC_Space SPACE;
@@ -332,6 +332,7 @@ static float KC_PixText(const char *text, float x, float y, float max_width, Col
 {
     char ascii[512];
     KC_PixAscii(text, ascii, sizeof(ascii));
+    for (char *p = ascii; *p; p++) if (*p == '\n') *p = ' ';     // One line
     if (max_width > 0) {
         size_t length = strlen(ascii);
         while (length > 0 && KC_PixWidth(ascii) > max_width) {
@@ -541,11 +542,12 @@ static void KC_ShipsUpdate(float dt)
             ship->direction = 0;
         }
         float target = KC_ShipTargetRadius(session);
-        ship->radius += (target - ship->radius) * fminf(1, dt * 0.6f);
+        // Slow, as a ship: minutes to change orbit
+        ship->radius += (target - ship->radius) * fminf(1, dt * 0.08f);
         bool holding = KC_SessionWaitsForUser(session);
-        float speed = session->state == EKC_Ship_Working ? 0.22f : session->state == EKC_Ship_Launching ? 0.12f : 0.035f;
+        float speed = session->state == EKC_Ship_Working ? 0.035f : session->state == EKC_Ship_Launching ? 0.025f : 0.008f;
         if (!holding) ship->angle += speed * dt / sqrtf(0.35f + ship->radius);
-        ship->hold += (holding ? 1.6f : 0.0f) * dt;
+        ship->hold += (holding ? 0.3f : 0.0f) * dt;
         Vector2 size = KC_OrbitSize(ship->radius);
         Vector2 anchor = { cosf(ship->angle) * size.x, sinf(ship->angle) * size.y };
         // Holding pattern: a small loop around where it stopped
@@ -555,7 +557,7 @@ static void KC_ShipsUpdate(float dt)
         }
         // Working without a task list: a slow breathing of the orbit shows activity
         if (session->state == EKC_Ship_Working && session->task_count == 0) {
-            float breath = sinf((float)GetTime() * 1.3f + i) * 0.04f;
+            float breath = sinf((float)GetTime() * 0.25f + i) * 0.04f;
             anchor.x *= 1 + breath;
             anchor.y *= 1 + breath;
         }
@@ -591,7 +593,7 @@ static void KC_ShipDraw(int index, bool hovered)
     int hull = session->hull % 3;
     bool engines = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching || KC_SessionWaitsForUser(session);
     if (engines && IsTextureValid(SPACE.thrust)) {
-        int frame = (int)(GetTime() * (session->state == EKC_Ship_Working ? 12 : 5) + index) % 4;
+        int frame = (int)(GetTime() * (session->state == EKC_Ship_Working ? 8 : 4) + index) % 4;
         Rectangle cell = { (float)ship->direction * KC_SHIP_CELL, (float)(hull * 4 + frame) * KC_SHIP_CELL, KC_SHIP_CELL, KC_SHIP_CELL };
         DrawTextureRec(SPACE.thrust, cell, corner, WHITE);
     }
@@ -792,7 +794,7 @@ void KC_SpaceOpenNewShip(const char *repo)
     }
     GUI_RestoreWindow(KC_NEW_SHIP_ID);
     GUI_RaiseWindow(KC_NEW_SHIP_ID);
-    GUI_SetFocus(SPACE.new_mission);
+    GUI_SetFocus(SPACE.new_prompt);
 }
 
 void KC_NewShipContents(GUI_Window *window)
@@ -811,16 +813,20 @@ void KC_NewShipContents(GUI_Window *window)
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Name");
     GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), SPACE.new_name, SPACE.new_name, sizeof(SPACE.new_name), EGUI_Input_Text);
     GUI_GridForCols(6, KC_ROW_H);
-    GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Mission");
-    GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), SPACE.new_mission, SPACE.new_mission, sizeof(SPACE.new_mission), EGUI_Input_Text);
-    bool enter = (GUI_IsFocused(SPACE.new_mission) || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER);
+    // The first prompt for Claude Code, in lines: Enter is a new line, Ctrl+Enter launches
+    GUI_GridForCols(6, KC_ROW_H * 6);
+    GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Prompt");
+    GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    bool in_lines = GUI_IsFocused(SPACE.new_prompt);
+    bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER)
+              && (!in_lines || KC_CtrlDown());
     GUI_GridForCols(6, KC_ROW_H);
     GUI_GridNextXn(4);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Launch", NULL) || enter) {
-        if (KC_AppNewSession(SPACE.new_repo, SPACE.new_name, SPACE.new_mission)) {
+        if (KC_AppNewSession(SPACE.new_repo, SPACE.new_name, SPACE.new_prompt)) {
             SPACE.new_name[0]    = '\0';
-            SPACE.new_mission[0] = '\0';
+            SPACE.new_prompt[0] = '\0';
             GUI_MinimizeWindow(KC_NEW_SHIP_ID);
             GUI_SetFocus(NULL);
         }

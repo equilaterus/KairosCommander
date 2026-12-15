@@ -15,7 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
-//   ship dir|name|mission    a new session (a ship) on a project
+//   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      the views (N from 1)
 //   button BUILD|...|BACK    a cockpit button
 //   say text                 an instruction to the ship's Claude Code
@@ -90,10 +90,10 @@ static void KC_ScriptRun(char *command)
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
     else if (strcmp(command, "ship") == 0) {
-        char *name = strchr(argument, '|'), *mission = NULL;
-        if (name != NULL) { *name++ = '\0'; mission = strchr(name, '|'); }
-        if (mission != NULL) *mission++ = '\0';
-        KC_AppNewSession(argument, name ? name : "", mission ? mission : "");
+        char *name = strchr(argument, '|'), *prompt = NULL;
+        if (name != NULL) { *name++ = '\0'; prompt = strchr(name, '|'); }
+        if (prompt != NULL) *prompt++ = '\0';
+        KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "");
     }
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceEnterCockpit(atoi(argument) - 1);
     else if (strcmp(command, "orbital") == 0)   KC_SpaceEnterOrbital();

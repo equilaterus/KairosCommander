@@ -28,7 +28,7 @@ Kairos Commander looks like a 1993 PC space simulator, and has two views.
 - **Orbital**: the Earth and a ship per agent session. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
-  the project, a name and an optional first instruction. Ships approach the Earth
+  the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Ships approach the Earth
   as their real task list gets done (Claude's TodoWrite / Task tools); with no
   list they keep a high orbit and only show activity. A ship that waits for you
   (a permission, the end of a turn) flies a holding loop. One click on a ship (or
@@ -50,9 +50,10 @@ How Claude Code reports: it runs unchanged in a terminal, started with
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
 deleted by the IDE. Nothing is changed in your Claude Code configuration.
 
-- **Fonts**: the terminals, the explorer and the monitors use raylib's pixel font
-  or Unifont: **PIXEL / UNIFONT** in the Orbital view, `F` there, or the button
-  in the Terminal window (`font = pixel | unifont` in `settings.ini`).
+- **Fonts**: the terminals, the explorer and the monitors use Unifont, or
+  raylib's pixel font by choice: **PIXEL / UNIFONT** in the Orbital view, `F`
+  there, or the button in the Terminal window (`font = unifont | pixel` in
+  `settings.ini`).
 - **Project window**: click a directory to expand it, a file to open it. **+File**,
   **+Dir**, **Rename** and **Delete** ask first; Delete removes one file or one empty
   directory, never a tree. The tree follows changes made outside the IDE.

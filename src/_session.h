@@ -83,7 +83,7 @@ typedef struct {
     char            repo[KC_PATH_MAX];      // The project
     char            dir[KC_PATH_MAX];       // Where it works: its worktree, or the project
     char            branch[96];
-    char            mission[256];           // The first instruction
+    char            prompt[2048];           // The first instruction (lines)
     bool            worktree;
     bool            started;                // Claude Code ran once: it resumes, not starts
     int             hull;                   // Ship design
@@ -124,8 +124,8 @@ bool    KC_ProcPoll(KC_Proc *proc);         // True once, when it ended
 void    KC_ProcFree(KC_Proc *proc);
 
 // A new session on `repo`: its worktree is made in the background
-// (KC_SessionPoll); `mission` may be empty
-bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *mission);
+// (KC_SessionPoll); `prompt` may be empty
+bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *prompt);
 void    KC_SessionPoll(KC_Session *session, double now);
 void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
@@ -401,7 +401,7 @@ const char *KC_SessionCurrentTask(const KC_Session *session)
             return session->tasks[i].active[0] ? session->tasks[i].active : session->tasks[i].text;
     for (int i = 0; i < session->task_count; i++)
         if (session->tasks[i].state == EKC_Task_Pending) return session->tasks[i].text;
-    return session->mission;
+    return session->prompt;
 }
 
 static void KC_SessionUuid(char *out, size_t size)
@@ -454,7 +454,7 @@ static void KC_SessionStartGit(KC_Session *session)
     KC_ProcStart(&session->git, session->dir, argv);
 }
 
-bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *mission)
+bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, const char *prompt)
 {
     char slug[32], git_dir[KC_PATH_MAX + 8];
     memset(session, 0, sizeof(*session));
@@ -464,7 +464,7 @@ bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, cons
     KC_SessionUuid(session->id, sizeof(session->id));
     snprintf(session->name, sizeof(session->name), "%s", name[0] ? name : KC_Basename(repo));
     snprintf(session->repo, sizeof(session->repo), "%s", repo);
-    snprintf(session->mission, sizeof(session->mission), "%s", mission);
+    snprintf(session->prompt, sizeof(session->prompt), "%s", prompt);
     session->hull   = (int)(KC_Hash(session->id, strlen(session->id)) % 3);
     session->dirty  = true;
     KC_SessionSlug(session->name, slug, sizeof(slug));
@@ -749,7 +749,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 10) return 0;
     KC_SessionHookCommand(events, command, sizeof(command));
     KC_JsonEscape(command, escaped, sizeof(escaped));
-    // store: the settings JSON, then the name, then the mission
+    // store: the settings JSON, then the name, then the prompt
     size_t at = 0;
     int written = snprintf(store, size, "{\"hooks\":{");
     at = (size_t)written;
@@ -774,9 +774,9 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     argv[count++] = name;
     argv[count++] = session->started ? "--resume" : "--session-id";
     argv[count++] = id;
-    if (!session->started && session->mission[0] != '\0') {
+    if (!session->started && session->prompt[0] != '\0') {
         argv[count++] = "--";
-        argv[count++] = (char *)session->mission;
+        argv[count++] = (char *)session->prompt;
     }
     argv[count] = NULL;
     return count;
@@ -837,14 +837,14 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         session->state      = EKC_Ship_Dormant;
     }
     KC_Session *session = &reading->list[reading->count - 1];
-    char text[1100];
+    char text[4200];
     KC_IniUnescape(value, text, sizeof(text));
     if (strcmp(key, "id") == 0)             snprintf(session->id, sizeof(session->id), "%s", text);
     else if (strcmp(key, "name") == 0)      snprintf(session->name, sizeof(session->name), "%s", text);
     else if (strcmp(key, "repo") == 0)      snprintf(session->repo, sizeof(session->repo), "%s", text);
     else if (strcmp(key, "dir") == 0)       snprintf(session->dir, sizeof(session->dir), "%s", text);
     else if (strcmp(key, "branch") == 0)    snprintf(session->branch, sizeof(session->branch), "%s", text);
-    else if (strcmp(key, "mission") == 0)   snprintf(session->mission, sizeof(session->mission), "%s", text);
+    else if (strcmp(key, "prompt") == 0 || strcmp(key, "mission") == 0) snprintf(session->prompt, sizeof(session->prompt), "%s", text);
     else if (strcmp(key, "worktree") == 0)  session->worktree = atoi(text) != 0;
     else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
@@ -885,13 +885,13 @@ bool KC_SessionsLoad(KC_Session *list, int *count)
 
 bool KC_SessionsSave(const KC_Session *list, int count)
 {
-    char path[KC_PATH_MAX], text[2200];
+    char path[KC_PATH_MAX], text[4200];
     if (!KC_ConfigPath("sessions.ini", path, sizeof(path))) return false;
     KC_Text out = { 0 };
     KC_TextAdd(&out, "# Kairos Commander sessions: each one a Claude Code session and its worktree\n");
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
-        KC_IniEscape(session->mission, text, sizeof(text));
+        KC_IniEscape(session->prompt, text, sizeof(text));
         KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nmission = %s\nworktree = %d\nstarted = %d\nhull = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text,
             session->worktree, session->started, session->hull);

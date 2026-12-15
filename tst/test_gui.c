@@ -352,8 +352,9 @@ static void TestShips(void)
         "{\"content\":\"One\",\"status\":\"completed\",\"activeForm\":\"Doing one\"},"
         "{\"content\":\"Two\",\"status\":\"in_progress\",\"activeForm\":\"Doing two\"}]}}");
     TEST_Expect("its hook events give its state and tasks", WaitFor(ShipWorking, 3));
-    Frames(30);
-    TEST_Expect("half its tasks done: it came nearer", SPACE.ships_view[0].radius < 0.9f);
+    float before = SPACE.ships_view[0].radius;
+    Frames(60);
+    TEST_Expect("half its tasks done: it comes nearer, slowly", SPACE.ships_view[0].radius < before - 0.01f && SPACE.ships_view[0].radius > 0.9f);
 
     // A click on the ship: its cockpit, its worktree the open project
     Rectangle ship = KC_SpaceShipRect(0);

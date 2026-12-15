@@ -17,25 +17,41 @@ illustrations. Generate each asset below separately. If the tool is not
 available, stop and write that limitation in `docs/art.md`, and prepare the
 pipeline only. Never replace an illustration with a procedural placeholder.
 
+A first attempt was stopped: `run/build-art.sh` may hold a partial
+pipeline from it; fix it or rewrite it. Generate every asset again in the
+style below (the cockpit and the ships matter most).
+
 Put every raw generation, unchanged, in `assets/space/raw/` (keep the ones you
 use; delete rejected ones), with the prompt used next to it
 (`<name>.prompt.txt`).
 
 ## Art direction
 
-- Original identity, inspired by PC flight and science-fiction games of
-  1992-1995, Origin Systems' digitized/painted pixel art, MS-DOS diagnostic
-  utilities, industrial panels and analog instruments, and the existing
-  Kairos Commander illustration (`lib/imkairos/art/broky/ai/commander.png`:
-  look at it; warm, detailed, painted pixel art, a cockpit with a CRT).
-- Authentic SVGA pixel art: logical resolution 640x480, at most 256 colors
-  for the main assets (one shared palette), hard pixel edges, no antialiasing
-  against transparency, no bilinear blur, controlled (ordered or light
-  error-diffusion) dithering.
-- Warm ambient light, industrial materials: dark gray metal, petrol blue
-  (teal), orange accents and lamps. Serious, detailed, functional.
-- Avoid: cartoon, chiptune/"8-bit" look, neon cyberpunk, modern web/flat UI,
-  vector illustration, and modern illustrations merely pixelated by a filter.
+The style, above everything: **SVGA 256 colors, retro Amiga-era pixel art,
+inspired by Origin Systems' Strike Commander (1993) and Wing Commander
+(1990-1993)**: hand-painted Deluxe Paint-style pixel art, a limited
+palette with visible color ramps, ordered/Amiga-style dithering on metal and
+skies, chunky readable pixels at 320-640 px wide, strong rim light and
+specular highlights on metal, warm cockpit lighting against cold space.
+Cockpits seen from the pilot's seat with a thick canopy frame, a dashboard
+of MFD screens and physical switches; ships as pre-rendered/painted 3/4
+sprites like those games' fighters, with crisp silhouettes.
+
+Inspired by, never copied: every ship, cockpit and object must be an
+original design. Do not reproduce any ship, cockpit, character, logo or
+interface of Strike Commander, Wing Commander or any other game.
+
+Also: the existing Kairos Commander illustration
+(`lib/imkairos/art/broky/ai/commander.png`: look at it), industrial panels,
+analog instruments; dark gray metal, petrol blue (teal) and orange accents.
+
+- Logical resolution 640x480, at most 256 colors for the main assets (one
+  shared palette), hard pixel edges, no antialiasing against transparency, no
+  bilinear blur, controlled dithering.
+- Avoid: cartoon, chiptune/NES "8-bit" look, neon cyberpunk, modern web/flat
+  UI, vector illustration, and modern illustrations merely pixelated by a
+  filter. A modern high-resolution painting downscaled is NOT acceptable:
+  the result must read as pixel art made for a 256-color SVGA screen.
 - No text, letters, numbers, logos, code, progress bars or screen contents in
   any image. Screens are empty and dark; labels and data are drawn by the
   program.
