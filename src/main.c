@@ -16,6 +16,7 @@
 #include "3rd/stb_truetype.h"
 #include "global.h"
 #include "gui.h"
+#include "examples/voronoi.h"     // ImKairos's wallpaper, as in its smoke demo
 
 #include "_script.h"
 
@@ -102,7 +103,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "Cannot load %s\n", KC_MONO_PATH);
         return 1;
     }
-    APP.splash  = LoadTexture(BROKY_AI_ROOT "/commander.png");
+    APP.splash      = LoadTexture(BROKY_AI_ROOT "/commander.png");
+    // At half the size, drawn twice as big: a quarter of the time before the
+    // first frame (0.9 s for 2560x1440 unoptimized), its cells look the same
+    APP.wallpaper   = GenerateVoronoiTexture((int)screen_max.x / 2, (int)screen_max.y / 2);
     APP.started = GetTime();
     APP.limits  = KC_DeskLimits();
 
@@ -140,6 +144,7 @@ int main(int argc, char **argv)
     KC_HistorySave(&APP.history);
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);
+    if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
     GUI_UnloadSetup(&KC_GUI_SETUP);
     GUI_UnloadState(&KC_GUI_STATE);
     CloseWindow();

@@ -276,6 +276,10 @@ void KC_DeskFrame(GUI_State *state, bool update)
         APP.limits = KC_DeskLimits();
         BeginTextureMode(state->buffer);
             ClearBackground(GUI_GetThemeColors(KC_LOOK_NAV).bg_color_0);
+            // ImKairos's Voronoi wallpaper, tinted as in its smoke demo
+            if (IsTextureValid(APP.wallpaper))
+                DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2,
+                    GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
             GUI_BeginDraw(EGUI_Cursor_Default);
                 GUI_UpdateAndDrawWindows(APP.limits);
                 KC_DeskCapture();

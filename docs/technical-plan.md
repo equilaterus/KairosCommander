@@ -30,7 +30,8 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
   for six languages: it would add a library and a generated grammar per
   language.
 - **Look**: ShareTech for the chrome; Gray windows and bars, the editor and
-  terminal windows in Abstractica, Green/Red/Abstractica for actions; no
+  terminal windows in Abstractica, Green/Red/Abstractica for actions, over
+  ImKairos's Voronoi wallpaper (its smoke demo's, at half size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
   are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
   `_highlight.h`.
