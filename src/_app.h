@@ -44,13 +44,6 @@ typedef enum {
     EKC_Prompt_CloseDoc,        // Close a document with unsaved changes
 } EKC_Prompt;
 
-typedef enum {
-    EKC_Drag_None,
-    EKC_Drag_Text,
-    EKC_Drag_VBar,
-    EKC_Drag_HBar,
-} EKC_Drag;
-
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
 typedef struct {
     Font            font;
@@ -84,22 +77,18 @@ typedef struct {
     char            launcher_path[KC_PATH_MAX];
     char            browse_dir[KC_PATH_MAX];
     float           browse_scroll;
-    // Documents
-    KC_Document     docs[KC_MAX_DOCS];
+    // Documents: ImKairos's GUI_Document, edited by GUI_FileEditor
+    GUI_Document    docs[KC_MAX_DOCS];
     int             doc_count;
     int             doc_selected;
     char            doc_labels[KC_MAX_DOCS][96];
     GUI_Tab         doc_tabs[KC_MAX_DOCS];
     GUI_Tabs        doc_strip;
-    int             doc_max_columns[KC_MAX_DOCS];
-    uint64_t        doc_max_version[KC_MAX_DOCS];
     double          next_disk_poll;
     uint64_t        doc_kept[KC_MAX_DOCS];      // Version kept in unsaved/, 0 if none
     double          next_keep;
     // Editor view
     bool            editor_focus_request;
-    bool            editor_ensure_visible;
-    double          editor_blink;
     bool            find_open;
     bool            find_focus_request;
     bool            find_case;
@@ -125,8 +114,6 @@ typedef struct {
     bool            command_active;                 // A command ran (status bar shows it)
     double          command_started, command_ended;
     // Layout
-    EKC_Drag        drag;
-    float           drag_offset;
     Rectangle       limits;
     // Where the tree, the editor text and the terminal screen were drawn
     Rectangle       shape_tree, shape_text, shape_screen;
@@ -143,7 +130,6 @@ typedef struct {
 
 static KC_App APP;
 
-#define KC_EDITOR_FOCUS     ((void *)&APP.docs)
 #define KC_TERMINAL_FOCUS   ((void *)&APP.terms)
 
 // > INDEX
@@ -158,6 +144,8 @@ bool    KC_AppSaveDoc(int index);
 void    KC_AppSaveAll(void);
 int     KC_AppDirtyCount(void);
 int     KC_AppFindDoc(const char *path);
+// The status for what a check of the disk found in document `index`
+void    KC_AppDiskChange(int index, EGUI_DocDisk disk);
 void    KC_AppRunCommand(EKC_Cmd command);
 void    KC_AppStop(void);
 int     KC_AppNewTerminal(const char *title, char *const argv[]);
@@ -220,7 +208,7 @@ static bool KC_AppUnsavedPath(const char *file, char *out, size_t size)
     return KC_ConfigPath(name, out, size);
 }
 
-static void KC_AppKeepUnsaved(const KC_Document *doc)
+static void KC_AppKeepUnsaved(const GUI_Document *doc)
 {
     char path[KC_PATH_MAX];
     if (!KC_AppUnsavedPath(doc->path, path, sizeof(path))) return;
@@ -231,7 +219,7 @@ static void KC_AppKeepUnsaved(const KC_Document *doc)
 }
 
 // Puts back the unsaved text kept for this file, if any, as an undoable edit
-static void KC_AppRestoreUnsaved(KC_Document *doc)
+static void KC_AppRestoreUnsaved(GUI_Document *doc)
 {
     char path[KC_PATH_MAX];
     if (!KC_AppUnsavedPath(doc->path, path, sizeof(path))) return;
@@ -243,8 +231,10 @@ static void KC_AppRestoreUnsaved(KC_Document *doc)
     char *text = size >= 0 ? malloc((size_t)size + 1) : NULL;
     if (text != NULL && fread(text, 1, (size_t)size, file) == (size_t)size) {
         size_t cursor = doc->cursor;
-        KC_DocReplace(doc, 0, doc->length, text, (size_t)size, 0);
-        KC_DocSetCursor(doc, cursor, false);
+        doc->coalesce = false;      // One undo step of its own
+        GUI_DocReplace(doc, 0, doc->length, text, (size_t)size);
+        doc->coalesce = false;
+        GUI_DocSetCursor(doc, cursor < doc->length ? cursor : doc->length, false);
     }
     free(text);
     fclose(file);
@@ -261,7 +251,7 @@ static void KC_AppForgetUnsaved(const char *file)
 static void KC_AppKeepAll(void)
 {
     for (int i = 0; i < APP.doc_count; i++) {
-        KC_Document *doc = &APP.docs[i];
+        GUI_Document *doc = &APP.docs[i];
         if (doc->dirty && APP.doc_kept[i] != doc->version) {
             KC_AppKeepUnsaved(doc);
             APP.doc_kept[i] = doc->version;
@@ -301,20 +291,19 @@ bool KC_AppOpenFile(const char *path, int line)
             return false;
         }
         index = APP.doc_count;
-        if (!KC_DocOpen(&APP.docs[index], path, error, sizeof(error))) {
+        if (!GUI_DocOpen(&APP.docs[index], path, error, (int)sizeof(error))) {
             KC_AppStatus(true, "Cannot open %s: %s", KC_Basename(path), error);
             return false;
         }
         APP.doc_count++;
-        APP.doc_max_version[index] = 0;
         APP.doc_kept[index] = 0;
         KC_AppRestoreUnsaved(&APP.docs[index]);
         if (APP.docs[index].dirty) APP.doc_kept[index] = APP.docs[index].version;
-        if (line > 0) KC_DocSetCursor(&APP.docs[index], KC_DocLineStart(&APP.docs[index], line), false);
+        if (line > 0) GUI_DocSetCursor(&APP.docs[index], GUI_DocLineStart(&APP.docs[index], line), false);
     }
     KC_AppSelectDoc(index);
-    APP.editor_focus_request    = true;
-    APP.editor_ensure_visible   = true;
+    APP.editor_focus_request        = true;
+    APP.docs[index].ensure_visible  = true;
     KC_AppShowWindow(EKC_Win_Editor);
     return true;
 }
@@ -323,13 +312,11 @@ void KC_AppCloseDoc(int index)
 {
     if (index < 0 || index >= APP.doc_count) return;
     KC_AppForgetUnsaved(APP.docs[index].path);
-    KC_DocClose(&APP.docs[index]);
+    GUI_DocClose(&APP.docs[index]);
     memmove(&APP.doc_kept[index], &APP.doc_kept[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(uint64_t));
-    memmove(&APP.docs[index], &APP.docs[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(KC_Document));
-    memmove(&APP.doc_max_version[index], &APP.doc_max_version[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(uint64_t));
-    memmove(&APP.doc_max_columns[index], &APP.doc_max_columns[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(int));
+    memmove(&APP.docs[index], &APP.docs[index + 1], (size_t)(APP.doc_count - index - 1) * sizeof(GUI_Document));
     APP.doc_count--;
-    memset(&APP.docs[APP.doc_count], 0, sizeof(KC_Document));
+    memset(&APP.docs[APP.doc_count], 0, sizeof(GUI_Document));
     if (APP.doc_selected >= APP.doc_count) APP.doc_selected = APP.doc_count - 1;
     else if (APP.doc_selected > index) APP.doc_selected--;
     if (APP.doc_selected >= 0) KC_AppSelectDoc(APP.doc_selected);
@@ -339,12 +326,12 @@ bool KC_AppSaveDoc(int index)
 {
     char error[128];
     if (index < 0 || index >= APP.doc_count) return false;
-    KC_Document *doc = &APP.docs[index];
+    GUI_Document *doc = &APP.docs[index];
     if (doc->conflict) {
         KC_AppStatus(true, "%s changed on disk: choose Reload or Keep mine first", KC_Basename(doc->path));
         return false;
     }
-    if (!KC_DocSave(doc, error, sizeof(error))) {
+    if (!GUI_DocSave(doc, error, (int)sizeof(error))) {
         KC_AppStatus(true, "Cannot save %s: %s", KC_Basename(doc->path), error);
         return false;
     }
@@ -509,7 +496,7 @@ void KC_AppCaptureWorkspace(void)
     workspace->file_count = 0;
     for (int i = 0; i < APP.doc_count && i < KC_MAX_OPEN_FILES; i++) {
         snprintf(workspace->files[i], KC_PATH_MAX, "%s", APP.docs[i].path);
-        workspace->file_lines[i] = KC_DocLineOf(&APP.docs[i], APP.docs[i].cursor);
+        workspace->file_lines[i] = GUI_DocLineOf(&APP.docs[i], APP.docs[i].cursor);
         workspace->file_count++;
     }
     workspace->selected = APP.doc_selected;
@@ -527,7 +514,7 @@ void KC_AppCloseProject(void)
         if (APP.docs[i].dirty) KC_AppKeepUnsaved(&APP.docs[i]);
         else if (APP.doc_kept[i] != 0) KC_AppForgetUnsaved(APP.docs[i].path);
         APP.doc_kept[i] = 0;
-        KC_DocClose(&APP.docs[i]);
+        GUI_DocClose(&APP.docs[i]);
     }
     APP.doc_count       = 0;
     APP.doc_selected    = -1;
@@ -578,6 +565,18 @@ bool KC_AppOpenProject(const char *path)
 // < PROJECT
 
 // > POLL
+void KC_AppDiskChange(int index, EGUI_DocDisk disk)
+{
+    if (index < 0 || index >= APP.doc_count) return;
+    const char *name = KC_Basename(APP.docs[index].path);
+    switch (disk) {
+    case EGUI_DocDisk_Reloaded: KC_AppStatus(false, "Reloaded %s: changed on disk (Ctrl+Z restores yours)", name); break;
+    case EGUI_DocDisk_Conflict: KC_AppStatus(true, "%s changed on disk and has unsaved changes", name); break;
+    case EGUI_DocDisk_Deleted:  KC_AppStatus(true, "%s was deleted on disk", name); break;
+    default: break;
+    }
+}
+
 static void KC_AppPollCommand(void)
 {
     if (!APP.command_active || APP.command_ended > 0) return;
@@ -606,13 +605,8 @@ void KC_AppPoll(double now)
     if (now >= APP.next_disk_poll) {
         APP.next_disk_poll = now + KC_DISK_POLL_S;
         for (int i = 0; i < APP.doc_count; i++) {
-            const char *name = KC_Basename(APP.docs[i].path);
-            switch (KC_DocPollDisk(&APP.docs[i], now)) {
-            case EKC_Disk_Reloaded: KC_AppStatus(false, "Reloaded %s: changed on disk (Ctrl+Z restores yours)", name); break;
-            case EKC_Disk_Conflict: KC_AppStatus(true, "%s changed on disk and has unsaved changes", name); break;
-            case EKC_Disk_Deleted:  KC_AppStatus(true, "%s was deleted on disk", name); break;
-            default: break;
-            }
+            APP.docs[i].disk_polled = now;      // GUI_FileEditor need not check it again
+            KC_AppDiskChange(i, GUI_DocPollDisk(&APP.docs[i]));
         }
     }
     if (now >= APP.next_keep) {

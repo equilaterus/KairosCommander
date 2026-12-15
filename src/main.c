@@ -3,7 +3,7 @@
 // One translation unit, as ImKairos: this file includes every module with
 // its implementation. Modules, from the bottom up:
 //
-//   _syntax.h _document.h _project.h _explorer.h _terminal.h   no drawing, tested in tst/
+//   _project.h _explorer.h _terminal.h                         no drawing, tested in tst/
 //   _app.h                                                      state and actions
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
 //   _ui_desk.h                                                  docking, bars, shortcuts

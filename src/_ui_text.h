@@ -13,38 +13,20 @@
 #define KC_MONO_SIZE    16
 
 // > PALETTE
-// Text areas in the colors of ImKairos's KairosEditor theme (a flat charcoal
-// code editor) and its C highlighter (examples/highlight_c.h); window chrome
+// The tree and the terminal in the colors of ImKairos's KairosEditor theme
+// (a flat charcoal code editor, the one of GUI_FileEditor); window chrome
 // comes from the ImKairos theme
 #define KC_COLOR_BG         (Color){  30,  30,  32, 255 }
-#define KC_COLOR_GUTTER     (Color){  26,  26,  28, 255 }
+#define KC_COLOR_TEXT       (Color){ 212, 212, 212, 255 }
 #define KC_COLOR_LINE       (Color){  42,  42,  46, 255 }
 #define KC_COLOR_SELECT     (Color){  28,  84, 140, 255 }
-#define KC_COLOR_MATCH      (Color){  92,  74,  30, 255 }
 #define KC_COLOR_NUMBER     (Color){ 110, 112, 118, 255 }
-#define KC_COLOR_NUMBER_ON  (Color){ 212, 212, 212, 255 }
 #define KC_COLOR_CARET      (Color){ 226, 222, 200, 255 }
 #define KC_COLOR_TERM_BG    (Color){  22,  22,  24, 255 }
 #define KC_COLOR_TERM_FG    (Color){ 212, 212, 212, 255 }
 #define KC_COLOR_SCROLL     (Color){  50,  51,  56, 255 }
 #define KC_COLOR_THUMB      (Color){ 100, 102, 110, 255 }
 #define KC_COLOR_DIR        (Color){ 222, 132,  82, 255 }
-
-static const Color KC_SYNTAX_COLORS[EKC_Syn_Count] = {
-    [EKC_Syn_Text]      = { 212, 212, 212, 255 },
-    [EKC_Syn_Keyword]   = {  86, 156, 214, 255 },   // Blue: keywords, macros
-    [EKC_Syn_Type]      = {  86, 156, 214, 255 },   // int, void... as keywords
-    [EKC_Syn_String]    = { 222, 132,  82, 255 },   // Orange: strings, directives, types
-    [EKC_Syn_Number]    = { 181, 206, 168, 255 },   // Light green
-    [EKC_Syn_Comment]   = { 110, 150,  90, 255 },   // Green
-    [EKC_Syn_Preproc]   = { 222, 132,  82, 255 },
-    [EKC_Syn_Punct]     = { 222, 132,  82, 255 },   // Brackets and separators
-    [EKC_Syn_Heading]   = {  86, 156, 214, 255 },
-    [EKC_Syn_Key]       = { 156, 220, 254, 255 },
-    [EKC_Syn_Function]  = { 226, 222, 200, 255 },   // Cream
-    [EKC_Syn_Name]      = { 222, 132,  82, 255 },
-    [EKC_Syn_Operator]  = {  86, 156, 214, 255 },
-};
 
 // > INDEX
 bool    KC_MonoLoad(KC_Mono *mono, int scale);

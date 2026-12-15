@@ -120,10 +120,11 @@ static void TestExplorerOpensFile(void)
 
 static void TestEditorTyping(void)
 {
-    KC_Document *doc = &APP.docs[0];
-    TEST_Click((Vector2){ APP.shape_text.x + 4, APP.shape_text.y + 4 });
+    GUI_Document *doc = &APP.docs[0];
+    // Right of the first line's end, past the gutter: the caret at its end
+    TEST_Click((Vector2){ APP.shape_text.x + APP.shape_text.width / 2, APP.shape_text.y + 8 });
     Frame();
-    TEST_Expect("editor has the focus", GUI_CTX.temp->control_focus_ptr == KC_EDITOR_FOCUS);
+    TEST_Expect("editor has the focus", KC_EditorFocused() && GUI_IsFocused(doc));
     TEST_Key(KEY_END);      Frame();
     TEST_Type("x");         Frame();
     TEST_Key(KEY_ENTER);    Frame();
@@ -146,6 +147,32 @@ static void TestEditorTyping(void)
     ReadFile("src/a.c", disk, sizeof(disk));
     TEST_ExpectString("Ctrl+S saves to disk", disk, "int a;x\nyy\n");
     TEST_Expect("document is clean after saving", !doc->dirty);
+}
+
+// Kairos Commander's part around GUI_FileEditor: Ctrl+F opens the find bar,
+// Enter finds, the matches show, Escape gives the keyboard back; Text +
+// zooms the document's text
+static void TestEditorFind(void)
+{
+    GUI_Document *doc = &APP.docs[0];
+    Press(KEY_LEFT_CONTROL, KEY_F);
+    Frame();
+    TEST_Expect("Ctrl+F in the editor opens the find bar", APP.find_open && GUI_IsFocused(APP.find_text));
+    TEST_Type("yy");        Frame();
+    TEST_Key(KEY_ENTER);    Frame();
+    char *found = GUI_DocCopySelection(doc);
+    TEST_ExpectString("Enter selects the match", found ? found : "", "yy");
+    free(found);
+    TEST_Expect("the matches show in the editor", doc->show_matches && strcmp(doc->find, "yy") == 0);
+    TEST_Key(KEY_ESCAPE);   Frame();
+    Frame();
+    TEST_Expect("Escape closes it and gives the editor the keyboard", !APP.find_open && GUI_IsFocused(doc) && !doc->show_matches);
+    Press(KEY_LEFT_CONTROL, KEY_EQUAL);
+    Frame();
+    TEST_Expect("Text + zooms the editor's text", APP.mono.scale == 2 && doc->zoom == 2);
+    Press(KEY_LEFT_CONTROL, KEY_MINUS);
+    Frame();
+    TEST_Expect("Text - back", doc->zoom == 1);
 }
 
 static void TestExternalChange(void)
@@ -316,6 +343,7 @@ int main(void)
 
     TestExplorerOpensFile();
     TestEditorTyping();
+    TestEditorFind();
     TestExternalChange();
     TestTerminal();
     TestCommands();

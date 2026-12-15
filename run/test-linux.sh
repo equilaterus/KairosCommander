@@ -29,7 +29,7 @@ WRAP="$WRAP,--wrap=SetTargetFPS,--wrap=GetTime,--wrap=GetFrameTime"
 # Every test builds at once; the GUI test's build goes on while the module
 # tests run
 pids=""
-for test in document project terminal; do
+for test in project terminal; do
     # shellcheck disable=SC2086
     cc $CFLAGS $INCLUDES "tst/test_$test.c" bin/lib/libvterm.a -lutil \
         -o "bin/tests-linux/test-$test" &
@@ -43,7 +43,7 @@ cc $CFLAGS -Wno-unused-function -Wno-missing-field-initializers $INCLUDES -Ilib/
 gui_pid=$!
 for pid in $pids; do wait "$pid"; done
 
-for test in document project terminal; do
+for test in project terminal; do
     "bin/tests-linux/test-$test"
 done
 wait "$gui_pid"

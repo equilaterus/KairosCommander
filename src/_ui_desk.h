@@ -17,6 +17,7 @@
 #define KC_LOOK_WINDOWS EGUI_ThemeColor_Gray
 #define KC_LOOK_NAV     EGUI_ThemeColor_Gray
 #define KC_LOOK_TERM    EGUI_ThemeColor_Abstractica
+#define KC_LOOK_EDITOR  EGUI_ThemeColor_Abstractica
 
 // > INDEX
 Rectangle KC_DeskLimits(void);
@@ -36,8 +37,8 @@ void    KC_DeskFrame(GUI_State *state, bool update);
 static const char *KC_WIN_TITLES[EKC_Win_Count] = { "Project", "Editor", "Terminal" };
 static void (*KC_WIN_CONTENTS[EKC_Win_Count])(GUI_Window *) = { KC_ExplorerContents, KC_EditorContents, KC_TerminalContents };
 
-// ShareTech for the chrome, Gray windows and bars, the terminal in
-// Abstractica. Text areas keep Unifont
+// ShareTech for the chrome, Gray windows and bars, the editor and the
+// terminal in Abstractica. Text areas keep Unifont
 // (KC_Mono): monospaced, so columns line up.
 void KC_DeskSetupLook(GUI_Setup *setup)
 {
@@ -68,7 +69,7 @@ void KC_DeskOpenWindow(EKC_Win win)
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : KC_LOOK_WINDOWS;
+    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     GUI_OpenWindowOpt(opt);
     if (placement->docked) GUI_DockWindow(opt.id, placement->slot);

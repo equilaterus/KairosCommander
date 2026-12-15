@@ -8,6 +8,8 @@
 // Shift+PageUp / Shift+PageDown (scrollback) and the IDE's F-keys.
 #include "_ui_editor.h"
 
+#define KC_SCROLLBAR_W  12
+
 // > INDEX
 void    KC_TerminalContents(GUI_Window *window);
 void    KC_TerminalStartClaude(const char *mode);

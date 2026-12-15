@@ -15,19 +15,25 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 - **Docking** (`_ui_desk.h`): ImKairos's, with the three-slot `LeftMain`
   layout whose `dock_rects` are set from the workspace (left column, right one
   split in two). Each window's slot, floating shape and the slots' sizes are
-  saved per project. Not in ImKairos yet: custom layouts (task 07-D: the IDE
-  sets the rects of a built-in one), saving layouts (07-G: the IDE's workspace
+  saved per project. The IDE keeps the built-in LeftMain layout and sizes its
+  slots itself (ImKairos's own layouts, task 07-D, are whole cells of a grid;
+  the workspace keeps fractions). Not in ImKairos yet: saving layouts (07-G: the IDE's workspace
   does it), docked windows behind floating ones (07-E), tabs of windows in one
   slot (07-F), Dock/Undock in the window menu (07-C). A hidden window leaves
   its slot empty on purpose: the other windows keep their place.
-- **Editor** (`_document.h`, `_syntax.h`, `_ui_editor.h`): one UTF-8 buffer with a
-  line index, operation-based undo (typing grouped by second), a per-line
-  highlighter with the state carried between lines. Tree-sitter is not needed for
-  six languages: it would add a library and a generated grammar per language.
-- **Look**: ShareTech for the chrome; Gray windows and bars, the terminal
-  window in Abstractica, Green/Red/Abstractica for actions. The text areas are
-  charcoal, and the highlighter's classes and colors follow ImKairos's C
-  highlighter (`examples/highlight_c.h`), raylib types included.
+- **Editor** (`_ui_editor.h`): ImKairos's `GUI_Document` and `GUI_FileEditor`
+  (they came from this editor, ImKairos #91): one UTF-8 buffer with a line
+  index, operation-based undo (typing grouped by second), a per-line
+  highlighter (`_highlight.h`) with the state carried between lines, the disk
+  checked for changes. Here: the tabs, the find bar, the banners, the unsaved
+  copies and the text zoom (`doc->zoom`, Text +/-). Tree-sitter is not needed
+  for six languages: it would add a library and a generated grammar per
+  language.
+- **Look**: ShareTech for the chrome; Gray windows and bars, the editor and
+  terminal windows in Abstractica, Green/Red/Abstractica for actions; no
+  shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
+  are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
+  `_highlight.h`.
 - **Text** (`_ui_text.h`): Unifont, ImKairos's own font, loaded with about 4,000
   glyphs (box drawing, blocks, braille, dingbats) and drawn in cells at whole
   scales, with a codepoint index instead of raylib's linear glyph search.

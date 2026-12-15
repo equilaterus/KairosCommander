@@ -14,8 +14,8 @@
   chrome. Only generally reusable controls go upstream.
 - `lib/libvterm` is vendored libvterm 0.3.3 (MIT), unmodified; `run/build-libs.sh`
   builds it. Do not edit it.
-- Modules that do not draw (`_syntax.h`, `_document.h`, `_project.h`,
-  `_explorer.h`, `_terminal.h`) have tests in `tst/` that use real files and
+- Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`) have
+  tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
 - Keep the suite fast (about 2.5 s; the GUI test about 1.5 s). As in ImKairos

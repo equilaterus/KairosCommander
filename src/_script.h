@@ -49,7 +49,6 @@ static void KC_ScriptRun(char *command)
     if (argument != NULL) *argument++ = '\0';
     else argument = "";
     KC_Terminal *term = KC_AppSelectedTerminal();
-    double now = GetTime();
     fprintf(stderr, "KC_SCRIPT %s %s\n", command, argument);
 
     if (strcmp(command, "shot") == 0)           KC_ScriptShot(argument);
@@ -58,7 +57,7 @@ static void KC_ScriptRun(char *command)
         snprintf(path, sizeof(path), "%s/%s", APP.project, argument);
         KC_AppOpenFile(path, 0);
     }
-    else if (strcmp(command, "type") == 0 && APP.doc_selected >= 0) KC_DocInsert(&APP.docs[APP.doc_selected], argument, now);
+    else if (strcmp(command, "type") == 0 && APP.doc_selected >= 0) GUI_DocInsert(&APP.docs[APP.doc_selected], argument);
     else if (strcmp(command, "save") == 0)      KC_AppSaveDoc(APP.doc_selected);
     else if (strcmp(command, "shell") == 0)     KC_AppNewTerminal("shell", NULL);
     else if (strcmp(command, "claude") == 0)    KC_TerminalStartClaude(argument[0] ? argument : NULL);

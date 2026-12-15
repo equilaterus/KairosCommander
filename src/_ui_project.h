@@ -69,12 +69,12 @@ static void KC_ExplorerConfirm(void)
         // Open documents follow the file, or the directory they are in
         size_t old_length = strlen(APP.prompt_path);
         for (int i = 0; i < APP.doc_count; i++) {
-            KC_Document *doc = &APP.docs[i];
+            GUI_Document *doc = &APP.docs[i];
             if (!KC_PathInside(APP.prompt_path, doc->path)) continue;
             char moved[KC_PATH_MAX];
             snprintf(moved, sizeof(moved), "%s%s", path, doc->path + old_length);
             snprintf(doc->path, sizeof(doc->path), "%s", moved);
-            doc->language = KC_LanguageForPath(doc->path);
+            doc->lang = GUI_LangForPath(doc->path);
             doc->version++;
         }
         snprintf(APP.explorer_selected, sizeof(APP.explorer_selected), "%s", path);
@@ -176,7 +176,7 @@ static void KC_ExplorerTree(Rectangle area)
             if (strcmp(row->path, APP.explorer_selected) == 0) DrawRectangleRec(line, KC_COLOR_SELECT);
             else if (i == hovered) DrawRectangleRec(line, KC_COLOR_LINE);
             float x = area.x + cw + row->depth * cw * 2;
-            Color color = row->is_dir ? KC_COLOR_DIR : KC_SYNTAX_COLORS[EKC_Syn_Text];
+            Color color = row->is_dir ? KC_COLOR_DIR : KC_COLOR_TEXT;
             if (strcmp(row->path, current) == 0) color = KC_COLOR_CARET;
             if (row->is_dir) KC_MonoGlyph(&APP.mono, row->expanded ? 0x25BE : 0x25B8, x, y + 2, KC_COLOR_DIR);
             int open = KC_AppFindDoc(row->path);

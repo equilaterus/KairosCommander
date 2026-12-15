@@ -21,7 +21,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#include "_document.h"
 
 #define KC_PATH_MAX         4096
 #define KC_MAX_RECENTS      16
@@ -93,6 +92,8 @@ const char *KC_Basename(const char *path);
 // Calls `entry` for every key = value; returns false if the file cannot be read
 bool    KC_IniRead(const char *path, void (*entry)(const char *section, const char *key, const char *value, void *user), void *user);
 bool    KC_WriteFileAtomic(const char *path, const char *text);
+// FNV-1a: names the files kept per project and per unsaved document
+uint64_t KC_Hash(const void *bytes, size_t size);
 
 void    KC_HistoryLoad(KC_History *history);
 bool    KC_HistorySave(const KC_History *history);
@@ -111,6 +112,17 @@ bool    KC_CommandsCreateFile(const char *project, const KC_Commands *commands);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
+
+uint64_t KC_Hash(const void *bytes, size_t size)
+{
+    const unsigned char *data = bytes;
+    uint64_t hash = UINT64_C(1469598103934665603);
+    for (size_t i = 0; i < size; i++) {
+        hash ^= data[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
 
 // > PATHS
 bool KC_ConfigPath(const char *name, char *out, size_t size)
