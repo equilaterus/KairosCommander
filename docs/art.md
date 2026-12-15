@@ -32,7 +32,7 @@ generations are not kept in the project.
 - `buttons.png` is a 4x3 atlas: gray, petrol, orange, and red columns; normal,
   hovered, and pressed rows. Cells are 64x28.
 - `lights.png` is a five-cell 12x12 strip: off, green, amber, red, and blue.
-- `cursor.png` is the 16x16 pointer with hotspot `(0, 0)`.
+- `cursor.png` is a 16x16 pointer with hotspot `(0, 0)`; the IDE does not use it (the pointer stays ImKairos's own).
 - `cockpit.ini` is measured from the final remapped cockpit by the build script;
   it records all screen rectangles, cap and lamp positions, and bezel origins.
 
