@@ -53,6 +53,9 @@ How Claude Code reports: it runs unchanged in a terminal, started with
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
 deleted by the IDE. Nothing is changed in your Claude Code configuration.
 
+- **Music**: a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,
+  xm, mod) or `[sound] music = path` in `settings.ini` plays repeating in the
+  background; **MUSIC / SILENT** in the Orbital view or `M` there silence it.
 - **Fonts**: the terminals, the explorer and the monitors use Unifont, or
   raylib's pixel font by choice: **PIXEL / UNIFONT** in the Orbital view, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in

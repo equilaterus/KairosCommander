@@ -119,6 +119,7 @@ int main(int argc, char **argv)
     // The Orbital view with the sessions of last time, dormant until selected;
     // the IDE windows open from a cockpit
     KC_SpaceLoad();
+    KC_MusicStart();
     KC_SessionsLoad(APP.sessions, &APP.session_count);
     KC_DeskOpenLauncher(false);
     KC_DeskApplyLayout();
@@ -132,6 +133,7 @@ int main(int argc, char **argv)
         bool idle = now - APP.last_activity > KC_IDLE_S && now - APP.started > 3;
         SetTargetFPS(idle ? KC_IDLE_FPS : KC_FPS);
         KC_AppPoll(now);
+        KC_MusicUpdate();
         KC_ScriptStep(now);
         // Closing the window keeps unsaved text for the next time
         if (WindowShouldClose()) APP.quit = true;
@@ -148,6 +150,7 @@ int main(int argc, char **argv)
     KC_AppSaveSessions();
     KC_AppCloseAllTerminals();
     for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
+    KC_MusicStop();
     KC_SpaceUnload();
     KC_HistorySave(&APP.history);
     KC_MonoUnload(&APP.mono);

@@ -34,6 +34,7 @@
 #define KC_SPACE_H          480
 #define KC_SPACE_MIN_H      450     // A shorter canvas crops the top of the art
 #define KC_SPACE_DIR        "assets/space"
+#define KC_MUSIC_DIR        "assets/music"
 #define KC_SHIP_CELL        48
 #define KC_BUTTON_W         64
 #define KC_BUTTON_H         28
@@ -109,6 +110,10 @@ typedef struct {
     KC_Cockpit      cockpits[KC_MAX_SESSIONS];
     int             hovered_ship;
     double          last_time;
+    // Background music
+    bool            audio;
+    Music           music;
+    bool            playing;
     // New ship window
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
@@ -136,6 +141,12 @@ Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the scree
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
+// Background music, repeating: settings.ini's [sound] music, or the first
+// file of assets/music; M or the MUSIC button silence it and back
+void    KC_MusicStart(void);
+void    KC_MusicUpdate(void);
+void    KC_MusicStop(void);
+void    KC_MusicToggle(void);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -552,32 +563,32 @@ static void KC_ShipsUpdate(float dt)
         }
         float target = KC_ShipTargetRadius(session);
         // Slow, as a ship: minutes to change orbit
-        ship->radius += (target - ship->radius) * fminf(1, dt * 0.08f);
+        ship->radius += (target - ship->radius) * fminf(1, dt * 0.02f);
         bool holding = KC_SessionWaitsForUser(session);
-        float speed = session->state == EKC_Ship_Working ? 0.035f : session->state == EKC_Ship_Launching ? 0.025f : 0.008f;
+        // Barely drifting: a working ship takes about a quarter of an hour per orbit
+        float speed = session->state == EKC_Ship_Working ? 0.007f : session->state == EKC_Ship_Launching ? 0.005f : 0.0f;
         if (!holding) ship->angle += speed * dt / sqrtf(0.35f + ship->radius);
-        ship->hold += (holding ? 0.3f : 0.0f) * dt;
+        ship->hold += (holding ? 0.12f : 0.0f) * dt;
         Vector2 size = KC_OrbitSize(ship->radius);
         Vector2 anchor = { cosf(ship->angle) * size.x, sinf(ship->angle) * size.y };
         // Holding pattern: a small loop around where it stopped
         if (holding) {
-            anchor.x += cosf(ship->hold) * 16 - 16;
-            anchor.y += sinf(ship->hold) * 7;
+            anchor.x += cosf(ship->hold) * 6 - 6;
+            anchor.y += sinf(ship->hold) * 3;
         }
         // Working without a task list: a slow breathing of the orbit shows activity
         if (session->state == EKC_Ship_Working && session->task_count == 0) {
-            float breath = sinf((float)GetTime() * 0.25f + i) * 0.04f;
+            float breath = sinf((float)GetTime() * 0.1f + i) * 0.015f;
             anchor.x *= 1 + breath;
             anchor.y *= 1 + breath;
         }
         ship->last      = ship->position;
         ship->position  = anchor;
         ship->behind    = anchor.y < 0;
-        Vector2 velocity = Vector2Subtract(ship->position, ship->last);
-        if (Vector2Length(velocity) > 0.02f) {
-            float heading = atan2f(-velocity.y, velocity.x);
-            ship->direction = ((int)lroundf(heading / (PI / 4)) + 8) % 8;
-        }
+        // It faces along its orbit (the ellipse's tangent), even when barely moving
+        Vector2 tangent = { -sinf(ship->angle) * size.x, cosf(ship->angle) * size.y };
+        float heading = atan2f(-tangent.y, tangent.x);
+        ship->direction = ((int)lroundf(heading / (PI / 4)) + 8) % 8;
     }
 }
 
@@ -641,6 +652,81 @@ static void KC_ShipDraw(int index, bool hovered)
     KC_PixText(line, x, y + 2 * KC_PIX_LINE, width, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
 }
 // < SHIPS
+
+// > MUSIC
+static int KC_MusicCompare(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// The first audio file of assets/music, by name
+static bool KC_MusicFind(char *out, size_t size)
+{
+    FilePathList files = DirectoryExists(KC_MUSIC_DIR) ? LoadDirectoryFiles(KC_MUSIC_DIR) : (FilePathList){ 0 };
+    static const char *kinds = ".mp3;.ogg;.wav;.flac;.xm;.mod;.qoa";
+    char *found[256];
+    int count = 0;
+    for (unsigned i = 0; i < files.count && count < 256; i++)
+        if (IsFileExtension(files.paths[i], kinds)) found[count++] = files.paths[i];
+    qsort(found, (size_t)count, sizeof(char *), KC_MusicCompare);
+    if (count > 0) snprintf(out, size, "%s", found[0]);
+    if (files.paths != NULL) UnloadDirectoryFiles(files);
+    return count > 0;
+}
+
+void KC_MusicStart(void)
+{
+    char path[KC_PATH_MAX];
+    if (APP.settings.music[0] != '\0') snprintf(path, sizeof(path), "%s", APP.settings.music);
+    else if (!KC_MusicFind(path, sizeof(path))) return;
+    if (!FileExists(path)) {
+        KC_AppStatus(true, "No music at %s", path);
+        return;
+    }
+    InitAudioDevice();
+    SPACE.audio = IsAudioDeviceReady();
+    if (!SPACE.audio) return;
+    SPACE.music = LoadMusicStream(path);
+    if (!IsMusicValid(SPACE.music)) {
+        KC_AppStatus(true, "Cannot play %s", KC_Basename(path));
+        return;
+    }
+    SPACE.music.looping = true;
+    SetMusicVolume(SPACE.music, APP.settings.music_volume);
+    PlayMusicStream(SPACE.music);
+    SPACE.playing = APP.settings.music_volume > 0;
+    if (!SPACE.playing) PauseMusicStream(SPACE.music);
+}
+
+void KC_MusicUpdate(void)
+{
+    if (SPACE.audio && IsMusicValid(SPACE.music)) UpdateMusicStream(SPACE.music);
+}
+
+void KC_MusicToggle(void)
+{
+    if (!SPACE.audio || !IsMusicValid(SPACE.music)) {
+        KC_AppStatus(true, "No music: put a file in %s or set [sound] music in settings.ini", KC_MUSIC_DIR);
+        return;
+    }
+    SPACE.playing = !SPACE.playing;
+    if (SPACE.playing) {
+        if (APP.settings.music_volume <= 0) APP.settings.music_volume = 0.5f;
+        SetMusicVolume(SPACE.music, APP.settings.music_volume);
+        ResumeMusicStream(SPACE.music);
+    } else {
+        PauseMusicStream(SPACE.music);
+    }
+    KC_AppStatus(false, SPACE.playing ? "Music on" : "Music off");
+}
+
+void KC_MusicStop(void)
+{
+    if (IsMusicValid(SPACE.music)) UnloadMusicStream(SPACE.music);
+    if (SPACE.audio) CloseAudioDevice();
+    SPACE.audio = false;
+}
+// < MUSIC
 
 // > ORBITAL BUTTONS
 // A physical button of the art on the orbital canvas: its cap in the state
@@ -1326,16 +1412,19 @@ static void KC_OrbitalView(void)
     if (KC_PixButton(new_ship, 2, "NEW SHIP", false)) KC_SpaceOpenNewShip(NULL);
     Rectangle font = { new_ship.x - KC_BUTTON_W - 6, 6, KC_BUTTON_W, KC_BUTTON_H };
     if (KC_PixButton(font, 0, APP.settings.pixel_font ? "UNIFONT" : "PIXEL", false)) KC_SpaceToggleFont();
+    Rectangle music = { font.x - KC_BUTTON_W - 6, 6, KC_BUTTON_W, KC_BUTTON_H };
+    if (KC_PixButton(music, 1, SPACE.playing ? "MUSIC" : "SILENT", SPACE.playing)) KC_MusicToggle();
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8)
         KC_PixText(APP.status, 8, SPACE.height - 14, SPACE.width - 16, APP.status_error ? KC_CRT_RED : KC_CRT_DIM);
     else
-        KC_PixText("CLICK A SHIP: ITS COCKPIT    N: NEW SHIP    1-9: SHIP N    F: FONT", 8, SPACE.height - 14, 0, KC_CRT_DIM);
+        KC_PixText("CLICK A SHIP: ITS COCKPIT    N: NEW SHIP    1-9: SHIP N    F: FONT    M: MUSIC", 8, SPACE.height - 14, 0, KC_CRT_DIM);
     if (SPACE.hovered_ship >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) KC_SpaceOpenCockpit(SPACE.hovered_ship);
 
     // Keys, when no ImKairos control has the keyboard and no window is in front
     if (GUI_CTX.temp->control_focus_ptr == NULL && (GUI_CountWindows() == 0 || KC_FrontIsBackground())) {
         if (IsKeyPressed(KEY_N)) KC_SpaceOpenNewShip(NULL);
         if (IsKeyPressed(KEY_F)) KC_SpaceToggleFont();
+        if (IsKeyPressed(KEY_M)) KC_MusicToggle();
         for (int key = KEY_ONE; key <= KEY_NINE; key++)
             if (IsKeyPressed(key) && key - KEY_ONE < APP.session_count) KC_SpaceOpenCockpit(key - KEY_ONE);
     }

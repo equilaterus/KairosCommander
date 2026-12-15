@@ -84,6 +84,8 @@ typedef struct {
     bool            maximized;
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
+    char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
+    float           music_volume;               // 0 is silence
 } KC_Settings;
 
 // > INDEX
@@ -416,30 +418,38 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         settings->font_scale = atoi(value);
     } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
         settings->pixel_font = strcmp(value, "pixel") == 0;
+    } else if (strcmp(section, "sound") == 0 && strcmp(key, "music") == 0) {
+        snprintf(settings->music, sizeof(settings->music), "%s", value);
+    } else if (strcmp(section, "sound") == 0 && strcmp(key, "volume") == 0) {
+        settings->music_volume = strtof(value, NULL);
     }
 }
 
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
     if (settings->font_scale < 1 || settings->font_scale > 4) settings->font_scale = 1;
+    if (!(settings->music_volume >= 0 && settings->music_volume <= 1)) settings->music_volume = 0.5f;
 }
 
 bool KC_SettingsSave(const KC_Settings *settings)
 {
-    char path[KC_PATH_MAX], text[512];
+    char path[KC_PATH_MAX], text[KC_PATH_MAX + 1024];
     if (!KC_ConfigPath("settings.ini", path, sizeof(path))) return false;
     snprintf(text, sizeof(text),
         "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\n\n"
         "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
-        "[text]\nscale = %d\nfont = %s\n",
+        "[text]\nscale = %d\nfont = %s\n\n"
+        "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
+        "# of assets/music. volume from 0 (silence) to 1\n"
+        "[sound]\nmusic = %s\nvolume = %.2f\n",
         settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
-        settings->pixel_font ? "pixel" : "unifont");
+        settings->pixel_font ? "pixel" : "unifont", settings->music, settings->music_volume);
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS
