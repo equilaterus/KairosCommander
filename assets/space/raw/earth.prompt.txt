@@ -1,0 +1,10 @@
+Use case: stylized-concept
+Asset type: raw source for the largest Earth sprite in a four-scale atlas
+Primary request: One complete Earth seen from orbit, centered and isolated, lit strongly from the upper left. Show original but recognizable ocean-and-continent shapes, layered broken cloud systems, a very dark lower-right night side, tiny sparse warm city-light pixels only on the night side, and a thin crisp cyan-blue atmospheric rim. The entire globe and rim must fit comfortably with generous even padding.
+Scene/backdrop: perfectly flat uniform solid #ff00ff chroma-key magenta; absolutely no stars, shadow, gradient, texture, glow outside the atmosphere, or lighting variation in the background. Do not use #ff00ff anywhere in Earth, clouds, or atmosphere.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC hand-painted pixel art designed natively around a 320-pixel globe diameter in Deluxe Paint. Hard deliberate pixel clusters, stepped circular silhouette, compact indexed color ramps, controlled ordered/Amiga dithering across oceans and terminator, crisp cloud clusters and highlight pixels. It must read as art painted for an indexed SVGA screen, not a satellite photo or smooth modern illustration pixelated afterward.
+Composition/framing: square image, exactly one globe centered, full disc and atmosphere visible, no crop.
+Lighting/mood: serious orbital view, warm cream sunlight from upper-left, deep petrol/navy lower-right darkness.
+Color palette: limited deep ocean petrol blues, muted earth green and ochre, pale ivory clouds, restrained cyan atmosphere, dark navy night side, sparse warm amber lights.
+Constraints: exactly one planet; no moon, sun, ship, station, cockpit, UI, text, letters, numbers, logos, code, borders, watermark, or second object. Crisp hard silhouette, no antialiasing into the magenta key.
+Avoid: photorealism, modern satellite-photo look, smooth gradients, soft airbrush, blur, vector globe, cartoon, neon cyberpunk, modern pixel filter.

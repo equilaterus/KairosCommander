@@ -1,0 +1,19 @@
+GENERATION PASS
+
+Use case: stylized-concept
+Asset type: raw 8-column by 3-row spacecraft sprite atlas for a 1993 SVGA space-flight simulator
+Primary request: Create exactly 24 spacecraft views in a perfectly regular 8-column by 3-row contact sheet. Each row is one consistent original hull design rotated through exactly eight orientations. Row 1: nimble light scout with narrow arrowhead fuselage and one clearly visible rear nozzle. Row 2: medium courier/freighter with broad cargo shoulders and twin rear nozzles. Row 3: heavy long-range explorer with armored central spine, sensor dish detail and three rear nozzles. Columns in exact order: facing right, up-right, up, up-left, left, down-left, down, down-right. Each is a shallow top-down three-quarter sprite, centered at identical scale in an equal square cell, fully separated from neighboring cells. Every rear nozzle must be visibly readable at the tail opposite its facing direction. No flames.
+Scene/backdrop: perfectly flat uniform solid #ff00ff chroma-key magenta across the entire background; no grid, cell borders, shadows, gradients, texture, vignette, glow, or lighting variation. Do not use #ff00ff inside any ship.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC hand-painted sprite art, like Deluxe Paint pre-rendered/painted fighter sprites for a serious space-flight simulator. Native low-resolution pixel construction: deliberate blocky pixel clusters, hard jagged silhouettes, stepped diagonals, small indexed color ramps, controlled ordered dithering on metal, crisp highlight pixels. The atlas must look designed for final reduction to 48x48 logical cells, never like smooth modern 3D renders or high-resolution paintings filtered into pixels. Original ship designs only; evoke the period without copying or resembling a specific craft from any existing game.
+Lighting/mood: identical fixed warm light from canvas upper-left in all 24 cells, cold petrol-blue shadows, strong cream/orange metal rim pixels.
+Color palette: worn charcoal and muted ivory metal, petrol blue/teal shadow panels, sparse safety-orange bands, dark engine nozzles.
+Constraints: exactly three rows and eight columns, exactly 24 ships total, row identity consistent across all eight rotations, crisp silhouettes, generous space around every sprite. No text, letters, numbers, symbols, logos, code, UI, labels, watermark, exhaust, stars, planet, scenery, landing gear, or overlapping sprites. No antialiasing into the chroma background.
+Avoid: smooth 3D, photorealism, modern concept art, blur, soft gradients, pixelation filter, cartoon, NES/chiptune 8-bit look, neon cyberpunk, flat/vector art, inconsistent scale or lighting.
+
+ACCEPTED BACKGROUND CORRECTION
+
+Use case: precise-object-edit
+Asset type: corrected raw spacecraft sprite atlas
+Input images: Image 1 is the edit target, the just-generated 8-column by 3-row ship sheet.
+Primary request: Change ONLY the entire black/background field of Image 1 to perfectly flat, uniform solid #ff00ff magenta.
+Constraints: Preserve all 24 spacecraft exactly: their original designs, pixels, hard silhouettes, colors, lighting, scale, position, three-row/eight-column layout, orientations, engine nozzles, and spacing. Remove the stray red, yellow, and green background-colored halos around the silhouettes so each ship meets the flat magenta field with a crisp hard pixel edge. The background must contain one exact uniform color with no black, transparency, shadow, grid, border, gradient, texture, vignette, glow, or variation. Do not recolor any ship pixels and do not use #ff00ff inside the ships. No new objects, no text, no symbols, no flames, no watermark.

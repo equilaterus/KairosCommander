@@ -1,0 +1,8 @@
+Use case: stylized-concept
+Asset type: raw five-cell cockpit indicator-lamp sprite strip
+Primary request: Exactly five small industrial indicator lamps arranged in one perfectly regular row, left to right: off with a smoky dark lens; green lit; amber lit; red lit; blue lit. All five use the exact same square worn-metal socket and centered round glass lens. Lit states have a compact bright center and tight glow contained completely inside the lens and cell.
+Scene/backdrop: perfectly flat uniform solid #ff00ff chroma-key magenta over the entire image; no grid, cell borders, shadows, gradients, texture, halo, or variation outside the lamps. Do not use #ff00ff inside any lamp.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC hand-painted pixel-art UI sprites, natively designed for final 12x12 logical cells. Chunky hard pixel clusters, stepped circles, tiny indexed color ramps, crisp upper-left specular pixel, dark industrial bezel. Original serious cockpit hardware.
+Composition/framing: exact 5-by-1 strip, equal square cells, identical lamp scale and alignment, generous separation, no crop.
+Constraints: exactly five lamps in the required order; no text, letters, numbers, icons, symbols, logos, labels, watermark, cast shadows, transparency, extra lamps, or glow crossing cells. No antialiasing into the key background.
+Avoid: modern flat status dots, smooth vector art, blur, large bloom, cartoon jewels, neon cyberpunk, inconsistent sockets.

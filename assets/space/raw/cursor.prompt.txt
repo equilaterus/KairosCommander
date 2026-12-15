@@ -1,0 +1,8 @@
+Use case: stylized-concept
+Asset type: raw source for a custom 16x16 mouse pointer sprite
+Primary request: Exactly one compact classic diagonal arrow mouse pointer pointing up-left, with the sharp tip at the extreme top-left of its own bounding shape so hotspot (0,0) is natural. Strong simple silhouette readable over both dark space and light panels. Industrial cockpit styling: one-pixel dark charcoal metal outline, warm ivory metal face, and one small safety-orange accent near the lower base.
+Scene/backdrop: perfectly flat uniform solid #ff00ff chroma-key magenta; no shadow, gradient, texture, grid, glow, or variation. Do not use #ff00ff inside the cursor.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC pixel-art cursor explicitly designed natively for a final 16x16 logical pixel cell. Hard single-pixel staircase edges, no antialiasing, very few deliberate colors, crisp pixel clusters, no subpixel detail.
+Composition/framing: one cursor only, isolated and centered with generous padding, entire pointer visible, tip is the upper-leftmost opaque point.
+Constraints: exactly one arrow cursor; no text, letters, numbers, logo, code, hand cursor, crosshair, second pointer, watermark, cast shadow, transparency, or extra object.
+Avoid: modern smooth vector styling, oversized decorative details, photoreal metal, blur, soft edges, cartoon, neon cyberpunk.

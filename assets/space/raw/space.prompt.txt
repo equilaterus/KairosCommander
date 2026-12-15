@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: raw source background for a 640x480 native orbital game view
+Primary request: Deep outer space only, with sparse stars in just a few discrete pixel sizes and a very faint warm rust-orange nebula/dust band drifting diagonally across the field. Leave broad quiet dark regions so spacecraft and orbit overlays remain readable.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC hand-painted pixel art made natively for a logical 640x480 screen in Deluxe Paint. Deliberate hard 1-to-3-pixel marks, visible compact indexed color ramps, restrained ordered/Amiga-style dithering in the faint nebula, hard star pixels, no antialiasing. It must read as a serious period space-flight simulator backdrop, not a modern high-resolution painting processed through a pixel filter.
+Composition/framing: full-frame 4:3 landscape, edge-to-edge opaque background, balanced sparse star distribution, subtle diagonal warm haze.
+Lighting/mood: deep, quiet, serious, cold near-black space with barely visible warm ambient dust.
+Color palette: limited near-black navy and petrol blue, muted violet, dark rust and umber, sparse amber-white and pale blue stars.
+Constraints: opaque image; no planet, moon, sun, spacecraft, station, asteroid, character, cockpit, border, UI, text, letters, numbers, logo, code, progress bar, screen content, or watermark. No smooth gradients, blur, antialiasing, lens flare, photographic star field, or cloudy modern digital painting.
+Avoid: cartoon, NES/chiptune 8-bit look, neon cyberpunk, flat/vector art, photorealism, dense Milky Way, excessive colorful nebula.

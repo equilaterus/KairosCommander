@@ -663,8 +663,10 @@ static void KC_ShipDraw(int index, bool hovered)
     float width = 150;
     if (x + width > SPACE.width) x = corner.x + 4 - width;
     KC_PixText(session->name, x, y, width, hovered ? KC_CRT_WHITE : KC_CRT_TEXT);
-    KC_PixText(KC_SessionCurrentTask(session), x, y + KC_PIX_LINE, width, KC_CRT_DIM);
-    KC_PixText(line, x, y + 2 * KC_PIX_LINE, width, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
+    // The task when there is one, then the state
+    const char *task = KC_SessionCurrentTask(session);
+    if (task[0] != '\0') KC_PixText(task, x, y + KC_PIX_LINE, width, KC_CRT_DIM);
+    KC_PixText(line, x, y + (task[0] ? 2 : 1) * KC_PIX_LINE, width, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
 }
 // < SHIPS
 

@@ -1,0 +1,96 @@
+# Orbital and cockpit art
+
+The art in `assets/space/` is an original, shared-palette set for the Orbital
+and Cockpit views. It uses hard-edged, limited-color SVGA pixel painting:
+charcoal and oxidized metal, petrol-blue shadows, warm orange light, compact
+color ramps, and visible ordered dithering. The visual reference is early-1990s
+Amiga and PC flight-simulator art, especially the material contrast and cockpit
+lighting of that period, without reproducing any existing ship, cockpit, logo,
+or interface.
+
+The source illustrations were made with the built-in image-generation tool.
+Every accepted generation is unchanged in `assets/space/raw/`; its complete
+prompt is the adjacent `<name>.prompt.txt`. The ship sheet records both its
+generation prompt and the accepted background-only correction. Rejected
+generations are not kept in the project.
+
+## Runtime assets
+
+- `space.png` is the opaque 640x480 star field and faint rust-colored nebula.
+- `earth.png` is the transparent one-row atlas for 48, 96, 192, and 320 pixel
+  Earth diameters. `earth.ini` gives each full-height cell and diameter.
+- `ships.png` is the 8x3 atlas of the scout, courier/freighter, and explorer.
+  Columns run right, up-right, up, up-left, left, down-left, down, down-right.
+- `thrust.png` has four animated flame rows per hull, with all eight matching
+  orientations in each row.
+- `cockpit.png` is the 640x480 cockpit overlay. The three windshield panes are
+  transparent; the CRT interiors, eight button positions, and six lamp
+  positions are empty for program-drawn content.
+- `windshield.png` is the 1-bit glass mask derived from cockpit transparency.
+- `monitor_main.png` and `monitor_small.png` are transparent-interior bezel
+  overlays cut from the final cockpit.
+- `buttons.png` is a 4x3 atlas: gray, petrol, orange, and red columns; normal,
+  hovered, and pressed rows. Cells are 64x28.
+- `lights.png` is a five-cell 12x12 strip: off, green, amber, red, and blue.
+- `cursor.png` is the 16x16 pointer with hotspot `(0, 0)`.
+- `cockpit.ini` is measured from the final remapped cockpit by the build script;
+  it records all screen rectangles, cap and lamp positions, and bezel origins.
+
+## Rebuilding
+
+Install ImageMagick 7 so that `magick` is on `PATH`, then run from the project
+root:
+
+```sh
+sh run/build-art.sh
+```
+
+The POSIX shell pipeline:
+
+1. verifies all eight raw PNGs and their prompt files;
+2. normalizes the two full-frame paintings to 640x480 with point sampling;
+3. removes the green windshield and magenta isolation fields, contracts any
+   remaining bright key-color spill, and forces binary transparency;
+4. derives all four Earth sizes from the authored 320-pixel painting, splits
+   the 8x3 ship source, and builds the 48x48 ship atlas;
+5. scales the four authored flames per hull and rotates complete registration
+   cells into the eight ship orientations;
+6. cuts and normalizes buttons, lamps, and the cursor;
+7. derives one shared indexed palette, remaps every asset, and cuts the
+   transparent monitor bezels from the final cockpit;
+8. measures `cockpit.ini`, writes `earth.ini`, creates all previews, and runs
+   structural validation.
+
+The Earth reductions and sprite reductions use hard point sampling followed by
+the shared indexed remap. This keeps silhouettes and pixel clusters crisp; no
+bilinear filtering is used. The generated source art already uses deliberate
+block clusters and indexed-style ramps rather than smooth painted gradients.
+
+## Palette and validation
+
+`palette.png` is the shared 249-color palette used by every runtime PNG. It is
+derived from the accepted art with reserved exact colors for blank CRTs, button
+recesses, lamp wells, black, and white. The current individual assets use from
+2 to 230 colors.
+
+The build fails if a final size is wrong, an asset exceeds 256 colors, a color
+falls outside `palette.png`, alpha contains a value other than 0 or 255, an
+atlas descriptor is inconsistent, or any measured cockpit rectangle or point
+falls outside the 640x480 logical canvas. It also verifies monitor overlay
+bounds. Preview output in `assets/space/preview/` contains every asset at native
+size and 3x nearest-neighbor scale, plus 2x cockpit and orbital composites.
+
+## Review and limitations
+
+All native, 3x, and composite previews were reviewed after the final rebuild.
+The review caught and corrected magenta edge spill, opaque monitor interiors,
+and the partial pipeline's non-terminating ship-row loop. A separate temporary
+registration composite confirmed that the real button caps, lamp states, and
+monitor bezels align with the measured cockpit positions.
+
+The image generator did not reach the brief's approximate 300x210 main-screen
+interior and 150x110 secondary interiors exactly. A stricter second cockpit
+pass improved them to 261x173 and 129x98 logical pixels (the two secondary
+screens are normalized to the same size). These are the only known visual
+size shortfall. The final cockpit has six lamp wells, which is supported by the
+layout format's “as many as the art has” rule.

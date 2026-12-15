@@ -1,0 +1,8 @@
+Use case: stylized-concept
+Asset type: raw physical pushbutton sprite atlas for a 1993 SVGA cockpit
+Primary request: Exactly twelve unlabeled industrial pushbutton caps in a perfectly regular four-column by three-row atlas. Columns, left to right: neutral gray, petrol blue/teal, safety orange, muted warning red. Rows, top to bottom: normal raised; hovered with a slightly brighter internal/rim light; pressed visibly sunk into its bezel and lit. Every cap is the same wide low 64:28-proportion rectangle with clipped corners, a chunky worn metal bezel, dark rubber seam, and crisp readable state changes. Keep exact geometry and alignment across all states and colors.
+Scene/backdrop: perfectly flat uniform solid #ff00ff chroma-key magenta over the entire image; no grid, cell borders, shadows, gradients, texture, glow, or variation. Do not use #ff00ff inside any cap.
+Style/medium: authentic original 1992-1994 SVGA 256-color Amiga/PC hand-painted pixel-art UI sprites, natively designed for final 64x28 logical cells. Hard blocky pixel clusters, stepped corners, compact indexed color ramps, restrained ordered dithering, crisp warm upper-left highlight and cold lower-right shadow. Serious industrial cockpit hardware, original design.
+Composition/framing: exact equal 4-by-3 contact sheet, each cap centered in its own equal cell with generous separation and identical scale, no crop.
+Constraints: exactly twelve caps, no text, letters, numbers, icons, symbols, logos, labels, watermark, cast shadow, transparency, or extra hardware. No antialiasing into the background.
+Avoid: modern flat web buttons, glossy mobile UI, smooth vector art, blur, soft gradient, cartoon, NES/chiptune 8-bit style, neon cyberpunk, inconsistent geometry.
