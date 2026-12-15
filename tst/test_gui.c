@@ -199,30 +199,64 @@ static void TestCommands(void)
     TEST_Expect("two command tabs and the shell", APP.term_count == 3);
 }
 
+// Drags a window's title from `start` to `end` in a few frames and drops it
+static void DragTitle(Vector2 start, Vector2 end)
+{
+    TEST_IN.mouse = start;              // The mouse gets there first, and
+    Frames(40);                         // not a double click (maximizes)
+    TEST_Click(start); Frame();
+    for (int i = 1; i <= 6; i++) {
+        TEST_Drag(Vector2Lerp(start, end, i / 6.0f));
+        Frame();
+    }
+    TEST_Release(); Frame(); Frame();
+}
+
+static Vector2 TitlePoint(EKC_Win win)
+{
+    Rectangle title = GUI_GetWindowTitle(GUI_GetWindow(KC_WIN_ID(win))->shape);
+    return (Vector2){ title.x + 60, title.y + title.height / 2 };
+}
+
+static Vector2 SlotTarget(int slot)
+{
+    return Center(GUI_GetDockSlotTarget(GUI_GetDockSlotShape(slot, APP.limits)));
+}
+
 static void TestDocking(void)
 {
-    GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
-    Rectangle title = GUI_GetWindowTitle(editor->shape);
-    Vector2 start = { title.x + 60, title.y + title.height / 2 };
-    TEST_Click(start); Frame();
-    TEST_Drag((Vector2){ start.x + 4, start.y + 4 }); Frame();
-    TEST_Expect("a small drag keeps it docked", APP.workspace.windows[EKC_Win_Editor].docked);
-    for (int i = 1; i <= 5; i++) { TEST_Drag((Vector2){ start.x + 30 * i, start.y + 20 * i }); Frame(); }
-    TEST_Expect("dragging the title undocks it", !APP.workspace.windows[EKC_Win_Editor].docked);
-    TEST_Expect("it follows the mouse", editor->shape.y > title.y + 40);
-    Vector2 drop = Center(KC_DeskDropBox(EKC_Win_Editor));
-    TEST_Drag(drop); Frame();
-    TEST_Release(); Frame(); Frame();
-    TEST_Expect("dropping it on its box docks it", APP.workspace.windows[EKC_Win_Editor].docked);
+    KC_Placement *editor = &APP.workspace.windows[EKC_Win_Editor];
+    KC_Placement *explorer = &APP.workspace.windows[EKC_Win_Explorer];
+    TEST_Expect("the three windows start docked", editor->docked && explorer->docked && APP.workspace.windows[EKC_Win_Terminal].docked);
+    TEST_Expect("each in its own slot", GUI_GetDockedWindow(EKC_Win_Editor) == KC_WIN_ID(EKC_Win_Editor));
 
-    // The gap right of the explorer moves the split
-    float before = APP.workspace.explorer_width;
-    GUI_Window *explorer = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
-    Vector2 gap = { explorer->shape.x + explorer->shape.width + KC_GAP / 2.0f, explorer->shape.y + 200 };
-    TEST_Click(gap); Frame();
-    TEST_Drag((Vector2){ gap.x + 150, gap.y }); Frame(); Frame();
+    Vector2 start = TitlePoint(EKC_Win_Editor);
+    TEST_IN.mouse = start; Frame();
+    TEST_Click(start); Frame();
     TEST_Release(); Frame();
-    TEST_Expect("dragging the splitter widens the explorer", APP.workspace.explorer_width > before + 0.05f);
+    TEST_Expect("a click on the title keeps it docked", editor->docked);
+    DragTitle(start, (Vector2){ start.x + 150, start.y + 120 });
+    TEST_Expect("dragging the title undocks it", !editor->docked);
+    TEST_Expect("the workspace keeps its floating shape", editor->y > start.y + 60);
+    DragTitle(TitlePoint(EKC_Win_Editor), SlotTarget(EKC_Win_Editor));
+    TEST_Expect("dropping it on its slot's target docks it", editor->docked && editor->slot == EKC_Win_Editor);
+
+    // A drop on a taken slot swaps the windows; Dock all puts them back
+    DragTitle(TitlePoint(EKC_Win_Explorer), SlotTarget(EKC_Win_Terminal));
+    TEST_Expect("the explorer took the terminal's slot", explorer->docked && explorer->slot == EKC_Win_Terminal);
+    TEST_Expect("the terminal took the explorer's", APP.workspace.windows[EKC_Win_Terminal].slot == EKC_Win_Explorer);
+    KC_DeskDockAll(); Frame();
+    TEST_Expect("Dock all puts each in its own slot", explorer->slot == EKC_Win_Explorer && GUI_GetDockedWindow(EKC_Win_Terminal) == KC_WIN_ID(EKC_Win_Terminal));
+
+    // The edge right of the explorer resizes the slots
+    float before = APP.workspace.explorer_width;
+    Rectangle left = GUI_GetDockSlotShape(EKC_Win_Explorer, APP.limits);
+    Vector2 edge = { left.x + left.width, left.y + 200 };
+    TEST_Click(edge); Frame();
+    TEST_Drag((Vector2){ edge.x + 150, edge.y }); Frame(); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("dragging the edge widens the explorer", APP.workspace.explorer_width > before + 0.05f);
+    TEST_Expect("the explorer is still docked", explorer->docked);
 }
 
 static void TestExplorerPrompts(void)
@@ -269,11 +303,13 @@ int main(void)
     SetTargetFPS(60);
     gui_state = GUI_MakeStateDefault((Vector2){ 1280, 800 });
     gui_setup = GUI_LoadSetupDefault();
+    KC_DeskSetupLook(&gui_setup);
     gui_temp  = GUI_MakeTempDefault();
     GUI_SetContext(&gui_state, &gui_setup, &gui_temp);
     TEST_Expect("monospaced font loads", KC_MonoLoad(&APP.mono, 1));
     KC_DeskOpenLauncher(false);
     for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
+    KC_DeskApplyLayout();
     TEST_Expect("project opens", KC_AppOpenProject(project));
     Frames(3);
 

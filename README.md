@@ -24,9 +24,10 @@ Without an argument it reopens the last project, or shows the launcher.
 ## Using it
 
 The screen has three windows, docked: **Project** (left), **Editor** and
-**Terminal**. Drag a window by its title to float it; drop it on the box shown in
-the middle of its place to dock it again (hold Shift to keep it floating). Drag the
-gaps between docked windows to resize them. **Dock all** puts everything back.
+**Terminal**. Drag a window by its title to float it; while dragging, each place
+shows a target in its middle: drop the window there to dock it (a window already
+there swaps with it; hold Shift to keep it floating). Drag the edge between docked
+windows to resize them. **Dock all** puts each window back in its own place.
 The toolbar buttons **Project**, **Editor** and **Terminal** hide and show them.
 
 - **Projects** (Ctrl+O): open a directory, reopen or remove recent ones, or browse

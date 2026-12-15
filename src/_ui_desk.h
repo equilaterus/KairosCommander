@@ -1,25 +1,31 @@
 #pragma once
 // > MODULE: UI DESK
-// What is around the windows: the toolbar, the status bar, the docking of
-// the three main windows and the splitters between them.
+// What is around the windows: the toolbar, the status bar and the docking of
+// the three main windows.
 //
-// Docking: a docked window is put in its slot every frame. Dragging it by its
-// title more than a few pixels undocks it; dropping a floating window on the
-// box shown in the middle of its slot docks it again (Shift: no). Resizing a
-// docked window, or dragging the gaps between them, moves the splits.
+// Docking is ImKairos's (_dock.h): a layout of three slots, the left column
+// and the right one split in two, sized from the workspace. Dragging a title
+// undocks the window; dropping it on a slot's target docks it there (a window
+// already there swaps), Shift moves without docking; dragging the edge
+// between two slots resizes them. The workspace keeps each window's slot,
+// its floating shape and the slots' sizes.
 #include "_ui_project.h"
 
-#define KC_TOP_H        34
-#define KC_BOTTOM_H     28
-#define KC_GAP          4
-#define KC_UNDOCK_PX    12
+#define KC_TOP_H        38
+#define KC_BOTTOM_H     32
+
+#define KC_LOOK_WINDOWS EGUI_ThemeColor_Gray
+#define KC_LOOK_NAV     EGUI_ThemeColor_KairosEditor
+#define KC_LOOK_CODE    EGUI_ThemeColor_KairosEditor
 
 // > INDEX
 Rectangle KC_DeskLimits(void);
 void    KC_DeskOpenWindow(EKC_Win win);
 void    KC_DeskOpenLauncher(bool show);
-void    KC_DeskBeforeWindows(void);
-void    KC_DeskAfterWindows(void);
+void    KC_DeskSetupLook(GUI_Setup *setup);
+void    KC_DeskApplyLayout(void);
+void    KC_DeskDockAll(void);
+void    KC_DeskCapture(void);
 void    KC_DeskBars(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
@@ -30,8 +36,20 @@ void    KC_DeskFrame(GUI_State *state, bool update);
 static const char *KC_WIN_TITLES[EKC_Win_Count] = { "Project", "Editor", "Terminal" };
 static void (*KC_WIN_CONTENTS[EKC_Win_Count])(GUI_Window *) = { KC_ExplorerContents, KC_EditorContents, KC_TerminalContents };
 
-static Vector2  KC_MoveStart;
-static bool     KC_MovePending;     // A docked window is held by its title, not undocked yet
+// The look of ImKairos's smoke demo: ShareTech for the chrome, Gray windows,
+// KairosEditor (charcoal) bars and code windows. Text areas keep Unifont
+// (KC_Mono): monospaced, so columns line up.
+void KC_DeskSetupLook(GUI_Setup *setup)
+{
+    GUI_FontSetup *share = &setup->fonts[EGUI_Font_ShareTech];
+    Font font = GUI_LoadFontLatin1(BROKY_FNT_ROOT "/ShareTech-Regular.ttf", 20);
+    if (!IsFontValid(font)) return;     // Unifont stays the font
+    GUI_UnloadFontAtlas(&share->atlas);
+    share->atlas_reload_size    = 0;
+    share->custom               = font;
+    SetTextureFilter(share->custom.texture, share->texture_filter);
+    setup->font                 = EGUI_Font_ShareTech;
+}
 
 Rectangle KC_DeskLimits(void)
 {
@@ -44,54 +62,16 @@ static bool KC_DeskVisible(EKC_Win win)
     return window != NULL && !window->minimized;
 }
 
-// Slots of the windows when `docked` of each says so
-static void KC_DeskSlots(Rectangle limits, const bool docked[EKC_Win_Count], Rectangle slots[EKC_Win_Count])
-{
-    Rectangle min = GUI_MIN_WIN_RECT;
-    float explorer_w = Clamp(APP.workspace.explorer_width * limits.width, min.width, fmaxf(min.width, limits.width - min.width - KC_GAP));
-    Rectangle right = limits;
-    slots[EKC_Win_Explorer] = (Rectangle){ limits.x, limits.y, explorer_w, limits.height };
-    if (docked[EKC_Win_Explorer]) {
-        right.x     += explorer_w + KC_GAP;
-        right.width -= explorer_w + KC_GAP;
-    }
-    float terminal_h = Clamp(APP.workspace.terminal_height * right.height, min.height, fmaxf(min.height, right.height - min.height - KC_GAP));
-    if (docked[EKC_Win_Editor] && docked[EKC_Win_Terminal]) {
-        slots[EKC_Win_Editor]   = (Rectangle){ right.x, right.y, right.width, right.height - terminal_h - KC_GAP };
-        slots[EKC_Win_Terminal] = (Rectangle){ right.x, right.y + right.height - terminal_h, right.width, terminal_h };
-    } else {
-        slots[EKC_Win_Editor]   = right;
-        slots[EKC_Win_Terminal] = right;
-    }
-}
-
-static void KC_DeskCurrentSlots(Rectangle slots[EKC_Win_Count], bool docked[EKC_Win_Count])
-{
-    for (int i = 0; i < EKC_Win_Count; i++) docked[i] = APP.workspace.windows[i].docked && KC_DeskVisible(i);
-    KC_DeskSlots(APP.limits, docked, slots);
-}
-
-// The box a floating window is dropped on to dock again
-static Rectangle KC_DeskDropBox(EKC_Win win)
-{
-    bool docked[EKC_Win_Count];
-    Rectangle slots[EKC_Win_Count];
-    for (int i = 0; i < EKC_Win_Count; i++) docked[i] = (APP.workspace.windows[i].docked && KC_DeskVisible(i)) || i == (int)win;
-    KC_DeskSlots(APP.limits, docked, slots);
-    Rectangle slot = slots[win];
-    float width = fminf(slot.width * 0.5f, 240), height = fminf(slot.height * 0.4f, 90);
-    return (Rectangle){ slot.x + (slot.width - width) / 2, slot.y + (slot.height - height) / 2, width, height };
-}
-
 void KC_DeskOpenWindow(EKC_Win win)
 {
     KC_Placement *placement = &APP.workspace.windows[win];
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Terminal ? EGUI_ThemeColor_Abstractica : EGUI_ThemeColor_Gray;
+    opt.colors          = win == EKC_Win_Explorer ? KC_LOOK_WINDOWS : KC_LOOK_CODE;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     GUI_OpenWindowOpt(opt);
+    if (placement->docked) GUI_DockWindow(opt.id, placement->slot);
 }
 
 void KC_DeskOpenLauncher(bool show)
@@ -100,7 +80,7 @@ void KC_DeskOpenLauncher(bool show)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_LAUNCHER_ID, KC_LauncherContents);
         opt.title           = "Projects";
-        opt.colors          = EGUI_ThemeColor_Green;
+        opt.colors          = KC_LOOK_WINDOWS;
         opt.focused_face    = true;
         float width = fminf(860, (float)GetScreenWidth() - 40), height = fminf(620, (float)GetScreenHeight() - 120);
         opt.shape           = (Rectangle){ ((float)GetScreenWidth() - width) / 2, 70, width, height };
@@ -115,143 +95,67 @@ void KC_DeskOpenLauncher(bool show)
 }
 
 // > DOCKING
-void KC_DeskBeforeWindows(void)
+// The workspace's layout: the slots sized as it says, each window docked in
+// its slot or floating in its shape
+void KC_DeskApplyLayout(void)
 {
-    Rectangle slots[EKC_Win_Count];
-    bool docked[EKC_Win_Count];
-    APP.limits = KC_DeskLimits();
-    KC_DeskCurrentSlots(slots, docked);
+    float left  = Clamp(APP.workspace.explorer_width, 0.1f, 0.7f);
+    float down  = Clamp(APP.workspace.terminal_height, 0.1f, 0.85f);
+    GUI_SetDockLayout(EGUI_DockLayout_LeftMain);
+    Rectangle *rects = GUI_CTX.state->dock_rects;
+    rects[EKC_Win_Explorer] = (Rectangle){ 0, 0, left, 1 };
+    rects[EKC_Win_Editor]   = (Rectangle){ left, 0, 1 - left, 1 - down };
+    rects[EKC_Win_Terminal] = (Rectangle){ left, 1 - down, 1 - left, down };
     for (int i = 0; i < EKC_Win_Count; i++) {
-        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
-        if (window != NULL && docked[i] && !window->maximized) window->shape = slots[i];
-    }
-}
-
-static void KC_DeskTrackWindows(void)
-{
-    Rectangle slots[EKC_Win_Count];
-    bool docked[EKC_Win_Count];
-    KC_DeskCurrentSlots(slots, docked);
-    EGUI_WindowAction action = GUI_CTX.temp->window_current_action;
-    GUI_Window *front   = GUI_CountWindows() > 0 ? GUI_GetWindowByZindex(0) : NULL;
-    Vector2 mouse       = GUI_CTX.temp->cursor_current;
-
-    for (int i = 0; i < EKC_Win_Count; i++) {
-        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
+        GUI_Window *window      = GUI_GetWindow(KC_WIN_ID(i));
         KC_Placement *placement = &APP.workspace.windows[i];
-        if (window == NULL || window->minimized) continue;
-        bool held = window == front;
-        if (docked[i] && held && action == EGUI_WindowAction_Moving && !window->maximized) {
-            if (!KC_MovePending) { KC_MovePending = true; KC_MoveStart = mouse; }
-            Vector2 moved = Vector2Subtract(mouse, KC_MoveStart);
-            if (Vector2Length(moved) > KC_UNDOCK_PX) {
-                // Undocked: a floating window, a bit smaller, under the mouse
-                placement->docked   = false;
-                window->shape       = (Rectangle){ slots[i].x + moved.x, slots[i].y + moved.y,
-                                                   fminf(slots[i].width, APP.limits.width * 0.6f), fminf(slots[i].height, APP.limits.height * 0.7f) };
-                if (window->shape.x + 40 > mouse.x) window->shape.x = mouse.x - 40;
-                KC_MovePending      = false;
-                APP.moving_window   = window->id;
-            } else {
-                window->shape = slots[i];
-            }
-        }
-        if (docked[i] && held && action == EGUI_WindowAction_Resizing) {
-            // Resizing a docked window moves the splits
-            if (i == EKC_Win_Explorer) APP.workspace.explorer_width = window->shape.width / APP.limits.width;
-            if (i == EKC_Win_Editor && docked[EKC_Win_Terminal]) {
-                float column = slots[EKC_Win_Editor].height + slots[EKC_Win_Terminal].height + KC_GAP;
-                APP.workspace.terminal_height = 1 - (window->shape.height + KC_GAP) / column;
-            }
-            if (i == EKC_Win_Editor && docked[EKC_Win_Explorer])
-                APP.workspace.explorer_width = (APP.limits.width - window->shape.width - KC_GAP) / APP.limits.width;
-            APP.workspace.explorer_width  = Clamp(APP.workspace.explorer_width, 0.1f, 0.7f);
-            APP.workspace.terminal_height = Clamp(APP.workspace.terminal_height, 0.1f, 0.85f);
-        }
-        if (!placement->docked) {
-            if (held && action == EGUI_WindowAction_Moving) APP.moving_window = window->id;
-            placement->x        = window->shape.x;
-            placement->y        = window->shape.y;
-            placement->width    = window->shape.width;
-            placement->height   = window->shape.height;
-        }
-    }
-    if (action != EGUI_WindowAction_Moving) {
-        KC_MovePending = false;
-        if (APP.moving_window != 0) {
-            EKC_Win win = (EKC_Win)(APP.moving_window - 1);
-            if (CheckCollisionPointRec(mouse, KC_DeskDropBox(win)) && !KC_ShiftDown()) {
-                APP.workspace.windows[win].docked = true;
-                KC_AppStatus(false, "Docked %s", KC_WIN_TITLES[win]);
-            }
-            APP.moving_window = 0;
-        }
+        if (window == NULL) continue;
+        Rectangle shape = { placement->x, placement->y, placement->width, placement->height };
+        if (window->docked) window->float_shape = shape;
+        else                window->shape = shape;
+        if (placement->docked)      GUI_DockWindow(window->id, placement->slot);
+        else if (window->docked)    GUI_UndockWindow(window->id);
     }
 }
 
-static void KC_DeskDropTarget(void)
+// Every main window shown and docked in its own slot, the slots' sizes kept
+void KC_DeskDockAll(void)
 {
-    if (APP.moving_window == 0) return;
-    EKC_Win win = (EKC_Win)(APP.moving_window - 1);
-    Rectangle box = KC_DeskDropBox(win);
-    bool over = CheckCollisionPointRec(GUI_CTX.temp->cursor_current, box) && !KC_ShiftDown();
-    GUI_ThemeColors colors = GUI_GetThemeColors(EGUI_ThemeColor_Green);
-    DrawRectangleRec(box, ColorAlpha(colors.bg_color_2, over ? 0.9f : 0.45f));
-    GUI_DrawBorders(box, colors.bg_color_3, colors.bg_color_0, 2, false);
-    const char *label = over ? "Release to dock" : TextFormat("Dock %s", KC_WIN_TITLES[win]);
-    Vector2 size = GUI_MeasureAdjustedText(label, GUI_GetFont());
-    GUI_DrawAdjustedTextEx(label, (Vector2){ box.x + (box.width - size.x) / 2, GUI_TextCenterY(box, GUI_GetFont()) },
-        colors.tx_color_0, 1, GUI_GetFont());
+    for (int i = 0; i < EKC_Win_Count; i++) {
+        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
+        if (window == NULL) KC_DeskOpenWindow(i);
+        else {
+            if (window->maximized) GUI_UnmaximizeWindow(window->id);
+            GUI_RestoreWindow(window->id);
+        }
+    }
+    for (int i = 0; i < EKC_Win_Count; i++) {
+        if (GUI_GetDockedWindow(i) != KC_WIN_ID(i)) GUI_UndockWindow(GUI_GetDockedWindow(i));
+        GUI_DockWindow(KC_WIN_ID(i), i);
+    }
+    KC_AppStatus(false, "All windows docked");
 }
 
-static bool KC_DeskMouseOverWindow(Vector2 mouse)
+// The windows as the user left them, into the workspace
+void KC_DeskCapture(void)
 {
-    for (int z = 0; z < GUI_CountWindows(); z++) {
-        GUI_Window *window = GUI_GetWindowByZindex(z);
-        if (window != NULL && !window->minimized && CheckCollisionPointRec(mouse, window->shape)) return true;
+    const Rectangle *rects = GUI_CTX.state->dock_rects;
+    if (GUI_CTX.state->dock_layout == EGUI_DockLayout_LeftMain) {
+        APP.workspace.explorer_width    = rects[EKC_Win_Explorer].width;
+        APP.workspace.terminal_height   = rects[EKC_Win_Terminal].height;
     }
-    return false;
-}
-
-// The gaps between docked windows move the splits
-static void KC_DeskSplitters(void)
-{
-    Rectangle slots[EKC_Win_Count];
-    bool docked[EKC_Win_Count];
-    KC_DeskCurrentSlots(slots, docked);
-    Vector2 mouse = GUI_CTX.temp->cursor_current;
-    bool right_docked = docked[EKC_Win_Editor] || docked[EKC_Win_Terminal];
-    Rectangle split_x = { slots[EKC_Win_Explorer].x + slots[EKC_Win_Explorer].width - 2, APP.limits.y, KC_GAP + 4, APP.limits.height };
-    Rectangle split_y = { slots[EKC_Win_Editor].x, slots[EKC_Win_Editor].y + slots[EKC_Win_Editor].height - 2,
-                          slots[EKC_Win_Editor].width, KC_GAP + 4 };
-    bool has_x = docked[EKC_Win_Explorer] && right_docked;
-    bool has_y = docked[EKC_Win_Editor] && docked[EKC_Win_Terminal];
-    bool free_mouse = GUI_CTX.temp->window_current_action == EGUI_WindowAction_None && !KC_DeskMouseOverWindow(mouse);
-    bool over_x = has_x && free_mouse && CheckCollisionPointRec(mouse, split_x);
-    bool over_y = has_y && free_mouse && CheckCollisionPointRec(mouse, split_y);
-
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && (over_x || over_y)) APP.drag = over_x ? EKC_Drag_SplitX : EKC_Drag_SplitY;
-    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) && (APP.drag == EKC_Drag_SplitX || APP.drag == EKC_Drag_SplitY)) APP.drag = EKC_Drag_None;
-    if (APP.drag == EKC_Drag_SplitX)
-        APP.workspace.explorer_width = Clamp((mouse.x - APP.limits.x) / APP.limits.width, 0.1f, 0.7f);
-    if (APP.drag == EKC_Drag_SplitY) {
-        float top = slots[EKC_Win_Editor].y, column = slots[EKC_Win_Editor].height + slots[EKC_Win_Terminal].height + KC_GAP;
-        APP.workspace.terminal_height = Clamp(1 - (mouse.y - top) / column, 0.1f, 0.85f);
+    for (int i = 0; i < EKC_Win_Count; i++) {
+        GUI_Window *window      = GUI_GetWindow(KC_WIN_ID(i));
+        KC_Placement *placement = &APP.workspace.windows[i];
+        if (window == NULL) continue;
+        Rectangle shape = window->docked ? window->float_shape : window->maximized ? window->restore_shape : window->shape;
+        placement->docked   = window->docked;
+        placement->slot     = window->docked ? window->dock_slot : placement->slot;
+        placement->x        = shape.x;
+        placement->y        = shape.y;
+        placement->width    = shape.width;
+        placement->height   = shape.height;
     }
-    if (over_x || over_y || APP.drag == EKC_Drag_SplitX || APP.drag == EKC_Drag_SplitY) {
-        GUI_CTX.temp->cursor            = EGUI_Cursor_Resize;
-        GUI_CTX.temp->cursor_over_gui   = true;
-        Color grip = GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3;
-        if (has_x) DrawRectangleRec((Rectangle){ split_x.x + 2, split_x.y, KC_GAP, split_x.height }, grip);
-        if (has_y) DrawRectangleRec((Rectangle){ split_y.x, split_y.y + 2, split_y.width, KC_GAP }, grip);
-    }
-}
-
-void KC_DeskAfterWindows(void)
-{
-    KC_DeskTrackWindows();
-    KC_DeskSplitters();
-    KC_DeskDropTarget();
 }
 // < DOCKING
 
@@ -262,20 +166,6 @@ static void KC_DeskToggleWindow(EKC_Win win)
     if (window == NULL)             KC_DeskOpenWindow(win);
     else if (window->minimized)     GUI_RestoreWindow(window->id);
     else                            GUI_MinimizeWindow(window->id);
-}
-
-static void KC_DeskDockAll(void)
-{
-    for (int i = 0; i < EKC_Win_Count; i++) {
-        APP.workspace.windows[i].docked = true;
-        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
-        if (window == NULL) KC_DeskOpenWindow(i);
-        else {
-            if (window->maximized) GUI_UnmaximizeWindow(window->id);
-            GUI_RestoreWindow(window->id);
-        }
-    }
-    KC_AppStatus(false, "All windows docked");
 }
 
 static void KC_DeskSetScale(int scale)
@@ -318,20 +208,21 @@ void KC_DeskBars(void)
 {
     bool project = APP.project_open;
     GUI_ResetStyleDefaults();
+    GUI_SetThemeColors(KC_LOOK_NAV);
     GUI_GridReset((Rectangle){ 2, 2, (float)GetScreenWidth() - 4, KC_TOP_H - 4 });
     GUI_GridForCols(16, KC_TOP_H - 4);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Projects", NULL)) KC_DeskOpenLauncher(true);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), "Projects", NULL)) KC_DeskOpenLauncher(true);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save", NULL)) KC_AppSaveDoc(APP.doc_selected);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save all", NULL)) KC_AppSaveAll();
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Build F7", NULL) && project) KC_AppRunCommand(EKC_Cmd_Build);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Run F5", NULL) && project) KC_AppRunCommand(EKC_Cmd_Run);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Test F6", NULL) && project) KC_AppRunCommand(EKC_Cmd_Test);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Stop", NULL)) KC_AppStop();
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Build F7", NULL) && project) KC_AppRunCommand(EKC_Cmd_Build);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Run F5", NULL) && project) KC_AppRunCommand(EKC_Cmd_Run);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosGreen), "Test F6", NULL) && project) KC_AppRunCommand(EKC_Cmd_Test);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), "Stop", NULL)) KC_AppStop();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Commands", NULL)) KC_DeskCommandsFile();
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Shell", NULL)) KC_AppNewTerminal("shell", NULL);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Claude", NULL)) KC_TerminalStartClaude(NULL);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosPurple), "Claude", NULL)) KC_TerminalStartClaude(NULL);
     for (int i = 0; i < EKC_Win_Count; i++) {
-        EGUI_ThemeColor color = KC_DeskVisible(i) ? EGUI_ThemeColor_Gray : EGUI_ThemeColor_Red;
+        EGUI_ThemeColor color = KC_DeskVisible(i) ? KC_LOOK_NAV : EGUI_ThemeColor_KairosRed;
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), color), KC_WIN_TITLES[i], NULL)) KC_DeskToggleWindow(i);
     }
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Dock all", NULL)) KC_DeskDockAll();
@@ -341,13 +232,13 @@ void KC_DeskBars(void)
     // Status: the last message, the last command, memory
     GUI_GridReset((Rectangle){ 2, (float)GetScreenHeight() - KC_BOTTOM_H + 2, (float)GetScreenWidth() - 4, KC_BOTTOM_H - 4 });
     GUI_GridForCols(8, KC_BOTTOM_H - 4);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(5), APP.status_error ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Gray), APP.status);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(5), APP.status_error ? EGUI_ThemeColor_KairosRed : KC_LOOK_NAV), APP.status);
     if (APP.command_active) {
         int slot = APP.command_term[APP.last_command];
         bool running = slot >= 0 && APP.terms[slot].running;
         int status = slot >= 0 ? APP.terms[slot].exit_status : -1;
         const char *name = KC_CommandName(APP.last_command);
-        EGUI_ThemeColor color = running ? EGUI_ThemeColor_Abstractica : status == 0 ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Red;
+        EGUI_ThemeColor color = running ? EGUI_ThemeColor_KairosSky : status == 0 ? EGUI_ThemeColor_KairosGreen : EGUI_ThemeColor_KairosRed;
         const char *text = running ? TextFormat("%s: running %.0f s", name, GetTime() - APP.command_started)
                          : status == 0 ? TextFormat("%s: OK", name) : TextFormat("%s: exit %d", name, status);
         GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), color), text);
@@ -381,12 +272,12 @@ void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
         KC_DeskShortcuts();
-        KC_DeskBeforeWindows();
+        APP.limits = KC_DeskLimits();
         BeginTextureMode(state->buffer);
-            ClearBackground(GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_0);
+            ClearBackground(GUI_GetThemeColors(KC_LOOK_NAV).bg_color_3);
             GUI_BeginDraw(EGUI_Cursor_Default);
                 GUI_UpdateAndDrawWindows(APP.limits);
-                KC_DeskAfterWindows();
+                KC_DeskCapture();
                 KC_DeskBars();
             GUI_EndDraw();
         EndTextureMode();

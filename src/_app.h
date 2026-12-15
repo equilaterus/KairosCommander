@@ -49,8 +49,6 @@ typedef enum {
     EKC_Drag_Text,
     EKC_Drag_VBar,
     EKC_Drag_HBar,
-    EKC_Drag_SplitX,
-    EKC_Drag_SplitY,
 } EKC_Drag;
 
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
@@ -129,7 +127,6 @@ typedef struct {
     // Layout
     EKC_Drag        drag;
     float           drag_offset;
-    int             moving_window;                  // Floating main window being moved (id), 0 if none
     Rectangle       limits;
     // Where the tree, the editor text and the terminal screen were drawn
     Rectangle       shape_tree, shape_text, shape_screen;
@@ -168,6 +165,7 @@ void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
+void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
 
@@ -558,13 +556,8 @@ bool KC_AppOpenProject(const char *path)
     APP.project_open = true;
     KC_WorkspaceLoad(directory, &APP.workspace);
     KC_CommandsLoad(directory, &APP.commands);
-    // Floating windows go back where they were (docked ones follow their slot)
-    for (int i = 0; i < EKC_Win_Count; i++) {
-        GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
-        KC_Placement *placement = &APP.workspace.windows[i];
-        if (window != NULL && !placement->docked)
-            window->shape = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
-    }
+    // The windows go back where they were, docked or floating
+    KC_DeskApplyLayout();
     for (int i = 0; i < APP.workspace.expanded_count; i++)
         if (KC_PathInside(directory, APP.workspace.expanded[i]))
             KC_ExplorerToggle(&APP.explorer, APP.workspace.expanded[i]);

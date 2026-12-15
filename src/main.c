@@ -93,6 +93,7 @@ int main(int argc, char **argv)
     }
     KC_GUI_STATE = GUI_MakeStateDefault(screen_max);
     KC_GUI_SETUP = GUI_LoadSetupDefault();
+    KC_DeskSetupLook(&KC_GUI_SETUP);
     KC_GUI_TEMP  = GUI_MakeTempDefault();
     GUI_SetContext(&KC_GUI_STATE, &KC_GUI_SETUP, &KC_GUI_TEMP);
     if (!KC_MonoLoad(&APP.mono, APP.settings.font_scale)) {
@@ -105,6 +106,7 @@ int main(int argc, char **argv)
 
     KC_DeskOpenLauncher(false);
     for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
+    KC_DeskApplyLayout();
     bool opened = false;
     if (argc > 1)                           opened = KC_AppOpenProject(argv[1]);
     else if (APP.history.last[0] != '\0')   opened = KC_AppOpenProject(APP.history.last);

@@ -55,7 +55,9 @@ static void TestWorkspace(void)
     workspace.file_lines[1] = 42;
     workspace.selected = 1;
     workspace.explorer_width = 0.3f;
-    workspace.windows[EKC_Win_Terminal] = (KC_Placement){ false, 10, 20, 700, 300 };
+    workspace.windows[EKC_Win_Terminal] = (KC_Placement){ false, 10, 20, 700, 300, EKC_Win_Terminal };
+    workspace.windows[EKC_Win_Explorer].slot = EKC_Win_Editor;     // Swapped
+    workspace.windows[EKC_Win_Editor].slot   = EKC_Win_Explorer;
     workspace.expanded_count = 1;
     snprintf(workspace.expanded[0], KC_PATH_MAX, "%s/src", project);
     CHECK(KC_WorkspaceSave(project, &workspace));
@@ -65,6 +67,7 @@ static void TestWorkspace(void)
     CHECK(loaded.explorer_width > 0.29f && loaded.explorer_width < 0.31f);
     CHECK(!loaded.windows[EKC_Win_Terminal].docked && loaded.windows[EKC_Win_Terminal].width == 700);
     CHECK(loaded.windows[EKC_Win_Editor].docked);
+    CHECK(loaded.windows[EKC_Win_Explorer].slot == EKC_Win_Editor && loaded.windows[EKC_Win_Editor].slot == EKC_Win_Explorer);
     CHECK(loaded.expanded_count == 1);
     // Another project starts from the defaults
     KC_WorkspaceLoad("/elsewhere", &loaded);

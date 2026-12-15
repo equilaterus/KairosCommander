@@ -49,10 +49,11 @@ typedef struct {
     bool            from_file;                  // Read from .kairos-commander.ini, not guessed
 } KC_Commands;
 
-// A window of the IDE: docked in its slot, or floating where the user left it
+// A window of the IDE: docked in a slot, or floating where the user left it
 typedef struct {
     bool            docked;
     float           x, y, width, height;        // Floating shape, in pixels
+    int             slot;                       // Its slot when docked (EKC_Win: its own)
 } KC_Placement;
 
 typedef enum {
@@ -67,7 +68,10 @@ typedef struct {
     int             file_lines[KC_MAX_OPEN_FILES];      // Cursor line of each file
     int             file_count;
     int             selected;
-    float           explorer_width;             // Fraction of the screen
+    // The dock slots, as fractions of the area under the toolbar: the left
+    // column's width and the bottom right slot's height (the explorer's and
+    // the terminal's unless they were swapped)
+    float           explorer_width;
     float           terminal_height;
     KC_Placement    windows[EKC_Win_Count];
     char            expanded[64][KC_PATH_MAX];  // Explorer directories left open
@@ -303,7 +307,7 @@ void KC_WorkspaceDefault(KC_Workspace *workspace)
     workspace->explorer_width   = 0.22f;
     workspace->terminal_height  = 0.36f;
     for (int i = 0; i < EKC_Win_Count; i++)
-        workspace->windows[i] = (KC_Placement){ true, 80.0f + 40 * i, 80.0f + 40 * i, 640, 420 };
+        workspace->windows[i] = (KC_Placement){ true, 80.0f + 40 * i, 80.0f + 40 * i, 640, 420, i };
 }
 
 static void KC_WorkspaceEntry(const char *section, const char *key, const char *value, void *user)
@@ -337,6 +341,7 @@ static void KC_WorkspaceEntry(const char *section, const char *key, const char *
             if (strcmp(key, "y") == 0)      window->y = strtof(value, NULL);
             if (strcmp(key, "width") == 0)  window->width = strtof(value, NULL);
             if (strcmp(key, "height") == 0) window->height = strtof(value, NULL);
+            if (strcmp(key, "slot") == 0 && atoi(value) >= 0 && atoi(value) < EKC_Win_Count) window->slot = atoi(value);
         }
     }
 }
@@ -368,8 +373,8 @@ bool KC_WorkspaceSave(const char *project, const KC_Workspace *workspace)
         workspace->explorer_width, workspace->terminal_height);
     for (int i = 0; i < EKC_Win_Count; i++) {
         const KC_Placement *window = &workspace->windows[i];
-        KC_TextAdd(&out, "\n[window.%s]\ndocked = %d\nx = %.0f\ny = %.0f\nwidth = %.0f\nheight = %.0f\n",
-            KC_WIN_NAMES[i], window->docked, window->x, window->y, window->width, window->height);
+        KC_TextAdd(&out, "\n[window.%s]\ndocked = %d\nslot = %d\nx = %.0f\ny = %.0f\nwidth = %.0f\nheight = %.0f\n",
+            KC_WIN_NAMES[i], window->docked, window->slot, window->x, window->y, window->width, window->height);
     }
     KC_TextAdd(&out, "\n[explorer]\n");
     for (int i = 0; i < workspace->expanded_count; i++)

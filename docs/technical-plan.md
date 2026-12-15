@@ -6,17 +6,27 @@ Kairos Commander, December 2026. ImKairos pinned at `b03d627`.
 
 ImKairos provides overlapping windows (move, resize, minimize, maximize, z-order),
 the grid, buttons, text inputs, tabs, overlays and a focus model, all immediate
-mode, drawn into one render texture. It has no docking, no code editor and no
-terminal (backlog items), so the IDE adds them on top of its public API and its
-focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
+mode, drawn into one render texture, and docking (`_dock.h`): slot layouts,
+drag-and-drop onto a slot's target, swaps, and edges between slots that resize
+them. Its code editor is a multiline input with a highlighter callback and no
+terminal exists (backlog items), so the IDE adds them on top of its public API
+and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 
-- **Docking** (`_ui_desk.h`): the three main windows are put in computed slots
-  every frame; dragging a title undocks, a drop box redocks, the gaps are
-  splitters. Layout is a fraction of the screen, saved per project.
+- **Docking** (`_ui_desk.h`): ImKairos's, with the three-slot `LeftMain`
+  layout whose `dock_rects` are set from the workspace (left column, right one
+  split in two). Each window's slot, floating shape and the slots' sizes are
+  saved per project. Not in ImKairos yet: custom layouts (task 07-D: the IDE
+  sets the rects of a built-in one), saving layouts (07-G: the IDE's workspace
+  does it), docked windows behind floating ones (07-E), tabs of windows in one
+  slot (07-F), Dock/Undock in the window menu (07-C); a hidden window leaves
+  its slot empty.
 - **Editor** (`_document.h`, `_syntax.h`, `_ui_editor.h`): one UTF-8 buffer with a
   line index, operation-based undo (typing grouped by second), a per-line
   highlighter with the state carried between lines. Tree-sitter is not needed for
   six languages: it would add a library and a generated grammar per language.
+- **Look**: as ImKairos's smoke demo: ShareTech for the chrome, Gray windows,
+  KairosEditor bars, editor and terminal; the highlighter's classes and colors
+  follow its C highlighter (`examples/highlight_c.h`).
 - **Text** (`_ui_text.h`): Unifont, ImKairos's own font, loaded with about 4,000
   glyphs (box drawing, blocks, braille, dingbats) and drawn in cells at whole
   scales, with a codepoint index instead of raylib's linear glyph search.

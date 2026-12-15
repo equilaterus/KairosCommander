@@ -34,6 +34,9 @@ typedef enum {
     EKC_Syn_Punct,
     EKC_Syn_Heading,        // Markdown heading, INI section
     EKC_Syn_Key,            // JSON / INI key, shell variable
+    EKC_Syn_Function,       // C: a name followed by (
+    EKC_Syn_Name,           // C: a type by its name (Capitalized, or ending in _t)
+    EKC_Syn_Operator,       // C: = + - * < > ! & | ...
     EKC_Syn_Count
 } EKC_Syntax;
 
@@ -112,6 +115,8 @@ static int KC_SynC(bool cpp, const char *line, size_t length, int state, uint8_t
     size_t first = 0;
     while (first < length && isspace((unsigned char)line[first])) first++;
     bool preproc = state == KC_SYN_NORMAL && first < length && line[first] == '#';
+    bool include = false;
+    i = preproc ? first : 0;
     while (i < length) {
         if (state == KC_SYN_IN_COMMENT) {
             size_t start = i;
@@ -133,37 +138,43 @@ static int KC_SynC(bool cpp, const char *line, size_t length, int state, uint8_t
             continue;
         }
         if (preproc) {
-            // The directive and its arguments, up to a comment
-            while (i < length && !(line[i] == '/' && i + 1 < length && (line[i + 1] == '/' || line[i + 1] == '*'))) {
-                if (line[i] == '"' || line[i] == '<') {
-                    size_t end = line[i] == '"' ? KC_SynStringEnd(line, length, i) : i;
-                    if (line[i] == '<') { while (end < length && line[end] != '>') end++; if (end < length) end++; }
-                    KC_SynSet(classes, i, end, EKC_Syn_String);
-                    i = end;
-                } else {
-                    KC_SynSet(classes, i, i + 1, EKC_Syn_Preproc);
-                    i++;
-                }
-            }
+            // The # and its word; after #include, <file> is a string
+            i++;
+            while (i < length && (line[i] == ' ' || line[i] == '\t')) i++;
+            while (i < length && KC_SynIdent(line[i])) i++;
+            include = i - start > 7 && strncmp(line + i - 7, "include", 7) == 0;
+            KC_SynSet(classes, start, i, EKC_Syn_Preproc);
+            preproc = false;
             continue;
         }
-        if (c == '"' || c == '\'') {
-            i = KC_SynStringEnd(line, length, i);
+        if (c == '"' || c == '\'' || (include && c == '<')) {
+            if (c == '<') { while (i < length && line[i] != '>') i++; if (i < length) i++; }
+            else i = KC_SynStringEnd(line, length, i);
             KC_SynSet(classes, start, i, EKC_Syn_String);
         } else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < length && isdigit((unsigned char)line[i + 1]))) {
             i = KC_SynNumberEnd(line, length, i);
             KC_SynSet(classes, start, i, EKC_Syn_Number);
         } else if (KC_SynIdentStart(c)) {
             while (i < length && KC_SynIdent(line[i])) i++;
-            size_t n = i - start;
+            size_t n = i - start, next = i;
+            while (next < length && (line[next] == ' ' || line[next] == '\t')) next++;
+            bool caps = n > 1;
+            for (size_t k = start; k < i && caps; k++) caps = !islower((unsigned char)line[k]);
             EKC_Syntax syntax = EKC_Syn_Text;
             if (KC_SynIn(KC_SYN_C_KEYWORDS, line + start, n) || (cpp && KC_SynIn(KC_SYN_CPP_KEYWORDS, line + start, n)))
                 syntax = EKC_Syn_Keyword;
-            else if (KC_SynIn(KC_SYN_C_TYPES, line + start, n) || (n > 2 && line[i - 2] == '_' && line[i - 1] == 't'))
+            else if (KC_SynIn(KC_SYN_C_TYPES, line + start, n))
                 syntax = EKC_Syn_Type;
+            else if (next < length && line[next] == '(')
+                syntax = EKC_Syn_Function;
+            else if (caps)
+                syntax = EKC_Syn_Keyword;   // A macro
+            else if (isupper((unsigned char)c) || (n > 2 && line[i - 2] == '_' && line[i - 1] == 't'))
+                syntax = EKC_Syn_Name;
             KC_SynSet(classes, start, i, syntax);
         } else {
-            KC_SynSet(classes, i, i + 1, ispunct((unsigned char)c) ? EKC_Syn_Punct : EKC_Syn_Text);
+            EKC_Syntax syntax = c != 0 && strchr("(){}[];,", c) ? EKC_Syn_Punct : ispunct((unsigned char)c) ? EKC_Syn_Operator : EKC_Syn_Text;
+            KC_SynSet(classes, i, i + 1, syntax);
             i++;
         }
     }

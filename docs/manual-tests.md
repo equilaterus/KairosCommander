@@ -32,7 +32,9 @@ Validated (headless, no microphone): items 1 and 5 start and quit; voice pending
 
 ## Desktop
 
-1. Drag each window out by its title, put it back on its drop box; drag the gaps.
+1. Drag each window out by its title, drop it on another place's target (they
+   swap), then on its own; drag the edges between docked windows; restart and
+   check the layout came back.
 2. Close the IDE with windows floating and files open, start it again: same layout,
    same files, same cursor lines.
 3. Text - / Text + on a high-resolution screen: text stays sharp.

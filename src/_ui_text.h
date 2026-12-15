@@ -13,33 +13,37 @@
 #define KC_MONO_SIZE    16
 
 // > PALETTE
-// A dark Borland-at-night scheme for text areas; window chrome comes from the
-// ImKairos theme
-#define KC_COLOR_BG         (Color){  13,  22,  38, 255 }
-#define KC_COLOR_GUTTER     (Color){   9,  15,  27, 255 }
-#define KC_COLOR_LINE       (Color){  22,  36,  58, 255 }
-#define KC_COLOR_SELECT     (Color){  38,  79, 120, 255 }
-#define KC_COLOR_MATCH      (Color){  90,  74,  20, 255 }
-#define KC_COLOR_NUMBER     (Color){  74,  92, 112, 255 }
-#define KC_COLOR_NUMBER_ON  (Color){ 190, 200, 210, 255 }
-#define KC_COLOR_CARET      (Color){ 255, 215,  95, 255 }
-#define KC_COLOR_TERM_BG    (Color){  10,  12,  16, 255 }
-#define KC_COLOR_TERM_FG    (Color){ 200, 204, 208, 255 }
-#define KC_COLOR_SCROLL     (Color){  30,  44,  66, 255 }
-#define KC_COLOR_THUMB      (Color){  84, 104, 132, 255 }
-#define KC_COLOR_DIR        (Color){ 255, 215,  95, 255 }
+// Text areas in the colors of ImKairos's KairosEditor theme (a flat charcoal
+// code editor) and its C highlighter (examples/highlight_c.h); window chrome
+// comes from the ImKairos theme
+#define KC_COLOR_BG         (Color){  30,  30,  32, 255 }
+#define KC_COLOR_GUTTER     (Color){  26,  26,  28, 255 }
+#define KC_COLOR_LINE       (Color){  42,  42,  46, 255 }
+#define KC_COLOR_SELECT     (Color){  28,  84, 140, 255 }
+#define KC_COLOR_MATCH      (Color){  92,  74,  30, 255 }
+#define KC_COLOR_NUMBER     (Color){ 110, 112, 118, 255 }
+#define KC_COLOR_NUMBER_ON  (Color){ 212, 212, 212, 255 }
+#define KC_COLOR_CARET      (Color){ 226, 222, 200, 255 }
+#define KC_COLOR_TERM_BG    (Color){  22,  22,  24, 255 }
+#define KC_COLOR_TERM_FG    (Color){ 212, 212, 212, 255 }
+#define KC_COLOR_SCROLL     (Color){  50,  51,  56, 255 }
+#define KC_COLOR_THUMB      (Color){ 100, 102, 110, 255 }
+#define KC_COLOR_DIR        (Color){ 222, 132,  82, 255 }
 
 static const Color KC_SYNTAX_COLORS[EKC_Syn_Count] = {
-    [EKC_Syn_Text]      = { 200, 208, 216, 255 },
-    [EKC_Syn_Keyword]   = { 255, 215,  95, 255 },
-    [EKC_Syn_Type]      = {  95, 215, 255, 255 },
-    [EKC_Syn_String]    = { 135, 215, 135, 255 },
-    [EKC_Syn_Number]    = { 255, 135,  95, 255 },
-    [EKC_Syn_Comment]   = { 108, 122, 137, 255 },
-    [EKC_Syn_Preproc]   = { 215, 135, 255, 255 },
-    [EKC_Syn_Punct]     = { 160, 176, 192, 255 },
-    [EKC_Syn_Heading]   = { 255, 215,  95, 255 },
-    [EKC_Syn_Key]       = {  95, 215, 255, 255 },
+    [EKC_Syn_Text]      = { 212, 212, 212, 255 },
+    [EKC_Syn_Keyword]   = {  86, 156, 214, 255 },   // Blue: keywords, macros
+    [EKC_Syn_Type]      = {  86, 156, 214, 255 },   // int, void... as keywords
+    [EKC_Syn_String]    = { 222, 132,  82, 255 },   // Orange: strings, directives, types
+    [EKC_Syn_Number]    = { 181, 206, 168, 255 },   // Light green
+    [EKC_Syn_Comment]   = { 110, 150,  90, 255 },   // Green
+    [EKC_Syn_Preproc]   = { 222, 132,  82, 255 },
+    [EKC_Syn_Punct]     = { 222, 132,  82, 255 },   // Brackets and separators
+    [EKC_Syn_Heading]   = {  86, 156, 214, 255 },
+    [EKC_Syn_Key]       = { 156, 220, 254, 255 },
+    [EKC_Syn_Function]  = { 226, 222, 200, 255 },   // Cream
+    [EKC_Syn_Name]      = { 222, 132,  82, 255 },
+    [EKC_Syn_Operator]  = {  86, 156, 214, 255 },
 };
 
 // > INDEX

@@ -81,7 +81,7 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
     else if (strcmp(command, "float") == 0) {
         for (int i = 0; i < EKC_Win_Count; i++)
-            if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) APP.workspace.windows[i].docked = false;
+            if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) GUI_UndockWindow(KC_WIN_ID(i));
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
 }
