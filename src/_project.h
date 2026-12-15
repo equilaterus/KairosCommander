@@ -86,6 +86,10 @@ typedef struct {
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
+    // The views
+    float           ship_speed;                 // How fast the ships drift: 1 the default, 0 still
+    int             cockpit_art;                // A cockpit's first view: 0 auto (the art when big enough), 1 art, 2 compact
+    bool            whole_scale;                // The art only at whole factors (pixel-exact, with borders)
 } KC_Settings;
 
 // > INDEX
@@ -422,18 +426,25 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         snprintf(settings->music, sizeof(settings->music), "%s", value);
     } else if (strcmp(section, "sound") == 0 && strcmp(key, "volume") == 0) {
         settings->music_volume = strtof(value, NULL);
+    } else if (strcmp(section, "space") == 0) {
+        if (strcmp(key, "ship_speed") == 0)     settings->ship_speed = strtof(value, NULL);
+        if (strcmp(key, "whole_scale") == 0)    settings->whole_scale = atoi(value) != 0;
+        if (strcmp(key, "cockpit_art") == 0)
+            settings->cockpit_art = strcmp(value, "art") == 0 ? 1 : strcmp(value, "compact") == 0 ? 2 : 0;
     }
 }
 
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
+                               .ship_speed = 1 };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
     if (settings->font_scale < 1 || settings->font_scale > 4) settings->font_scale = 1;
     if (!(settings->music_volume >= 0 && settings->music_volume <= 1)) settings->music_volume = 0.5f;
+    if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
 }
 
 bool KC_SettingsSave(const KC_Settings *settings)
@@ -446,10 +457,17 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
         "[text]\nscale = %d\nfont = %s\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
-        "# of assets/music. volume from 0 (silence) to 1\n"
-        "[sound]\nmusic = %s\nvolume = %.2f\n",
+        "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
+        "[sound]\nmusic = %s\nvolume = %.2f\n\n"
+        "# ship_speed: how fast the ships drift (1 default, 0 still, 4 four times faster)\n"
+        "# cockpit_art: how a cockpit opens: auto (its art when the window is big enough,\n"
+        "# ImKairos controls only when it is not), art or compact; its View button changes it\n"
+        "# whole_scale: 1 draws the art only at whole factors (pixel-exact, with borders)\n"
+        "[space]\nship_speed = %.2f\ncockpit_art = %s\nwhole_scale = %d\n",
         settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
-        settings->pixel_font ? "pixel" : "unifont", settings->music, settings->music_volume);
+        settings->pixel_font ? "pixel" : "unifont", settings->music, settings->music_volume,
+        settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
+        settings->whole_scale);
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS

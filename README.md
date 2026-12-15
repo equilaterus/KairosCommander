@@ -35,17 +35,20 @@ Kairos Commander looks like a 1993 PC space simulator, and has two views.
   `1`-`9`) opens its cockpit. Sessions are kept: a dormant ship resumes its own
   Claude Code conversation (`claude --resume <id>`) when you enter it.
 - **Cockpit**: an ImKairos window per ship, over the space background: open
-  as many as you like (they tile side by side), or maximize one for the full
-  cockpit. The cockpit art scales to the window; over its monitors, ImKairos
-  controls show the ship's tasks and progress, what it is doing, the
-  conversation, pending authorizations (**Allow** / **Deny**) and the
-  instruction field (Enter or **Send** sends it to Claude Code), the worktree
-  (branch, changed files, lines added and deleted) and the systems (build, test,
-  run, running processes, the run's output). The buttons act on that ship's
-  worktree: **BUILD**, **RUN**, **TEST**, **STOP**, **CODE** (Project and Editor
-  windows), **DIFF** (`git diff HEAD`), **TERMINAL** (Claude Code's own screen and
-  the shells). The cockpit in front is the selected ship: the IDE windows show
-  its worktree. **BACK** or Escape put the cockpit away; every session keeps
+  as many as you like (they tile side by side), dock them, or maximize one.
+  Its **View** button picks how it looks: **Auto** (the default) paints the
+  cockpit art when the window is big enough for its monitors to read well and
+  only ImKairos controls on the grid when it is not, changing as you resize;
+  **Art** always the art; **Compact** always the controls. Both show the ship's
+  tasks and progress, what it is doing, the conversation, pending
+  authorizations (**Allow** / **Deny**), the instruction field (Enter or
+  **Send** sends it to Claude Code), the worktree (branch, changed files, lines
+  added and deleted) and the systems (build, test, run, running processes, the
+  run's output). The buttons act on that ship's worktree: **Build**, **Run**,
+  **Test**, **Stop**, **Code** (Project and Editor windows), **Diff**
+  (`git diff HEAD`), **Terminal** (Claude Code's own screen and the shells).
+  The cockpit in front is the selected ship: the IDE windows show its
+  worktree. **Back** or Escape put the cockpit away; every session keeps
   running in the background.
 
 How Claude Code reports: it runs unchanged in a terminal, started with
@@ -53,9 +56,13 @@ How Claude Code reports: it runs unchanged in a terminal, started with
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
 deleted by the IDE. Nothing is changed in your Claude Code configuration.
 
-- **Music**: a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,
-  xm, mod) or `[sound] music = path` in `settings.ini` plays repeating in the
-  background; **MUSIC / SILENT** in the Orbital view or `M` there silence it.
+- **Music**: Broky's *Drift Over D* (`art/broky/ai/mus`) plays repeating in the
+  background; a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,
+  xm, mod) or `[sound] music = path` in `settings.ini` replaces it, `volume`
+  sets it. **MUSIC / SILENT** in the Orbital view or `M` there silence it.
+- **More settings** (`settings.ini`, `[space]`): `ship_speed` (1 default, 0 still),
+  `cockpit_art` (how cockpits open: `auto`, `art`, `compact`), `whole_scale`
+  (1: the art only at whole factors, pixel-exact).
 - **Fonts**: the terminals, the explorer and the monitors use Unifont, or
   raylib's pixel font by choice: **PIXEL / UNIFONT** in the Orbital view, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in

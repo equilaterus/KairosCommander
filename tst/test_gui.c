@@ -401,6 +401,15 @@ static void TestShips(void)
     KC_SpaceOpenCockpit(0); Frame();
     TEST_Expect("the cockpit again", KC_SpaceCockpitShown(0));
     GUI_MaximizeWindow(KC_SHIP_WIN_ID(0)); Frame();
+    // The view of a cockpit: compact keeps only ImKairos controls, art the
+    // art when there is any, auto picks by the room it has
+    SPACE.cockpits[0].mode = 2; Frame();
+    TEST_Expect("compact: ImKairos controls only", !SPACE.cockpits[0].art);
+    SPACE.cockpits[0].mode = 1; Frame();
+    TEST_Expect("art: the cockpit art (when it exists)", SPACE.cockpits[0].art == SPACE.loaded);
+    SPACE.cockpits[0].mode = 0; Frame();
+    TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
+        || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
     TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Back].width > KC_BUTTON_W);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
