@@ -18,6 +18,14 @@
   `_explorer.h`, `_terminal.h`) have tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
+- Keep the suite fast (about 2.5 s; the GUI test about 1.5 s). As in ImKairos
+  #85, `test_gui` runs on the tests' clock: `GetTime`, `GetFrameTime` and
+  `SetTargetFPS` are wrapped, each frame is 1/60 s and frames do not wait, so
+  count frames for GUI timing (double clicks, polls, blinks). Use `RealTime()`
+  or `FramesFor()` only to wait on real processes or the disk, always with a
+  condition and a time limit, never a fixed sleep. A new raylib function the
+  tests replace goes in the `--wrap` list of `run/test-linux.sh`. The builds
+  run in parallel; do not add steps that serialize them.
 - `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
   screenshots and workflow checks: `gamescope --backend headless -- ...`.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.

@@ -161,7 +161,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
         APP.term_focus_request = false;
     }
     GUI_BASE_CONTROL_FOCUSED(KC_TERMINAL_FOCUS, area, "Terminal", term->title,
-        ((GUI_Opt){ GUI_GetThemeColor(), GUI_GetFont() }))
+        ((GUI_Opt){ .colors = GUI_GetThemeColor(), .font = GUI_GetFont() }))
     (void)is_activable;
 
     int view        = APP.term_view[slot];

@@ -247,7 +247,7 @@ static void KC_EditorArea(int index, Rectangle area)
         APP.editor_focus_request = false;
     }
     GUI_BASE_CONTROL_FOCUSED(KC_EDITOR_FOCUS, area, "Editor", KC_Basename(doc->path),
-        ((GUI_Opt){ GUI_GetThemeColor(), GUI_GetFont() }))
+        ((GUI_Opt){ .colors = GUI_GetThemeColor(), .font = GUI_GetFont() }))
     (void)is_activable;
 
     // Mouse

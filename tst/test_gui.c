@@ -31,6 +31,23 @@ static void Frames(int count)
 
 static void Frame(void) { Frames(1); }
 
+// The IDE runs on the tests' clock (tests/input.h: GetTime advances 1/60 s a
+// frame, frames do not wait for 60 FPS); real processes and the disk need the
+// real one
+static double RealTime(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+// Frames for `seconds` of real time, at least `seconds` of the tests' clock
+static void FramesFor(double seconds)
+{
+    double end = RealTime() + seconds, clock_end = GetTime() + seconds;
+    while (RealTime() < end || GetTime() < clock_end) Frame();
+}
+
 static Vector2 Center(Rectangle shape)
 {
     return (Vector2){ shape.x + shape.width / 2, shape.y + shape.height / 2 };
@@ -80,14 +97,14 @@ static void Press(int modifier, int key)
 static bool WaitTerminal(const char *text, double seconds)
 {
     static char screen[1 << 16];
-    double end = GetTime() + seconds;
+    double end = RealTime() + seconds;
     do {
         Frame();
         KC_Terminal *term = KC_AppSelectedTerminal();
         if (term == NULL) return false;
         KC_TermText(term, -term->sb_count, 0, term->rows - 1, term->cols - 1, screen, sizeof(screen));
         if (strstr(screen, text) != NULL) return true;
-    } while (GetTime() < end);
+    } while (RealTime() < end);
     return false;
 }
 
@@ -133,8 +150,8 @@ static void TestEditorTyping(void)
 static void TestExternalChange(void)
 {
     WriteFile("src/a.c", "int changed_by_claude;\n");
-    double end = GetTime() + 3;
-    while (GetTime() < end && strstr(APP.docs[0].text, "claude") == NULL) Frame();
+    double end = RealTime() + 3;
+    while (RealTime() < end && strstr(APP.docs[0].text, "claude") == NULL) Frame();
     TEST_ExpectString("a clean document follows the disk", APP.docs[0].text, "int changed_by_claude;\n");
 }
 
@@ -153,9 +170,9 @@ static void TestTerminal(void)
     TEST_Type("sleep 30");
     TEST_Key(KEY_ENTER);
     Frame();
-    Frames(20);
+    FramesFor(0.3);
     Press(KEY_LEFT_CONTROL, KEY_C);
-    Frames(10);
+    FramesFor(0.1);
     TEST_Type("echo after-$((1+1))");
     TEST_Key(KEY_ENTER);
     Frame();
@@ -174,8 +191,8 @@ static void TestCommands(void)
     KC_CommandsLoad(APP.project, &APP.commands);
     Press(0, KEY_F7);
     TEST_Expect("F7 runs the build in its own tab", WaitTerminal("building", 5));
-    double end = GetTime() + 3;
-    while (GetTime() < end && APP.command_ended == 0) Frame();
+    double end = RealTime() + 3;
+    while (RealTime() < end && APP.command_ended == 0) Frame();
     TEST_Expect("the build's exit status is reported", APP.command_ended > 0 && APP.status_error && strstr(APP.status, "exit 3") != NULL);
     Press(0, KEY_F6);
     TEST_Expect("F6 runs the tests", WaitTerminal("testing-ok", 5));

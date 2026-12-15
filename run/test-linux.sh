@@ -12,18 +12,10 @@ mkdir -p bin/tests-linux
 CFLAGS="-std=c99 -pedantic -Wall -Wextra -Werror -Wno-format-truncation -g -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700"
 INCLUDES="-Isrc -Ilib/libvterm/include"
 
-for test in document project terminal; do
-    # shellcheck disable=SC2086
-    cc $CFLAGS $INCLUDES "tst/test_$test.c" bin/lib/libvterm.a -lutil \
-        -o "bin/tests-linux/test-$test"
-done
-
-for test in document project terminal; do
-    "bin/tests-linux/test-$test"
-done
-
 # The real IDE with scripted input (see tst/test_gui.c): raylib's input
-# functions are wrapped at link time, as in ImKairos's tests
+# functions are wrapped at link time, as in ImKairos's tests. Its clock too
+# (GetTime advances 1/60 s a frame, SetTargetFPS does nothing): frames do not
+# wait for 60 FPS.
 if ! pkg-config --exists raylib 2>/dev/null; then
     echo "raylib is required for the GUI test." >&2
     exit 1
@@ -31,12 +23,30 @@ fi
 WRAP="-Wl,--wrap=GetMousePosition,--wrap=GetMouseWheelMove"
 WRAP="$WRAP,--wrap=IsMouseButtonDown,--wrap=IsMouseButtonPressed,--wrap=IsMouseButtonReleased"
 WRAP="$WRAP,--wrap=GetCharPressed,--wrap=IsKeyPressed,--wrap=IsKeyPressedRepeat,--wrap=IsKeyDown"
-WRAP="$WRAP,--wrap=GetClipboardText,--wrap=SetClipboardText"
+WRAP="$WRAP,--wrap=GetClipboardText,--wrap=SetClipboardText,--wrap=InitWindow,--wrap=CloseWindow"
+WRAP="$WRAP,--wrap=SetTargetFPS,--wrap=GetTime,--wrap=GetFrameTime"
+
+# Every test builds at once; the GUI test's build goes on while the module
+# tests run
+pids=""
+for test in document project terminal; do
+    # shellcheck disable=SC2086
+    cc $CFLAGS $INCLUDES "tst/test_$test.c" bin/lib/libvterm.a -lutil \
+        -o "bin/tests-linux/test-$test" &
+    pids="$pids $!"
+done
 # shellcheck disable=SC2046,SC2086
 cc $CFLAGS -Wno-unused-function -Wno-missing-field-initializers $INCLUDES -Ilib/imkairos/src -Ilib/imkairos \
     $(pkg-config --cflags raylib) tst/test_gui.c -o bin/tests-linux/test-gui \
     bin/lib/libvterm.a $(pkg-config --libs raylib) -Wl,-rpath,"$(pkg-config --variable=libdir raylib)" \
-    $WRAP -lutil -lm -pthread
+    $WRAP -lutil -lm -pthread &
+gui_pid=$!
+for pid in $pids; do wait "$pid"; done
+
+for test in document project terminal; do
+    "bin/tests-linux/test-$test"
+done
+wait "$gui_pid"
 
 # Headless in gamescope when there is one (no window, the real keyboard and
 # mouse are not taken); it does not return the exit code, so a file does

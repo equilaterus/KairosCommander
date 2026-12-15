@@ -145,7 +145,7 @@ static void KC_ExplorerTree(Rectangle area)
         APP.explorer_reveal = false;
     }
 
-    GUI_BASE_CONTROL_ACTIVATED(area, "Tree", APP.project, ((GUI_Opt){ GUI_GetThemeColor(), GUI_GetFont() }))
+    GUI_BASE_CONTROL_ACTIVATED(area, "Tree", APP.project, ((GUI_Opt){ .colors = GUI_GetThemeColor(), .font = GUI_GetFont() }))
     (void)is_activable;
     if (is_cursor_over) {
         GUI_CTX.temp->window_wheel_child = true;
