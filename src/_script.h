@@ -21,6 +21,7 @@
 //   maximize N               ship N's cockpit filling the screen
 //   button BUILD|...|HIDE    a button of the selected ship's cockpit
 //   menu file|recent|options a menu of the menu bar, open
+//   image N                  the selected ship's N-th image, in the image window
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
 //   status {json}            its status line's JSON (the context window)
@@ -88,6 +89,7 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);
     else if (strcmp(command, "stop") == 0)      KC_AppStop();
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
+    else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "recent") == 0 ? &KC_MenuRecentOwner
                        : strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner : &KC_MenuFileOwner;

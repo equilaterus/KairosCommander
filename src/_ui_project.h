@@ -13,6 +13,7 @@ void    KC_LauncherContents(GUI_Window *window);
 
 void    KC_SpaceOpenNewShip(const char *repo);  // _ui_space.h
 void    KC_DeskShowProject(const char *path);   // _ui_desk.h
+void    KC_SpaceOpenImagePath(const char *path); // _ui_space.h
 void    KC_LauncherFor(bool project);           // Where the launcher's choice goes
 static EGUI_ThemeColor KC_ShipStateTheme(EKC_Ship state);   // _ui_space.h
 
@@ -165,6 +166,8 @@ static void KC_ExplorerTree(Rectangle area)
         if (row->is_dir) {
             KC_ExplorerToggle(explorer, row->path);
             KC_ExplorerScan(explorer);
+        } else if (KC_IsImageName(row->path, strlen(row->path))) {
+            KC_SpaceOpenImagePath(row->path);       // An image: seen, not edited as text
         } else {
             KC_AppOpenFile(row->path, 0);
         }

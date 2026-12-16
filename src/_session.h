@@ -25,6 +25,7 @@
 //
 // Nothing is ever deleted from a worktree; dismissing a session keeps it.
 #include <dirent.h>
+#include <strings.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -37,6 +38,11 @@
 #define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
+// Added to Claude Code's system prompt in a ship: how its images reach the user
+#define KC_SESSION_SYSTEM   "You run inside Kairos Commander, an IDE that shows this session in a cockpit. " \
+    "When you make or refer to an image (a screenshot, a diagram, a render), write its file path " \
+    "(absolute, or relative to the working directory), for example as a markdown link: the cockpit " \
+    "lists it and opens it in a window. To show how something looks, save a screenshot and give its path."
 #define KC_OUTBOX_ENTER_S   0.3         // From the text typed to its Enter
 #define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
 
@@ -169,6 +175,9 @@ const char *KC_SessionCurrentTask(const KC_Session *session);
 bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
+// The images its messages name (paths, markdown links; relative to its
+// directory), that exist: the newest first, each once; how many
+int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
 bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
 void    KC_SessionOutboxClear(KC_Session *session);
 EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
@@ -863,7 +872,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
         "PermissionRequest", "Notification", "Stop",
     };
     char events[KC_PATH_MAX], command[KC_PATH_MAX + 200], escaped[2 * KC_PATH_MAX + 400];
-    if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 10) return 0;
+    if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 12) return 0;
     KC_SessionHookCommand(events, command, sizeof(command));
     KC_JsonEscape(command, escaped, sizeof(escaped));
     // store: the settings JSON, then the name, then the prompt
@@ -898,6 +907,8 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     argv[count++] = name;
     argv[count++] = session->started ? "--resume" : "--session-id";
     argv[count++] = id;
+    argv[count++] = "--append-system-prompt";
+    argv[count++] = (char *)KC_SESSION_SYSTEM;
     if (!session->started && session->prompt[0] != '\0') {
         argv[count++] = "--";
         argv[count++] = (char *)session->prompt;
@@ -913,6 +924,50 @@ void KC_SessionFree(KC_Session *session)
     for (int m = 0; m < session->message_count; m++) free(session->messages[m].text);
     session->message_count = 0;
 }
+
+// > IMAGES
+static bool KC_IsImageName(const char *name, size_t length)
+{
+    static const char *extensions[] = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".qoi", ".tga" };
+    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); i++) {
+        size_t n = strlen(extensions[i]);
+        if (length > n && strncasecmp(name + length - n, extensions[i], n) == 0) return true;
+    }
+    return false;
+}
+
+static bool KC_PathStop(char c)
+{
+    return c == '\0' || c == ' ' || c == '\n' || c == '\t' || c == '(' || c == ')' || c == '[' || c == ']'
+        || c == '`' || c == '"' || c == '\'' || c == '<' || c == '>' || c == ',';
+}
+
+int KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max)
+{
+    int count = 0;
+    for (int m = session->message_count - 1; m >= 0 && count < max; m--) {
+        const char *text = session->messages[m].text;
+        // The paths of this message in order, then the next older message
+        for (const char *p = text; *p != '\0' && count < max; ) {
+            if (KC_PathStop(*p)) { p++; continue; }
+            const char *start = p;
+            while (!KC_PathStop(*p)) p++;
+            size_t length = (size_t)(p - start);
+            while (length > 0 && (start[length - 1] == '.' || start[length - 1] == ':')) length--;
+            if (!KC_IsImageName(start, length) || length >= KC_PATH_MAX - 8) continue;
+            if (length > 7 && strncmp(start, "file://", 7) == 0) { start += 7; length -= 7; }
+            char path[2 * KC_PATH_MAX];
+            if (start[0] == '/') snprintf(path, sizeof(path), "%.*s", (int)length, start);
+            else snprintf(path, sizeof(path), "%s/%.*s", session->dir, (int)length, start);
+            if (strlen(path) >= KC_PATH_MAX || access(path, R_OK) != 0) continue;
+            bool seen = false;
+            for (int i = 0; i < count && !seen; i++) seen = strcmp(out[i], path) == 0;
+            if (!seen) snprintf(out[count++], KC_PATH_MAX, "%s", path);
+        }
+    }
+    return count;
+}
+// < IMAGES
 
 // > OUTBOX
 bool KC_SessionOutboxPut(KC_Session *session, const char *text)

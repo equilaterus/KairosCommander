@@ -28,6 +28,7 @@
 #define KC_NEW_SHIP_ID      13
 #define KC_ORBIT_ID         14              // The orbit, a window of its own
 #define KC_MENU_H           26              // The menu bar at the top of the screen
+#define KC_IMAGE_ID         15              // An image a ship names, in a window
 // The desk's dock slots: two cockpits side by side, the orbit over the
 // project (the explorer of the focused ship's worktree) at the right
 #define KC_SLOT_AGENT_A     0

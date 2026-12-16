@@ -356,6 +356,7 @@ static bool ShipWorking(void)  { return APP.sessions[0].state == EKC_Ship_Workin
 static bool ShipAsks(void)     { return APP.sessions[0].state == EKC_Ship_Permission; }
 static bool ShipBuildDone(void)   { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Build); return t != NULL && !t->running; }
 static bool ShipRunStopped(void)  { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Run); return t != NULL && !t->running; }
+static bool ShipAnswered(void)    { return APP.sessions[0].message_count > 0 && strstr(APP.sessions[0].messages[APP.sessions[0].message_count - 1].text, "look.png") != NULL; }
 static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outbox_Empty; }
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
@@ -474,6 +475,34 @@ static void TestShips(void)
     TEST_Expect("its Enter apart", WaitFor(OutboxSent, 3));
     HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"hello ship\"}");
     TEST_Expect("and it arrived", WaitFor(OutboxEmpty, 3));
+
+    // An image Claude names in its answer: listed in the cockpit, opened in
+    // the image window, read again when the file changes
+    char shot[KC_PATH_MAX + 32];
+    snprintf(shot, sizeof(shot), "%s/look.png", session->dir);
+    Image look = GenImageColor(40, 30, RED);
+    TEST_Expect("a screenshot in the worktree", ExportImage(look, shot));
+    UnloadImage(look);
+    HookEvent(session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"It looks like [this](look.png).\"}");
+    TEST_Expect("the answer arrives", WaitFor(ShipAnswered, 3));
+    char images[4][KC_PATH_MAX];
+    TEST_Expect("the cockpit lists its image", KC_SessionImages(session, images, 4) == 1 && strcmp(images[0], shot) == 0);
+    KC_SpaceOpenImage(0, 0); Frame(); Frame();
+    GUI_Window *image = GUI_GetWindow(KC_IMAGE_ID);
+    TEST_Expect("it opens in the image window", image != NULL && !image->minimized && IsTextureValid(SPACE.image) && SPACE.image.width == 40);
+    TEST_ExpectString("named in its title", image->title, "Image: look.png");
+    GUI_MinimizeWindow(KC_IMAGE_ID); Frame();
+    // In the Project window an image opens in the image window, not as text
+    GUI_Window *files = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
+    GUI_RestoreWindow(files->id); GUI_RaiseWindow(files->id);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Terminal));        // Floating windows cover docked ones
+    KC_ExplorerScan(&APP.explorer); Frame(); Frame();
+    int docs = APP.doc_count;
+    TEST_IN.mouse = (Vector2){ APP.shape_tree.x + 40, APP.shape_tree.y + 4 }; Frame();
+    TEST_Expect("a click on look.png in the project", ClickRow("look.png"));
+    TEST_Release(); Frame();
+    TEST_Expect("opens it in the image window", !GUI_GetWindow(KC_IMAGE_ID)->minimized && APP.doc_count == docs);
+    GUI_MinimizeWindow(KC_IMAGE_ID); GUI_MinimizeWindow(files->id); Frame();
 
     // An authorization: ALLOW answers Claude Code's prompt
     HookEvent(session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"make test\"}}");

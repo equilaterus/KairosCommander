@@ -142,6 +142,13 @@ typedef struct {
     bool            audio;
     Music           music;
     bool            playing;
+    // The image window: one of a ship's images, the others a click away
+    char            image_paths[16][KC_PATH_MAX];
+    int             image_count, image_index;
+    Texture2D       image;
+    char            image_loaded[KC_PATH_MAX];
+    long            image_mtime;
+    double          image_checked;
     // New ship window
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
@@ -170,6 +177,8 @@ void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit bu
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
+void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
+void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
 // Background music, repeating: settings.ini's [sound] music, or the first
 // file of assets/music; M or the MUSIC button silence it and back
@@ -296,6 +305,7 @@ void KC_SpaceUnload(void)
         if (IsTextureValid(*textures[i])) UnloadTexture(*textures[i]);
     if (IsRenderTextureValid(SPACE.canvas)) UnloadRenderTexture(SPACE.canvas);
     if (IsRenderTextureValid(SPACE.orbit)) UnloadRenderTexture(SPACE.orbit);
+    if (IsTextureValid(SPACE.image)) UnloadTexture(SPACE.image);
     for (int i = 0; i < KC_MAX_SESSIONS; i++)
         if (IsRenderTextureValid(SPACE.cockpits[i].scene)) UnloadRenderTexture(SPACE.cockpits[i].scene);
 }
@@ -1103,7 +1113,9 @@ static void KC_MainScreen(int index, Rectangle screen)
 
     // The conversation: what is left above the authorization and the field
     bool permission = session->state == EKC_Ship_Permission;
-    float bottom = (permission ? 2 : 1) * (row + 6);
+    char probe[1][KC_PATH_MAX];
+    bool with_images = KC_SessionImages(session, probe, 1) > 0;
+    float bottom = (permission ? 2 : 1) * (row + 6) + (with_images ? row + 6 : 0);
     GUI_GridForXY(0, -row, bottom);
     Rectangle conversation = GUI_GridNextY();
     int columns = (int)((conversation.width - 2 * cw) / cw);
@@ -1151,6 +1163,16 @@ static void KC_MainScreen(int index, Rectangle screen)
     }
     // The instruction field, Enter sends it to this ship's Claude Code
     GUI_GridForCols(6, row + 6);
+    // The images its messages name: a click opens one in the image window
+    static char images[16][KC_PATH_MAX];
+    int image_count = KC_SessionImages(session, images, 16);
+    if (image_count > 0) {
+        int shown = image_count < 4 ? image_count : 4;
+        GUI_GridForCols(shown + 1, row + 6);
+        GUI_Text(GUI_MakeBox(GUI_GridNextX()), TextFormat("Images %d", image_count));
+        for (int i = 0; i < shown; i++)
+            if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), KC_Basename(images[i]), NULL)) KC_SpaceOpenImage(index, i);
+    }
     // Not taken by Claude Code: back into the field, to send again or change
     if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
         snprintf(cockpit->input, sizeof(cockpit->input), "%s", session->outbox);
@@ -1455,6 +1477,87 @@ void KC_CockpitContents(GUI_Window *window)
     GUI_GridNextY();
 }
 // < COCKPIT WINDOWS
+
+// > IMAGE WINDOW
+// An image a ship names, fitted to the window: whole factors when it is
+// smaller (pixel-exact), smooth when it is bigger; read again when the file
+// changes (a screenshot taken again). < and > go through the ship's images.
+static void KC_ImageLoad(void)
+{
+    const char *path = SPACE.image_paths[SPACE.image_index];
+    struct stat info;
+    long mtime = stat(path, &info) == 0 ? (long)info.st_mtime * 1000 + info.st_mtim.tv_nsec / 1000000 : -1;
+    if (strcmp(SPACE.image_loaded, path) == 0 && mtime == SPACE.image_mtime) return;
+    if (IsTextureValid(SPACE.image)) UnloadTexture(SPACE.image);
+    SPACE.image = LoadTexture(path);
+    SPACE.image_mtime = mtime;
+    snprintf(SPACE.image_loaded, sizeof(SPACE.image_loaded), "%s", path);
+}
+
+static void KC_ImageShow(void)
+{
+    KC_ImageLoad();
+    if (GUI_GetWindow(KC_IMAGE_ID) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_IMAGE_ID, KC_ImageContents);
+        opt.title           = "Image";
+        opt.colors          = KC_LOOK_EDITOR;
+        opt.shape           = (Rectangle){ GetScreenWidth() * 0.15f, GetScreenHeight() * 0.1f, GetScreenWidth() * 0.6f, GetScreenHeight() * 0.75f };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_IMAGE_ID);
+    GUI_RaiseWindow(KC_IMAGE_ID);
+}
+
+void KC_SpaceOpenImage(int session, int index)
+{
+    if (session < 0 || session >= APP.session_count) return;
+    SPACE.image_count = KC_SessionImages(&APP.sessions[session], SPACE.image_paths, 16);
+    if (index < 0 || index >= SPACE.image_count) return;
+    SPACE.image_index = index;
+    KC_ImageShow();
+}
+
+// An image file of the project (the Project window), alone
+void KC_SpaceOpenImagePath(const char *path)
+{
+    snprintf(SPACE.image_paths[0], KC_PATH_MAX, "%s", path);
+    SPACE.image_count = 1;
+    SPACE.image_index = 0;
+    KC_ImageShow();
+}
+
+void KC_ImageContents(GUI_Window *window)
+{
+    static char title[KC_PATH_MAX + 16];
+    Rectangle area = window->workspace;
+    if (SPACE.image_count == 0) return;
+    if (GetTime() > SPACE.image_checked + 1) { SPACE.image_checked = GetTime(); KC_ImageLoad(); }
+    const char *path = SPACE.image_paths[SPACE.image_index];
+    snprintf(title, sizeof(title), "Image: %s", KC_Basename(path));
+    window->title = title;
+    GUI_GridReset(area);
+    GUI_GridForCols(8, KC_ROW_H);
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "< Older", NULL) && SPACE.image_index + 1 < SPACE.image_count) { SPACE.image_index++; KC_ImageLoad(); }
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Newer >", NULL) && SPACE.image_index > 0) { SPACE.image_index--; KC_ImageLoad(); }
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(6)), IsTextureValid(SPACE.image)
+        ? TextFormat("%d/%d  %dx%d  %s", SPACE.image_index + 1, SPACE.image_count, SPACE.image.width, SPACE.image.height, path)
+        : TextFormat("Cannot read %s", path));
+    GUI_GridForXY(0, -1, 0);
+    Rectangle view = GUI_GridNextY();
+    DrawRectangleRec(view, BLACK);
+    if (IsTextureValid(SPACE.image)) {
+        float scale = fminf(view.width / SPACE.image.width, view.height / SPACE.image.height);
+        if (scale >= 1) scale = floorf(scale);
+        SetTextureFilter(SPACE.image, scale >= 1 ? TEXTURE_FILTER_POINT : TEXTURE_FILTER_BILINEAR);
+        Rectangle dest = { floorf(view.x + (view.width - SPACE.image.width * scale) / 2), floorf(view.y + (view.height - SPACE.image.height * scale) / 2),
+                           SPACE.image.width * scale, SPACE.image.height * scale };
+        DrawTexturePro(SPACE.image, (Rectangle){ 0, 0, (float)SPACE.image.width, (float)SPACE.image.height }, dest, (Vector2){ 0, 0 }, 0, WHITE);
+    }
+    GUI_GridReset(area);
+    GUI_GridForY(area.height);
+    GUI_GridNextY();
+}
+// < IMAGE WINDOW
 
 // > NEW SHIP
 void KC_SpaceOpenNewShip(const char *repo)

@@ -82,6 +82,21 @@ static void TestOutbox(void)
     CHECK(KC_SessionOutboxStep(&session, false, 50.1) == EKC_OutboxStep_None);
     CHECK(session.outbox_state == EKC_Outbox_Queued && !session.claude_ready);
 
+    // The images its messages name, that exist: newest first, each once
+    char images[8][KC_PATH_MAX];
+    snprintf(session.dir, sizeof(session.dir), "%s", base);
+    char shot[700];
+    snprintf(shot, sizeof(shot), "%s/shot.png", base);
+    FILE *png = fopen(shot, "w");
+    fputs("x", png);
+    fclose(png);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"See [the shot](shot.png) and missing.png.\"}");
+    char named[900], named_json[1200];
+    snprintf(named, sizeof(named), "Again: `%s`, and /no/such.jpg", shot);
+    snprintf(named_json, sizeof(named_json), "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"%s\"}", named);
+    KC_SessionApplyEvent(&session, named_json);
+    CHECK(KC_SessionImages(&session, images, 8) == 1 && strcmp(images[0], shot) == 0);
+
     // A long answer, whole: never cut
     static char text[7000], json[7200];
     for (int i = 0; i < 6000; i++) text[i] = i % 100 == 99 ? 'x' : 'a' + i % 26;
@@ -175,8 +190,9 @@ static void TestWorktree(void)
     char store[16384];
     char *argv[16];
     int argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
-    CHECK(argc == 9 && strcmp(argv[5], "--session-id") == 0 && strcmp(argv[6], session.id) == 0);
-    CHECK(strcmp(argv[8], "Make it parse") == 0);
+    CHECK(argc == 11 && strcmp(argv[5], "--session-id") == 0 && strcmp(argv[6], session.id) == 0);
+    CHECK(strcmp(argv[7], "--append-system-prompt") == 0 && strstr(argv[8], "image") != NULL);
+    CHECK(strcmp(argv[10], "Make it parse") == 0);
     const char *hook = strstr(argv[2], "\"command\":\"");
     CHECK(hook != NULL);
     char hook_command[4096];
@@ -219,7 +235,7 @@ static void TestWorktree(void)
     CHECK(session.ctx_known && session.ctx_percent == 40);
     session.started = true;
     argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
-    CHECK(argc == 7 && strcmp(argv[5], "--resume") == 0);
+    CHECK(argc == 9 && strcmp(argv[5], "--resume") == 0);
 
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["

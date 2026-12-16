@@ -68,6 +68,7 @@ Rectangle KC_DeskLimits(void)
 // The menu bar at the top, ImKairos controls on the screen: File, Recent,
 // Options; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
+X
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
@@ -132,18 +133,18 @@ void KC_DeskShowProject(const char *path)
 static void KC_DeskMenuBar(void)
 {
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
-    GUI_Text(GUI_MakeBoxColor(bar, KC_LOOK_WINDOWS), "");
+    GUI_Text(GUI_MakeBoxColor(bar, KC_LOOK_MENU), "");
     GUI_GridReset(bar);
     GUI_GridForXY(96, KC_MENU_H, 0);
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
     KC_MenuRequest = NULL;
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
     // The last message, at the right
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
-        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_WINDOWS), APP.status);
+        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_MENU), APP.status);
     }
 }
 // < MENU
