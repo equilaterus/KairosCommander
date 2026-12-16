@@ -64,6 +64,18 @@ them.
   selected ship: the Project window shows its worktree. **Hide** or Escape put
   the cockpit away; every session keeps running in the background. Up to 12
   ships (`KC_MAX_SESSIONS`).
+- **Orbit and Project**: the right column is part of the desk: no title bar,
+  they are not closed nor moved. The Orbit has two tabs: **Active** (the lanes:
+  the ships not in the hangar, the most recently active that fit) and
+  **Hangar** (every ship in a list: its state and context, **Open** its
+  cockpit, **Hangar** to put it away from the orbit, **Launch** to bring it
+  back; the session goes on either way).
+- **Images**: when a ship's messages name image files (paths or markdown
+  links, relative to its worktree), the cockpit lists them over the
+  instruction field; one opens in the **Image** window (fitted, read again when
+  the file changes, the others with Older / Newer). Claude Code in a ship is
+  told to give the paths of the images it makes, so "show me how it looks"
+  works. An image clicked in the Project window opens there too.
 - **Menu bar**: **File** (New ship, Change project: any project in the
   Project window and the editor, Exit), **Recent** (the projects opened
   before), **Options** (fullscreen, music, the GUI font: ShareTech or Unifont,

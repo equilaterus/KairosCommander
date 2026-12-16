@@ -113,6 +113,7 @@ typedef struct {
     bool            worktree;
     bool            started;                // Claude Code ran once: it resumes, not starts
     int             hull;                   // Ship design
+    bool            hangar;                 // Put away: not in the orbit, listed in the hangar
     EKC_Ship        state;
     char            activity[160];          // What it is doing now
     char            permission[200];        // The pending authorization
@@ -1098,6 +1099,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "worktree") == 0)  session->worktree = atoi(text) != 0;
     else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
+    else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
     else if (strcmp(key, "task") == 0 && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -1153,9 +1155,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull);
+            session->worktree, session->started, session->hull, session->hangar);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];

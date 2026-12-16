@@ -539,6 +539,21 @@ static void TestShips(void)
     KC_SpaceButton(0, EKC_Button_Diff); Frame();
     TEST_Expect("DIFF opens the diff window", GUI_GetWindow(KC_DIFF_ID) != NULL && !GUI_GetWindow(KC_DIFF_ID)->minimized);
 
+    // The hangar: a ship sent there leaves the orbit and its cockpit is put
+    // away; launched, it is back in its lane. The desk's right windows have
+    // no title bar and cannot be closed
+    TEST_Expect("the orbit and the project are fixed", GUI_GetWindow(KC_ORBIT_ID)->no_title && GUI_GetWindow(KC_ORBIT_ID)->no_close
+        && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_title && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_close);
+    KC_SpaceSetHangar(0, true); Frame();
+    TEST_Expect("to the hangar: out of the orbit, its cockpit away", SPACE.lane_of[0] < 0 && !KC_SpaceCockpitShown(0) && session->hangar);
+    TEST_Expect("its Claude Code goes on in the hangar", APP.terms[session->term].running);
+    SPACE.orbit_tab = 1; Frames(2);
+    TEST_Expect("the hangar tab: no orbit canvas", SPACE.orbit_rect.width == 0);
+    SPACE.orbit_tab = 0;
+    KC_SpaceSetHangar(0, false); Frames(2);
+    TEST_Expect("launched: back in its lane", SPACE.lane_of[0] == 0 && !session->hangar);
+    KC_SpaceOpenCockpit(0); Frame();
+
     // Escape in the cockpit in front puts it away, the session still running
     KC_SpaceOpenCockpit(0); Frame();
     GUI_SetFocus(NULL);

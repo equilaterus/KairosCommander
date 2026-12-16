@@ -218,7 +218,7 @@ void KC_ExplorerContents(GUI_Window *window)
     }
     GUI_GridForXY(0, KC_ROW_H, 0);
     GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), ships ? KC_ShipStateTheme(ship->state) : EGUI_ThemeColor_Gray),
-        ships ? TextFormat("Branch %s", ship->branch[0] ? ship->branch : "(not a repository)") : APP.project);
+        ships ? TextFormat("%s  -  branch %s", ship->name, ship->branch[0] ? ship->branch : "(not a repository)") : TextFormat("Project %s", APP.project));
     GUI_GridForCols(4, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+File", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewFile);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+Dir", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewDir);

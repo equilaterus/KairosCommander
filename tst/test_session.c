@@ -248,6 +248,7 @@ static void TestWorktree(void)
     snprintf(long_json, sizeof(long_json), "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"%s\\nend\"}", long_text);
     KC_SessionApplyEvent(&session, long_json);
     CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
+    session.hangar = true;
     CHECK(KC_SessionsSave(&session, 1));
     KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
@@ -258,6 +259,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
+    CHECK(loaded[0].hangar);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
     KC_SessionFree(&loaded[0]);

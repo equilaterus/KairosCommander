@@ -164,6 +164,8 @@ void KC_DeskOpenWindow(EKC_Win win)
     opt.focused_face    = false;
     opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
+    // The project is part of the desk: no title bar, it is not closed nor moved
+    if (win == EKC_Win_Explorer) opt.no_title = opt.no_close = opt.no_menu = opt.no_move = opt.no_resize = true;
     GUI_OpenWindowOpt(opt);
     // The project in its slot of the desk; the others float
     if (win == EKC_Win_Explorer) GUI_DockWindow(opt.id, KC_SLOT_FOLDER);
