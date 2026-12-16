@@ -26,6 +26,13 @@
 #define KC_ABOUT_ID         11
 #define KC_DIFF_ID          12
 #define KC_NEW_SHIP_ID      13
+#define KC_ORBIT_ID         14              // The orbit, a window of its own
+// The desk's dock slots: two cockpits side by side, the orbit over the
+// project (the explorer of the focused ship's worktree) at the right
+#define KC_SLOT_AGENT_A     0
+#define KC_SLOT_AGENT_B     1
+#define KC_SLOT_ORBIT       2
+#define KC_SLOT_FOLDER      3
 #define KC_SAVE_SESSIONS_S  2.0
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0

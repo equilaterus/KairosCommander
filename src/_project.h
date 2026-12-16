@@ -90,6 +90,10 @@ typedef struct {
     float           ship_speed;                 // How fast the ships drift: 1 the default, 0 still
     int             cockpit_art;                // A cockpit's first view: 0 auto (the art when big enough), 1 art, 2 compact
     bool            whole_scale;                // The art only at whole factors (pixel-exact, with borders)
+    // The desk's columns: two cockpits, then the orbit over the project
+    float           side_width;                 // The right column, of the screen's width
+    float           orbit_height;               // The orbit, of the right column's height
+    float           agents_split;               // The first cockpit, of the two columns' width
 } KC_Settings;
 
 // > INDEX
@@ -367,7 +371,7 @@ static void KC_WorkspaceEntry(const char *section, const char *key, const char *
             if (strcmp(key, "y") == 0)      window->y = strtof(value, NULL);
             if (strcmp(key, "width") == 0)  window->width = strtof(value, NULL);
             if (strcmp(key, "height") == 0) window->height = strtof(value, NULL);
-            if (strcmp(key, "slot") == 0 && atoi(value) >= 0 && atoi(value) < EKC_Win_Count) window->slot = atoi(value);
+            if (strcmp(key, "slot") == 0 && atoi(value) >= 0 && atoi(value) < 4) window->slot = atoi(value);
         }
     }
 }
@@ -432,6 +436,9 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
     } else if (strcmp(section, "space") == 0) {
         if (strcmp(key, "ship_speed") == 0)     settings->ship_speed = strtof(value, NULL);
         if (strcmp(key, "whole_scale") == 0)    settings->whole_scale = atoi(value) != 0;
+        if (strcmp(key, "side_width") == 0)     settings->side_width = strtof(value, NULL);
+        if (strcmp(key, "orbit_height") == 0)   settings->orbit_height = strtof(value, NULL);
+        if (strcmp(key, "agents_split") == 0)   settings->agents_split = strtof(value, NULL);
         if (strcmp(key, "cockpit_art") == 0)
             settings->cockpit_art = strcmp(value, "art") == 0 ? 1 : strcmp(value, "compact") == 0 ? 2 : 0;
     }
@@ -441,13 +448,16 @@ void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
     *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
-                               .ship_speed = 1 };
+                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.5f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
     if (settings->font_scale < 1 || settings->font_scale > 4) settings->font_scale = 1;
     if (!(settings->music_volume >= 0 && settings->music_volume <= 1)) settings->music_volume = 0.5f;
     if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
+    if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = 0.26f;
+    if (!(settings->orbit_height >= 0.1f && settings->orbit_height <= 0.9f))    settings->orbit_height = 0.5f;
+    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.5f;
 }
 
 bool KC_SettingsSave(const KC_Settings *settings)
@@ -466,11 +476,13 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# cockpit_art: how a cockpit opens: auto (its art when the window is big enough,\n"
         "# ImKairos controls only when it is not), art or compact; its View button changes it\n"
         "# whole_scale: 1 draws the art only at whole factors (pixel-exact, with borders)\n"
-        "[space]\nship_speed = %.2f\ncockpit_art = %s\nwhole_scale = %d\n",
+        "# The columns (fractions, kept as the edges are dragged): side_width of the right\n"
+        "# column (orbit over project), orbit_height of it, agents_split between the cockpits\n"
+        "[space]\nship_speed = %.2f\ncockpit_art = %s\nwhole_scale = %d\nside_width = %.3f\norbit_height = %.3f\nagents_split = %.3f\n",
         settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
         settings->pixel_font ? "pixel" : "unifont", settings->music, settings->music_volume,
         settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
-        settings->whole_scale);
+        settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split);
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS

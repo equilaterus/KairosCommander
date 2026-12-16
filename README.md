@@ -23,9 +23,15 @@ Without an argument it reopens the last project, or shows the launcher.
 
 ## Using it
 
-Kairos Commander looks like a 1993 PC space simulator, and has two views.
+Kairos Commander looks like a 1993 PC space simulator. Space is the
+background; the desk has three columns: two ship cockpits side by side, and
+at the right the **Orbit** over the **Project** (the files of the focused
+ship's worktree). Every one is an ImKairos window: drag a title to undock it,
+drop it on a slot's target to dock it, drag the edges to resize the columns
+(kept in `settings.ini`); the editor, the terminal and the diff float over
+them.
 
-- **Orbital**: the Earth and a ship per agent session. A session is Claude Code
+- **Orbit**: the Earth and a ship per agent session, in its own window. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
   the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Ships approach the Earth
@@ -34,18 +40,22 @@ Kairos Commander looks like a 1993 PC space simulator, and has two views.
   (a permission, the end of a turn) flies a holding loop. One click on a ship (or
   `1`-`9`) opens its cockpit. Sessions are kept: a dormant ship resumes its own
   Claude Code conversation (`claude --resume <id>`) when you enter it.
-- **Cockpit**: an ImKairos window per ship, over the space background: open
-  as many as you like (they tile side by side), dock them, or maximize one.
+- **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
+  column, or takes the place of the one in front less recently (that session
+  goes on); maximize one for the full view. In a column it is compact: the
+  buttons in two rows, the worktree and the systems under the conversation.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;
   **Art** always the art; **Compact** always the controls. Both show the ship's
   tasks and progress, what it is doing, the conversation, pending
   authorizations (**Allow** / **Deny**), the instruction field (Enter or
-  **Send** sends it to Claude Code), the worktree (branch, changed files, lines
+  **Send** sends it to Claude Code: it waits, shown in the conversation, until
+  Claude Code is up and without a dialog, and stays there until Claude Code
+  says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
   run's output). The buttons act on that ship's worktree: **Build**, **Run**,
-  **Test**, **Stop**, **Code** (Project and Editor windows), **Diff**
+  **Test**, **Stop**, **Code** (the Editor window), **Diff**
   (`git diff HEAD`), **Terminal** (Claude Code's own screen and the shells).
   The cockpit in front is the selected ship: the IDE windows show its
   worktree. **Back** or Escape put the cockpit away; every session keeps
@@ -59,12 +69,13 @@ deleted by the IDE. Nothing is changed in your Claude Code configuration.
 - **Music**: Broky's *Drift Over D* (`art/broky/ai/mus`) plays repeating in the
   background; a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,
   xm, mod) or `[sound] music = path` in `settings.ini` replaces it, `volume`
-  sets it. **MUSIC / SILENT** in the Orbital view or `M` there silence it.
+  sets it. **Music / Silent** in the Orbit window or `M` there silence it.
 - **More settings** (`settings.ini`, `[space]`): `ship_speed` (1 default, 0 still),
   `cockpit_art` (how cockpits open: `auto`, `art`, `compact`), `whole_scale`
-  (1: the art only at whole factors, pixel-exact).
+  (1: the art only at whole factors, pixel-exact), `side_width`, `orbit_height`,
+  `agents_split` (the desk's columns, as fractions).
 - **Fonts**: the terminals, the explorer and the monitors use Unifont, or
-  raylib's pixel font by choice: **PIXEL / UNIFONT** in the Orbital view, `F`
+  raylib's pixel font by choice: **Pixel / Unifont** in the Orbit window, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in
   `settings.ini`).
 - **Project window**: click a directory to expand it, a file to open it. **+File**,

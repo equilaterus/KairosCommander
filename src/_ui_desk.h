@@ -17,6 +17,7 @@ Rectangle KC_DeskLimits(void);
 void    KC_DeskOpenWindow(EKC_Win win);
 void    KC_DeskOpenLauncher(bool show);
 void    KC_DeskSetupLook(GUI_Setup *setup);
+void    KC_DeskSetupLayout(void);
 void    KC_DeskApplyLayout(void);
 void    KC_DeskDockAll(void);
 void    KC_DeskCapture(void);
@@ -57,6 +58,7 @@ static bool KC_DeskVisible(EKC_Win win)
 
 void KC_DeskOpenWindow(EKC_Win win)
 {
+    if (GUI_GetWindow(KC_WIN_ID(win)) != NULL) return;
     KC_Placement *placement = &APP.workspace.windows[win];
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
@@ -64,7 +66,8 @@ void KC_DeskOpenWindow(EKC_Win win)
     opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     GUI_OpenWindowOpt(opt);
-    if (placement->docked) GUI_DockWindow(opt.id, placement->slot);
+    // The project in its slot of the desk; the others float
+    if (win == EKC_Win_Explorer) GUI_DockWindow(opt.id, KC_SLOT_FOLDER);
 }
 
 void KC_DeskOpenLauncher(bool show)
@@ -88,54 +91,92 @@ void KC_DeskOpenLauncher(bool show)
 }
 
 // > DOCKING
-// The workspace's layout: the slots sized as it says, each window docked in
-// its slot or floating in its shape
+// The desk's layout: three columns, two cockpits and at the right the orbit
+// over the project (the explorer of the focused ship's worktree). Its
+// sizes come from the settings and follow the edges as they are dragged.
+// The editor, the terminal and the other windows float over it; any window
+// dropped on a slot's target docks there.
+static const GUI_DockLayout KC_DESK_LAYOUT = {
+    .name       = "Commander",
+    .columns    = 3,   .rows = 2,   .slot_count = 4,
+    .slots = {
+        [KC_SLOT_AGENT_A]   = { .id = "agent_a", .x = 0, .y = 0, .x_end = 0, .y_end = 1 },
+        [KC_SLOT_AGENT_B]   = { .id = "agent_b", .x = 1, .y = 0, .x_end = 1, .y_end = 1 },
+        [KC_SLOT_ORBIT]     = { .id = "orbit",   .x = 2, .y = 0, .x_end = 2, .y_end = 0 },
+        [KC_SLOT_FOLDER]    = { .id = "folder",  .x = 2, .y = 1, .x_end = 2, .y_end = 1 },
+    },
+};
+
+void KC_DeskSetupLayout(void)
+{
+    float side  = Clamp(APP.settings.side_width, 0.1f, 0.6f);
+    float orbit = Clamp(APP.settings.orbit_height, 0.1f, 0.9f);
+    float split = Clamp(APP.settings.agents_split, 0.1f, 0.9f) * (1 - side);
+    GUI_SetDockLayoutCustom(&KC_DESK_LAYOUT);
+    Rectangle *rects = GUI_CTX.state->dock_rects;
+    rects[KC_SLOT_AGENT_A]  = (Rectangle){ 0, 0, split, 1 };
+    rects[KC_SLOT_AGENT_B]  = (Rectangle){ split, 0, 1 - side - split, 1 };
+    rects[KC_SLOT_ORBIT]    = (Rectangle){ 1 - side, 0, side, orbit };
+    rects[KC_SLOT_FOLDER]   = (Rectangle){ 1 - side, orbit, side, 1 - orbit };
+}
+
+// The project's editor and terminal where they floated (each project keeps
+// its shapes); the layout's windows stay docked as they are
 void KC_DeskApplyLayout(void)
 {
-    float left  = Clamp(APP.workspace.explorer_width, 0.1f, 0.7f);
-    float down  = Clamp(APP.workspace.terminal_height, 0.1f, 0.85f);
-    GUI_SetDockLayout(EGUI_DockLayout_LeftMain);
-    Rectangle *rects = GUI_CTX.state->dock_rects;
-    rects[EKC_Win_Explorer] = (Rectangle){ 0, 0, left, 1 };
-    rects[EKC_Win_Editor]   = (Rectangle){ left, 0, 1 - left, 1 - down };
-    rects[EKC_Win_Terminal] = (Rectangle){ left, 1 - down, 1 - left, down };
-    for (int i = 0; i < EKC_Win_Count; i++) {
+    for (int i = EKC_Win_Editor; i < EKC_Win_Count; i++) {
         GUI_Window *window      = GUI_GetWindow(KC_WIN_ID(i));
         KC_Placement *placement = &APP.workspace.windows[i];
-        if (window == NULL) continue;
-        Rectangle shape = { placement->x, placement->y, placement->width, placement->height };
-        if (window->docked) window->float_shape = shape;
-        else                window->shape = shape;
-        if (placement->docked)      GUI_DockWindow(window->id, placement->slot);
-        else if (window->docked)    GUI_UndockWindow(window->id);
+        if (window == NULL || window->docked || window->maximized) continue;
+        window->shape = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     }
 }
 
-// Every main window shown and docked in its own slot, the slots' sizes kept
+// The desk as it starts: the orbit and the project docked at the right, the
+// cockpits in sight in the two columns, the editor and the terminal floating
 void KC_DeskDockAll(void)
 {
+    if (GUI_GetDockLayout(GUI_CTX.state->dock_layout) != &GUI_CTX.state->dock_custom) KC_DeskSetupLayout();
+    KC_SpaceOpenOrbit();
+    if (GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer)) == NULL) KC_DeskOpenWindow(EKC_Win_Explorer);
     for (int i = 0; i < EKC_Win_Count; i++) {
         GUI_Window *window = GUI_GetWindow(KC_WIN_ID(i));
-        if (window == NULL) KC_DeskOpenWindow(i);
-        else {
-            if (window->maximized) GUI_UnmaximizeWindow(window->id);
-            GUI_RestoreWindow(window->id);
-        }
+        if (window == NULL) continue;
+        if (window->maximized) GUI_UnmaximizeWindow(window->id);
+        if (i != EKC_Win_Explorer) GUI_UndockWindow(window->id);
     }
-    for (int i = 0; i < EKC_Win_Count; i++) {
-        if (GUI_GetDockedWindow(i) != KC_WIN_ID(i)) GUI_UndockWindow(GUI_GetDockedWindow(i));
-        GUI_DockWindow(KC_WIN_ID(i), i);
+    GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Explorer));
+    int orbit = GUI_GetDockedWindow(KC_SLOT_ORBIT), folder = GUI_GetDockedWindow(KC_SLOT_FOLDER);
+    if (orbit != 0 && orbit != KC_ORBIT_ID) GUI_UndockWindow(orbit);
+    if (folder != 0 && folder != KC_WIN_ID(EKC_Win_Explorer)) GUI_UndockWindow(folder);
+    GUI_DockWindow(KC_ORBIT_ID, KC_SLOT_ORBIT);
+    GUI_DockWindow(KC_WIN_ID(EKC_Win_Explorer), KC_SLOT_FOLDER);
+    // The cockpits in sight, front first, into the two columns
+    for (int slot = KC_SLOT_AGENT_A; slot <= KC_SLOT_AGENT_B; slot++) {
+        int id = GUI_GetDockedWindow(slot);
+        if (id != 0 && (id < KC_SHIP_WIN_ID(0) || id >= KC_SHIP_WIN_ID(KC_MAX_SESSIONS))) GUI_UndockWindow(id);
     }
-    KC_AppStatus(false, "All windows docked");
+    for (int z = 0; z < GUI_CountWindows(); z++) {
+        GUI_Window *window = GUI_GetWindowByZindex(z);
+        if (window == NULL || window->minimized || window->id < KC_SHIP_WIN_ID(0) || window->id >= KC_SHIP_WIN_ID(KC_MAX_SESSIONS)) continue;
+        if (window->maximized) GUI_UnmaximizeWindow(window->id);
+        if (window->docked && window->dock_slot <= KC_SLOT_AGENT_B) continue;
+        int slot = GUI_GetDockedWindow(KC_SLOT_AGENT_A) == 0 ? KC_SLOT_AGENT_A : GUI_GetDockedWindow(KC_SLOT_AGENT_B) == 0 ? KC_SLOT_AGENT_B : -1;
+        if (slot >= 0) GUI_DockWindow(window->id, slot);
+    }
+    KC_AppStatus(false, "Desk: cockpits, orbit and project docked");
 }
 
-// The windows as the user left them, into the workspace
+// The windows as the user left them: the columns' sizes into the settings,
+// the floating shapes into the workspace
 void KC_DeskCapture(void)
 {
     const Rectangle *rects = GUI_CTX.state->dock_rects;
-    if (GUI_CTX.state->dock_layout == EGUI_DockLayout_LeftMain) {
-        APP.workspace.explorer_width    = rects[EKC_Win_Explorer].width;
-        APP.workspace.terminal_height   = rects[EKC_Win_Terminal].height;
+    if (GUI_CTX.state->dock_layout == EGUI_DockLayout_Custom) {
+        float side = rects[KC_SLOT_ORBIT].width;
+        APP.settings.side_width     = side;
+        APP.settings.orbit_height   = rects[KC_SLOT_ORBIT].height;
+        if (side < 1) APP.settings.agents_split = rects[KC_SLOT_AGENT_A].width / (1 - side);
     }
     for (int i = 0; i < EKC_Win_Count; i++) {
         GUI_Window *window      = GUI_GetWindow(KC_WIN_ID(i));

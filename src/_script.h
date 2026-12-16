@@ -99,7 +99,8 @@ static void KC_ScriptRun(char *command)
         char *name = strchr(argument, '|'), *prompt = NULL;
         if (name != NULL) { *name++ = '\0'; prompt = strchr(name, '|'); }
         if (prompt != NULL) *prompt++ = '\0';
-        KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "");
+        // As its Launch button: the dialog goes away
+        if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
     else if (strcmp(command, "maximize") == 0) {

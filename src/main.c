@@ -122,7 +122,8 @@ int main(int argc, char **argv)
     KC_MusicStart();
     KC_SessionsLoad(APP.sessions, &APP.session_count);
     KC_DeskOpenLauncher(false);
-    KC_DeskApplyLayout();
+    KC_DeskSetupLayout();
+    KC_DeskDockAll();
     if (argc > 1 || APP.session_count == 0) KC_SpaceOpenNewShip(argc > 1 ? argv[1] : NULL);
     KC_AppStatus(false, "Kairos Commander ready: %d ship%s in orbit", APP.session_count, APP.session_count == 1 ? "" : "s");
 

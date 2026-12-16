@@ -12,12 +12,12 @@ them. Its code editor is a multiline input with a highlighter callback and no
 terminal exists (backlog items), so the IDE adds them on top of its public API
 and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 
-- **Docking** (`_ui_desk.h`): ImKairos's, with the three-slot `LeftMain`
-  layout whose `dock_rects` are set from the workspace (left column, right one
-  split in two). Each window's slot, floating shape and the slots' sizes are
-  saved per project. The IDE keeps the built-in LeftMain layout and sizes its
-  slots itself (ImKairos's own layouts, task 07-D, are whole cells of a grid;
-  the workspace keeps fractions). Not in ImKairos yet: saving layouts (07-G: the IDE's workspace
+- **Docking** (`_ui_desk.h`): ImKairos's, with the desk's own four-slot
+  layout (`GUI_SetDockLayoutCustom`): two cockpit columns, the orbit over the
+  project at the right. Its `dock_rects` come from `settings.ini` (`[space]`
+  side_width, orbit_height, agents_split) and go back there as the edges are
+  dragged; the editor's and the terminal's floating shapes are kept per
+  project. Not in ImKairos yet: saving layouts (07-G: the IDE's workspace
   does it), docked windows behind floating ones (07-E), tabs of windows in one
   slot (07-F), Dock/Undock in the window menu (07-C). A hidden window leaves
   its slot empty on purpose: the other windows keep their place.

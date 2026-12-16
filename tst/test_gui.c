@@ -251,57 +251,69 @@ static Vector2 SlotTarget(int slot)
     return Center(GUI_GetDockSlotTarget(GUI_GetDockSlotShape(slot, APP.limits)));
 }
 
+// The IDE's own tests: the explorer, the editor and the terminal docked
+// side by side (a built-in layout), the orbit away
+static void DockIDE(void)
+{
+    GUI_SetDockLayout(EGUI_DockLayout_LeftMain);
+    for (int i = 0; i < EKC_Win_Count; i++) {
+        if (GUI_GetWindow(KC_WIN_ID(i)) == NULL) KC_DeskOpenWindow(i);
+        GUI_RestoreWindow(KC_WIN_ID(i));
+        GUI_DockWindow(KC_WIN_ID(i), i);
+    }
+    if (GUI_GetWindow(KC_ORBIT_ID) != NULL) GUI_MinimizeWindow(KC_ORBIT_ID);
+}
+
+// The desk: two cockpit columns, the orbit over the project at the right;
+// windows dock on the slots' targets, the edges resize the columns
 static void TestDocking(void)
 {
-    KC_Placement *editor = &APP.workspace.windows[EKC_Win_Editor];
-    KC_Placement *explorer = &APP.workspace.windows[EKC_Win_Explorer];
-    TEST_Expect("the three windows start docked", editor->docked && explorer->docked && APP.workspace.windows[EKC_Win_Terminal].docked);
-    TEST_Expect("each in its own slot", GUI_GetDockedWindow(EKC_Win_Editor) == KC_WIN_ID(EKC_Win_Editor));
-
-    Vector2 start = TitlePoint(EKC_Win_Editor);
-    TEST_IN.mouse = start; Frame();
-    TEST_Click(start); Frame();
-    TEST_Release(); Frame();
-    TEST_Expect("a click on the title keeps it docked", editor->docked);
-    DragTitle(start, (Vector2){ start.x + 150, start.y + 120 });
-    TEST_Expect("dragging the title undocks it", !editor->docked);
-    TEST_Expect("the workspace keeps its floating shape", editor->y > start.y + 60);
-    DragTitle(TitlePoint(EKC_Win_Editor), SlotTarget(EKC_Win_Editor));
-    TEST_Expect("dropping it on its slot's target docks it", editor->docked && editor->slot == EKC_Win_Editor);
-
-    // A drop on a taken slot swaps the windows; Dock all puts them back
-    DragTitle(TitlePoint(EKC_Win_Explorer), SlotTarget(EKC_Win_Terminal));
-    TEST_Expect("the explorer took the terminal's slot", explorer->docked && explorer->slot == EKC_Win_Terminal);
-    TEST_Expect("the terminal took the explorer's", APP.workspace.windows[EKC_Win_Terminal].slot == EKC_Win_Explorer);
+    KC_DeskSetupLayout();
     KC_DeskDockAll(); Frame();
-    TEST_Expect("Dock all puts each in its own slot", explorer->slot == EKC_Win_Explorer && GUI_GetDockedWindow(EKC_Win_Terminal) == KC_WIN_ID(EKC_Win_Terminal));
+    GUI_Window *explorer = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
+    GUI_Window *editor   = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+    TEST_Expect("the orbit is docked at the top right", GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID);
+    TEST_Expect("the project under it", GUI_GetDockedWindow(KC_SLOT_FOLDER) == explorer->id);
+    Rectangle orbit = GUI_GetDockSlotShape(KC_SLOT_ORBIT, APP.limits), folder = GUI_GetDockSlotShape(KC_SLOT_FOLDER, APP.limits);
+    Rectangle a = GUI_GetDockSlotShape(KC_SLOT_AGENT_A, APP.limits), b = GUI_GetDockSlotShape(KC_SLOT_AGENT_B, APP.limits);
+    TEST_Expect("three columns: two cockpits, then the orbit", a.x < b.x && b.x < orbit.x && orbit.x == folder.x && orbit.y < folder.y);
+    TEST_Expect("the editor floats over them", !editor->docked);
 
-    // The edge right of the explorer resizes the slots
-    float before = APP.workspace.explorer_width;
-    Rectangle left = GUI_GetDockSlotShape(EKC_Win_Explorer, APP.limits);
-    Vector2 edge = { left.x + left.width, left.y + 200 };
+    // A window dropped on a slot's target docks there; dragged away it floats
+    GUI_RestoreWindow(editor->id); GUI_RaiseWindow(editor->id); Frame();
+    Vector2 start = TitlePoint(EKC_Win_Editor);
+    DragTitle(start, SlotTarget(KC_SLOT_AGENT_B));
+    TEST_Expect("dropping the editor on a column docks it", editor->docked && editor->dock_slot == KC_SLOT_AGENT_B);
+    DragTitle(TitlePoint(EKC_Win_Editor), (Vector2){ b.x + 40, b.y + 300 });
+    TEST_Expect("dragging its title undocks it", !editor->docked);
+    GUI_MinimizeWindow(editor->id); Frame();
+
+    // The edge left of the right column resizes it, into the settings
+    float before = APP.settings.side_width;
+    Vector2 edge = { orbit.x, folder.y + 100 };
+    TEST_IN.mouse = edge; Frame();
     TEST_Click(edge); Frame();
-    TEST_Drag((Vector2){ edge.x + 150, edge.y }); Frame(); Frame();
+    TEST_Drag((Vector2){ edge.x - 150, edge.y }); Frame(); Frame();
     TEST_Release(); Frame();
-    TEST_Expect("dragging the edge widens the explorer", APP.workspace.explorer_width > before + 0.05f);
-    TEST_Expect("the explorer is still docked", explorer->docked);
+    TEST_Expect("dragging the edge widens the right column", APP.settings.side_width > before + 0.05f);
+    TEST_Expect("the project is still docked", explorer->docked && explorer->dock_slot == KC_SLOT_FOLDER);
 
     // Without a window on screen the dock is not there: its edge neither
     // shows nor takes the click
     for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)
         if (gui_state.window_s[i].id != 0 && !gui_state.window_s[i].minimized) GUI_MinimizeWindow(gui_state.window_s[i].id);
-    left    = GUI_GetDockSlotShape(EKC_Win_Explorer, APP.limits);
-    edge    = (Vector2){ left.x + left.width, left.y + 200 };
-    before  = APP.workspace.explorer_width;
+    orbit   = GUI_GetDockSlotShape(KC_SLOT_ORBIT, APP.limits);
+    edge    = (Vector2){ orbit.x, orbit.y + 200 };
+    before  = APP.settings.side_width;
     TEST_IN.mouse = edge; Frame();
     TEST_Expect("no window: the edge does not show", gui_temp.dock_split_at < 0);
     TEST_Click(edge); Frame();
-    TEST_Drag((Vector2){ edge.x + 150, edge.y }); Frame(); Frame();
+    TEST_Drag((Vector2){ edge.x - 150, edge.y }); Frame(); Frame();
     TEST_Release(); Frame();
-    TEST_Expect("no window: the edge does not resize", APP.workspace.explorer_width == before);
-    TEST_Expect("no window: the layout is kept", gui_state.dock_layout == EGUI_DockLayout_LeftMain);
+    TEST_Expect("no window: the edge does not resize", APP.settings.side_width == before);
+    TEST_Expect("no window: the layout is kept", gui_state.dock_layout == EGUI_DockLayout_Custom);
     KC_DeskDockAll(); Frame();
-    TEST_Expect("the windows come back docked", explorer->docked && GUI_GetDockedWindow(EKC_Win_Editor) == KC_WIN_ID(EKC_Win_Editor));
+    TEST_Expect("the desk comes back", !explorer->minimized && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID);
 }
 
 // Writes a hook event into the session's events directory, as Claude Code's
@@ -391,6 +403,7 @@ static void TestShips(void)
     TEST_Click(Center(ship)); Frame();
     TEST_Release(); Frame();
     TEST_Expect("a click on the ship opens its cockpit window", KC_SpaceCockpitShown(0) && GUI_GetWindowZ(KC_SHIP_WIN_ID(0)) == 0 && APP.session == 0);
+    TEST_Expect("docked in the first cockpit column", GUI_GetDockedWindow(KC_SLOT_AGENT_A) == KC_SHIP_WIN_ID(0));
     TEST_Expect("its worktree is the open project", WaitFor(WorktreeOpen, 3));
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
@@ -430,6 +443,7 @@ static void TestShips(void)
     GUI_SetFocus(NULL);
     TEST_Key(KEY_ESCAPE); Frame();
     TEST_Expect("Escape puts the cockpit away", !KC_SpaceCockpitShown(0));
+    TEST_Expect("its column is free again", GUI_GetDockedWindow(KC_SLOT_AGENT_A) == 0);
     TEST_Expect("its Claude Code goes on", APP.terms[session->term].running);
     KC_SpaceOpenCockpit(0); Frame();
     TEST_Expect("the cockpit again", KC_SpaceCockpitShown(0));
@@ -506,9 +520,10 @@ int main(void)
     KC_SpaceLoad();
     KC_DeskOpenLauncher(false);
     for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
-    KC_DeskApplyLayout();
+    KC_DeskSetupLayout();
+    KC_DeskDockAll();
     TEST_Expect("project opens", KC_AppOpenProject(project));
-    KC_DeskDockAll();       // The windows tested docked, as in the desk of before
+    DockIDE();
     Frames(3);
 
     TestExplorerOpensFile();
@@ -517,8 +532,8 @@ int main(void)
     TestExternalChange();
     TestTerminal();
     TestCommands();
-    TestDocking();
     TestExplorerPrompts();
+    TestDocking();
     TestShips();
 
     KC_AppCloseProject();
