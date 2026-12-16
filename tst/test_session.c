@@ -43,6 +43,55 @@ static void TestJson(void)
     CHECK(KC_JsonString("\"\xc3\xb1\xc3\xb1\xc3\xb1\"", text, 6) && strcmp(text, "\xc3\xb1\xc3\xb1") == 0);
 }
 
+// An instruction reaches Claude Code only when it is up and without a dialog,
+// its Enter apart from its text, and stays until UserPromptSubmit says it
+// arrived
+static void TestOutbox(void)
+{
+    KC_Session session;
+    memset(&session, 0, sizeof(session));
+    session.state = EKC_Ship_Launching;
+    CHECK(KC_SessionOutboxPut(&session, "first line\nsecond"));
+    CHECK(!KC_SessionOutboxPut(&session, "another"));                   // One at a time, nothing replaced
+    CHECK(KC_SessionOutboxStep(&session, true, 1.0) == EKC_OutboxStep_None);   // Not started yet
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"SessionStart\",\"source\":\"resume\"}");
+    CHECK(session.claude_ready);
+    CHECK(KC_SessionOutboxStep(&session, true, 2.0) == EKC_OutboxStep_Type);
+    CHECK(KC_SessionOutboxStep(&session, true, 2.1) == EKC_OutboxStep_None);   // Enter a moment later
+    CHECK(KC_SessionOutboxStep(&session, true, 2.4) == EKC_OutboxStep_Enter);
+    CHECK(session.outbox_state == EKC_Outbox_Sent);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"first line\\nsecond\"}");
+    CHECK(session.outbox_state == EKC_Outbox_Empty && session.outbox[0] == '\0');
+    CHECK(session.message_count == 1 && strcmp(session.messages[0].text, "first line\nsecond") == 0);
+
+    // Not into an authorization dialog: it waits for the answer
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}");
+    CHECK(KC_SessionOutboxPut(&session, "next"));
+    CHECK(KC_SessionOutboxStep(&session, true, 3.0) == EKC_OutboxStep_None);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"ok\"}");
+    CHECK(KC_SessionOutboxStep(&session, true, 3.1) == EKC_OutboxStep_Type);
+    CHECK(KC_SessionOutboxStep(&session, true, 3.5) == EKC_OutboxStep_Enter);
+    // Idle and nothing arrived: Enter once more, then it failed, kept
+    CHECK(KC_SessionOutboxStep(&session, true, 3.5 + KC_OUTBOX_CONFIRM_S + 0.1) == EKC_OutboxStep_Enter);
+    CHECK(KC_SessionOutboxStep(&session, true, 3.6 + 2 * KC_OUTBOX_CONFIRM_S + 0.1) == EKC_OutboxStep_None);
+    CHECK(session.outbox_state == EKC_Outbox_Failed && strcmp(session.outbox, "next") == 0);
+
+    // Claude Code exits on the way: the instruction waits for the next one
+    CHECK(KC_SessionOutboxPut(&session, "again"));
+    CHECK(KC_SessionOutboxStep(&session, true, 50) == EKC_OutboxStep_Type);
+    CHECK(KC_SessionOutboxStep(&session, false, 50.1) == EKC_OutboxStep_None);
+    CHECK(session.outbox_state == EKC_Outbox_Queued && !session.claude_ready);
+
+    // A long answer, whole: never cut
+    static char text[7000], json[7200];
+    for (int i = 0; i < 6000; i++) text[i] = i % 100 == 99 ? 'x' : 'a' + i % 26;
+    text[6000] = '\0';
+    snprintf(json, sizeof(json), "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"%s\"}", text);
+    KC_SessionApplyEvent(&session, json);
+    CHECK(strcmp(session.messages[session.message_count - 1].text, text) == 0);
+    KC_SessionFree(&session);
+}
+
 static void TestEvents(void)
 {
     KC_Session session;
@@ -155,6 +204,14 @@ static void TestWorktree(void)
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
         "{\"content\":\"A | B\",\"status\":\"completed\",\"activeForm\":\"Doing A\"}]}}");
+    // A long answer with lines (longer than any line buffer) and an
+    // instruction that had not arrived: both whole the next time
+    static char long_text[6100], long_json[6300];
+    for (int i = 0; i < 6000; i++) long_text[i] = i % 80 == 79 ? '|' : 'a' + i % 26;
+    long_text[6000] = '\0';
+    snprintf(long_json, sizeof(long_json), "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"%s\\nend\"}", long_text);
+    KC_SessionApplyEvent(&session, long_json);
+    CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
     CHECK(KC_SessionsSave(&session, 1));
     KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
@@ -162,7 +219,11 @@ static void TestWorktree(void)
     CHECK(strcmp(loaded[0].id, session.id) == 0 && strcmp(loaded[0].dir, session.dir) == 0);
     CHECK(loaded[0].started && loaded[0].state == EKC_Ship_Dormant && loaded[0].term == -1);
     CHECK(loaded[0].task_count == 1 && loaded[0].tasks[0].state == EKC_Task_Done && strcmp(loaded[0].tasks[0].active, "Doing A") == 0);
-    CHECK(loaded[0].message_count == 1 && strcmp(loaded[0].messages[0].text, "hi") == 0);
+    CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
+    CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
+          && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
+    CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
+    KC_SessionFree(&loaded[0]);
     KC_SessionFree(&session);
 
     // Not a repository: it works in the project itself
@@ -187,6 +248,7 @@ int main(void)
 
     TestJson();
     TestEvents();
+    TestOutbox();
     TestWorktree();
 
     char command[400];

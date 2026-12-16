@@ -36,6 +36,9 @@
 #define KC_MAX_CHANGED      12
 #define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
+#define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
+#define KC_OUTBOX_ENTER_S   0.3         // From the text typed to its Enter
+#define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
 
 // > TYPES
 // A child process whose output (stdout and stderr) is read without blocking
@@ -74,8 +77,25 @@ typedef enum {
 
 typedef struct {
     bool            from_user;
-    char            text[1024];
+    char            *text;          // Whole, on the heap (KC_SessionFree)
 } KC_Message;
+
+// An instruction on its way to Claude Code: typed into its prompt only when
+// it has started (SessionStart) and shows no dialog, Enter a moment later,
+// and kept until its UserPromptSubmit arrives. Nothing typed is lost.
+typedef enum {
+    EKC_Outbox_Empty,
+    EKC_Outbox_Queued,      // Waits for Claude Code to be ready
+    EKC_Outbox_Typed,       // In its prompt; Enter comes next
+    EKC_Outbox_Sent,        // Enter pressed; waits for UserPromptSubmit
+    EKC_Outbox_Failed,      // No UserPromptSubmit after two Enters
+} EKC_Outbox;
+
+typedef enum {
+    EKC_OutboxStep_None,
+    EKC_OutboxStep_Type,    // Its text into Claude Code's prompt, as a paste
+    EKC_OutboxStep_Enter,
+} EKC_OutboxStep;
 
 typedef struct {
     char            id[40];                 // Claude Code's session id (a UUID)
@@ -96,6 +116,11 @@ typedef struct {
     KC_Message      messages[KC_MAX_MESSAGES];  // Oldest first
     int             message_count;
     int             events;                 // Events read since it opened
+    bool            claude_ready;           // Its Claude Code reported SessionStart
+    char            outbox[KC_OUTBOX_MAX];
+    EKC_Outbox      outbox_state;
+    int             outbox_enters;
+    double          outbox_time;
     double          last_event;
     // git, in the worktree
     bool            git_ok;
@@ -136,6 +161,9 @@ const char *KC_SessionCurrentTask(const KC_Session *session);
 bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
+bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
+void    KC_SessionOutboxClear(KC_Session *session);
+EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
 
 bool    KC_SessionsLoad(KC_Session *list, int *count);
 bool    KC_SessionsSave(const KC_Session *list, int count);
@@ -492,14 +520,27 @@ bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, cons
 // > EVENTS
 static void KC_SessionMessage(KC_Session *session, bool from_user, const char *text)
 {
-    if (text[0] == '\0') return;
+    if (text == NULL || text[0] == '\0') return;
     if (session->message_count == KC_MAX_MESSAGES) {
+        free(session->messages[0].text);
         memmove(&session->messages[0], &session->messages[1], (KC_MAX_MESSAGES - 1) * sizeof(KC_Message));
         session->message_count--;
     }
     KC_Message *message = &session->messages[session->message_count++];
     message->from_user = from_user;
-    snprintf(message->text, sizeof(message->text), "%s", text);
+    message->text      = strdup(text);
+    if (message->text == NULL) session->message_count--;
+}
+
+// A string field of the event, whole, on the heap; NULL if it has none
+static char *KC_JsonFieldDup(const char *object, const char *key)
+{
+    const char *value = KC_JsonGet(object, key);
+    if (value == NULL) return NULL;
+    size_t cap = strlen(value) + 1;
+    char *out = malloc(cap);
+    if (out != NULL && !KC_JsonString(value, out, cap)) { free(out); out = NULL; }
+    return out;
 }
 
 static EKC_Task KC_TaskState(const char *status)
@@ -572,14 +613,18 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
     KC_JsonField(json, "tool_name", tool, sizeof(tool));
     const char *input = KC_JsonGet(json, "tool_input");
     if (strcmp(event, "SessionStart") == 0) {
-        session->started = true;
+        session->started        = true;
+        session->claude_ready   = true;
         if (session->state == EKC_Ship_Launching || session->state == EKC_Ship_Dormant) {
             session->state = session->message_count > 0 ? EKC_Ship_Waiting : EKC_Ship_Ready;
             snprintf(session->activity, sizeof(session->activity), "Claude Code ready");
         }
     } else if (strcmp(event, "UserPromptSubmit") == 0) {
-        KC_JsonField(json, "prompt", text, sizeof(text));
-        KC_SessionMessage(session, true, text);
+        char *prompt = KC_JsonFieldDup(json, "prompt");
+        KC_SessionMessage(session, true, prompt);
+        free(prompt);
+        // The instruction on its way arrived
+        if (session->outbox_state == EKC_Outbox_Sent || session->outbox_state == EKC_Outbox_Failed) KC_SessionOutboxClear(session);
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
@@ -606,14 +651,16 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
             session->state = session->message_count > 0 ? EKC_Ship_Waiting : EKC_Ship_Ready;
         }
     } else if (strcmp(event, "Stop") == 0) {
-        KC_JsonField(json, "last_assistant_message", text, sizeof(text));
-        KC_SessionMessage(session, false, text);
+        char *answer = KC_JsonFieldDup(json, "last_assistant_message");
+        KC_SessionMessage(session, false, answer);
+        free(answer);
         session->state = EKC_Ship_Waiting;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
     } else if (strcmp(event, "SessionEnd") == 0) {
-        session->state = EKC_Ship_Dormant;
-        session->permission[0] = '\0';
+        session->state          = EKC_Ship_Dormant;
+        session->claude_ready   = false;
+        session->permission[0]  = '\0';
         snprintf(session->activity, sizeof(session->activity), "Claude Code exited");
     }
 }
@@ -786,7 +833,67 @@ void KC_SessionFree(KC_Session *session)
 {
     KC_ProcFree(&session->git);
     KC_ProcFree(&session->setup);
+    for (int m = 0; m < session->message_count; m++) free(session->messages[m].text);
+    session->message_count = 0;
 }
+
+// > OUTBOX
+bool KC_SessionOutboxPut(KC_Session *session, const char *text)
+{
+    if (session->outbox_state != EKC_Outbox_Empty && session->outbox_state != EKC_Outbox_Failed) return false;
+    if (text[0] == '\0' || strlen(text) >= sizeof(session->outbox)) return false;
+    snprintf(session->outbox, sizeof(session->outbox), "%s", text);
+    session->outbox_state   = EKC_Outbox_Queued;
+    session->outbox_enters  = 0;
+    session->dirty          = true;
+    return true;
+}
+
+void KC_SessionOutboxClear(KC_Session *session)
+{
+    session->outbox[0]      = '\0';
+    session->outbox_state   = EKC_Outbox_Empty;
+    session->outbox_enters  = 0;
+    session->dirty          = true;
+}
+
+// What to do with the instruction now: type it, press Enter, or nothing
+EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now)
+{
+    if (!running) {
+        // Claude Code gone: the instruction waits whole for the next one
+        if (session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent) session->outbox_state = EKC_Outbox_Queued;
+        session->claude_ready = false;
+        return EKC_OutboxStep_None;
+    }
+    bool idle = session->state == EKC_Ship_Ready || session->state == EKC_Ship_Waiting;
+    switch (session->outbox_state) {
+    case EKC_Outbox_Queued:
+        // Not into a dialog (an authorization) nor before Claude Code is up
+        if (!session->claude_ready || session->state == EKC_Ship_Permission) return EKC_OutboxStep_None;
+        session->outbox_state   = EKC_Outbox_Typed;
+        session->outbox_time    = now;
+        return EKC_OutboxStep_Type;
+    case EKC_Outbox_Typed:
+        if (now - session->outbox_time < KC_OUTBOX_ENTER_S) return EKC_OutboxStep_None;
+        session->outbox_state   = EKC_Outbox_Sent;
+        session->outbox_time    = now;
+        session->outbox_enters++;
+        return EKC_OutboxStep_Enter;
+    case EKC_Outbox_Sent:
+        // While Claude Code works it takes it at its pace; idle, it should
+        // have arrived: one more Enter (the text may still be in the
+        // prompt), then it failed, kept for the user
+        if (!idle || now - session->outbox_time < KC_OUTBOX_CONFIRM_S) return EKC_OutboxStep_None;
+        if (session->outbox_enters >= 2) { session->outbox_state = EKC_Outbox_Failed; return EKC_OutboxStep_None; }
+        session->outbox_time = now;
+        session->outbox_enters++;
+        return EKC_OutboxStep_Enter;
+    default:
+        return EKC_OutboxStep_None;
+    }
+}
+// < OUTBOX
 // < EVENTS
 
 // > STORAGE
@@ -801,6 +908,15 @@ static void KC_IniEscape(const char *text, char *out, size_t size)
         else if (*p != '\r')    out[at++] = *p;
     }
     out[at] = '\0';
+}
+
+// The escaped text on the heap: at most twice as long
+static char *KC_IniEscapeDup(const char *text)
+{
+    size_t size = 2 * strlen(text) + 1;
+    char *out = malloc(size);
+    if (out != NULL) KC_IniEscape(text, out, size);
+    return out;
 }
 
 static void KC_IniUnescape(const char *text, char *out, size_t size)
@@ -837,8 +953,10 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         session->state      = EKC_Ship_Dormant;
     }
     KC_Session *session = &reading->list[reading->count - 1];
-    char text[4200];
-    KC_IniUnescape(value, text, sizeof(text));
+    size_t size = strlen(value) + 1;
+    char *text = malloc(size);
+    if (text == NULL) return;
+    KC_IniUnescape(value, text, size);
     if (strcmp(key, "id") == 0)             snprintf(session->id, sizeof(session->id), "%s", text);
     else if (strcmp(key, "name") == 0)      snprintf(session->name, sizeof(session->name), "%s", text);
     else if (strcmp(key, "repo") == 0)      snprintf(session->repo, sizeof(session->repo), "%s", text);
@@ -863,7 +981,11 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         snprintf(task->active, sizeof(task->active), "%s", fields[3] ? fields[3] : "");
     } else if (strcmp(key, "message") == 0 && strlen(text) > 2) {
         KC_SessionMessage(session, text[0] == 'u', text + 2);
+    } else if (strcmp(key, "outbox") == 0 && text[0] != '\0') {
+        // An instruction that had not arrived: it goes the next time
+        KC_SessionOutboxPut(session, text);
     }
+    free(text);
 }
 
 bool KC_SessionsLoad(KC_Session *list, int *count)
@@ -885,16 +1007,17 @@ bool KC_SessionsLoad(KC_Session *list, int *count)
 
 bool KC_SessionsSave(const KC_Session *list, int count)
 {
-    char path[KC_PATH_MAX], text[4200];
+    char path[KC_PATH_MAX];
     if (!KC_ConfigPath("sessions.ini", path, sizeof(path))) return false;
     KC_Text out = { 0 };
     KC_TextAdd(&out, "# Kairos Commander sessions: each one a Claude Code session and its worktree\n");
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
-        KC_IniEscape(session->prompt, text, sizeof(text));
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nmission = %s\nworktree = %d\nstarted = %d\nhull = %d\n",
-            i, session->id, session->name, session->repo, session->dir, session->branch, text,
+        char *text = KC_IniEscapeDup(session->prompt);
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\n",
+            i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
             session->worktree, session->started, session->hull);
+        free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];
             char task_text[400];
@@ -906,8 +1029,14 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             KC_TextAdd(&out, "task = %d|%s|%s\n", (int)task->state, task->id, task_text);
         }
         for (int m = 0; m < session->message_count; m++) {
-            KC_IniEscape(session->messages[m].text, text, sizeof(text));
-            KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
+            text = KC_IniEscapeDup(session->messages[m].text);
+            if (text != NULL) KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
+            free(text);
+        }
+        if (session->outbox_state != EKC_Outbox_Empty) {
+            text = KC_IniEscapeDup(session->outbox);
+            if (text != NULL) KC_TextAdd(&out, "outbox = %s\n", text);
+            free(text);
         }
     }
     bool ok = out.text != NULL && KC_WriteFileAtomic(path, out.text);

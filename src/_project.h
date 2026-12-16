@@ -199,8 +199,10 @@ bool KC_IniRead(const char *path, void (*entry)(const char *section, const char 
 {
     FILE *file = fopen(path, "r");
     if (file == NULL) return false;
-    char line[KC_PATH_MAX + 128], section[64] = "";
-    while (fgets(line, sizeof(line), file) != NULL) {
+    // Lines as long as they are (a ship's messages): getline grows the buffer
+    char *line = NULL, section[64] = "";
+    size_t line_size = 0;
+    while (getline(&line, &line_size, file) != -1) {
         char *text = KC_Trim(line);
         if (text[0] == '\0' || text[0] == '#' || text[0] == ';') continue;
         if (text[0] == '[') {
@@ -214,6 +216,7 @@ bool KC_IniRead(const char *path, void (*entry)(const char *section, const char 
         *equals = '\0';
         entry(section, KC_Trim(text), KC_Trim(equals + 1), user);
     }
+    free(line);
     fclose(file);
     return true;
 }

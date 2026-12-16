@@ -329,6 +329,8 @@ static bool WaitFor(bool (*condition)(void), double seconds)
 static bool ShipReady(void)    { return APP.session_count == 1 && APP.sessions[0].term >= 0; }
 static bool ShipWorking(void)  { return APP.sessions[0].state == EKC_Ship_Working && APP.sessions[0].task_count == 2; }
 static bool ShipAsks(void)     { return APP.sessions[0].state == EKC_Ship_Permission; }
+static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outbox_Empty; }
+static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
 
 // The Claude Code stand-in's screen (cat: it shows what it is sent)
@@ -362,7 +364,18 @@ static void TestShips(void)
     TEST_Expect("in a worktree of its own", session->worktree && strstr(session->dir, "/worktrees/probe-") != NULL);
     TEST_Expect("Claude Code starts once the worktree exists", WaitFor(ShipReady, 10) && APP.terms[session->term].running);
 
+    // An instruction before Claude Code is up waits for it, whole, then
+    // goes; it is kept until Claude Code says it arrived
+    APP.session = 0;
+    TEST_Expect("an instruction is taken before Claude Code starts", KC_AppSendToClaude("early words"));
+    Frames(30);
+    TEST_Expect("it waits for Claude Code's SessionStart", session->outbox_state == EKC_Outbox_Queued && !ClaudeShows("early words", 0));
+    TEST_Expect("one at a time: the next one is refused, not lost", !KC_AppSendToClaude("second words"));
     HookEvent(session, "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}");
+    TEST_Expect("Claude Code up: it is typed", ClaudeShows("early words", 3));
+    TEST_Expect("then its Enter", WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"early words\"}");
+    TEST_Expect("UserPromptSubmit: it arrived", WaitFor(OutboxEmpty, 3));
     HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Port it\"}");
     HookEvent(session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
         "{\"content\":\"One\",\"status\":\"completed\",\"activeForm\":\"Doing one\"},"
@@ -388,6 +401,9 @@ static void TestShips(void)
     TEST_ExpectString("typing goes to the instruction field", SPACE.cockpits[0].input, "hello ship");
     TEST_Key(KEY_ENTER); Frame();
     TEST_Expect("Enter sends it to Claude Code", ClaudeShows("hello ship", 3) && SPACE.cockpits[0].input[0] == '\0');
+    TEST_Expect("its Enter apart", WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"hello ship\"}");
+    TEST_Expect("and it arrived", WaitFor(OutboxEmpty, 3));
 
     // An authorization: ALLOW answers Claude Code's prompt
     HookEvent(session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"make test\"}}");

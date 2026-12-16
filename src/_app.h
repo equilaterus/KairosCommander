@@ -175,7 +175,7 @@ int     KC_AppCommandSlot(EKC_Cmd command);
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
-void    KC_AppSendToClaude(const char *text);
+bool    KC_AppSendToClaude(const char *text);
 void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
 void    KC_AppCloseTerminal(int order_index);
@@ -687,8 +687,9 @@ static void KC_AppStartClaude(KC_Session *session)
         session->state = EKC_Ship_Dormant;
         return;
     }
-    session->state = EKC_Ship_Launching;
-    session->dirty = true;
+    session->state          = EKC_Ship_Launching;
+    session->claude_ready   = false;
+    session->dirty          = true;
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }
 
@@ -730,26 +731,20 @@ void KC_AppEnterSession(int index)
         KC_AppOpenProject(session->dir);
 }
 
-// Typed into Claude Code's prompt, then Enter
-void KC_AppSendToClaude(const char *text)
+// Into the ship's outbox: typed into Claude Code's prompt when it is ready
+// (KC_AppPollSessions), kept until Claude Code says it arrived. A dormant
+// ship's Claude Code starts. False, and nothing taken, while an earlier
+// instruction is still on its way.
+bool KC_AppSendToClaude(const char *text)
 {
     KC_Session *session = KC_AppSession();
-    if (session == NULL || session->term < 0 || !APP.terms[session->term].running) {
-        KC_AppStatus(true, "Claude Code is not running in this ship");
-        return;
+    if (session == NULL) return false;
+    if (!KC_SessionOutboxPut(session, text)) {
+        KC_AppStatus(true, "%s: the last instruction has not arrived yet", session->name);
+        return false;
     }
-    KC_Terminal *term = &APP.terms[session->term];
-    const unsigned char *p = (const unsigned char *)text;
-    while (*p != '\0') {
-        // UTF-8 to codepoints, as the keyboard sends them
-        unsigned codepoint = *p++;
-        int more = codepoint >= 0xF0 ? 3 : codepoint >= 0xE0 ? 2 : codepoint >= 0xC0 ? 1 : 0;
-        if (more) codepoint &= 0x3F >> more;
-        while (more-- > 0 && (*p & 0xC0) == 0x80) codepoint = (codepoint << 6) | (*p++ & 0x3F);
-        if (codepoint == '\n') KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_SHIFT);
-        else KC_TermChar(term, codepoint, VTERM_MOD_NONE);
-    }
-    KC_TermKey(term, VTERM_KEY_ENTER, VTERM_MOD_NONE);
+    if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    return true;
 }
 
 // Claude Code's permission prompt: Enter takes its first choice (yes), Esc
@@ -777,6 +772,17 @@ static void KC_AppPollSessions(double now)
             session->permission[0] = '\0';
             snprintf(session->activity, sizeof(session->activity), "Claude Code exited (%d)", APP.terms[session->term].exit_status);
         }
+        // The instruction on its way: typed as a paste, Enter apart, so
+        // Claude Code never takes the Enter as part of the text
+        bool running = session->term >= 0 && APP.terms[session->term].running;
+        EKC_Outbox before = session->outbox_state;
+        switch (KC_SessionOutboxStep(session, running, now)) {
+        case EKC_OutboxStep_Type:   KC_TermPaste(&APP.terms[session->term], session->outbox); break;
+        case EKC_OutboxStep_Enter:  KC_TermKey(&APP.terms[session->term], VTERM_KEY_ENTER, VTERM_MOD_NONE); break;
+        default: break;
+        }
+        if (session->outbox_state == EKC_Outbox_Failed && before != EKC_Outbox_Failed)
+            KC_AppStatus(true, "%s: Claude Code did not take the instruction; it is kept in the cockpit", session->name);
         // The selected ship's directory, once its worktree exists
         if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)

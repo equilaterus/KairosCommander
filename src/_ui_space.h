@@ -1097,8 +1097,12 @@ static void KC_MainScreen(int index, Rectangle screen)
     Rectangle activity = GUI_GridNextY();
     DrawRectangleRec((Rectangle){ activity.x, activity.y, activity.width, 1 }, (Color){ 40, 70, 72, 255 });
     const char *spinner = "|/-\\";
-    KC_ScreenText(TextFormat("%c %s", active ? spinner[(int)(GetTime() * 3) % 4] : '*', session->activity[0] ? session->activity : "-"),
-        activity.x, activity.y + 2, activity.x + activity.width, KC_CRT_TEAL);
+    // Working with no event for a while: said, as it is (no progress made up)
+    double quiet = session->last_event > 0 ? GetTime() - session->last_event : 0;
+    char silence[48] = "";
+    if (session->state == EKC_Ship_Working && quiet >= 60) snprintf(silence, sizeof(silence), "  [no news for %d min]", (int)(quiet / 60));
+    KC_ScreenText(TextFormat("%c %s%s", active ? spinner[(int)(GetTime() * 3) % 4] : '*', session->activity[0] ? session->activity : "-", silence),
+        activity.x, activity.y + 2, activity.x + activity.width, quiet >= 180 && silence[0] ? KC_CRT_WHITE : KC_CRT_TEAL);
 
     // The conversation: what is left above the authorization and the field
     bool permission = session->state == EKC_Ship_Permission;
@@ -1108,6 +1112,10 @@ static void KC_MainScreen(int index, Rectangle screen)
     int columns = (int)((conversation.width - 2 * cw) / cw);
     int lines = 0;
     for (int m = 0; m < session->message_count; m++) lines += KC_ScreenWrap(session->messages[m].text, columns, NULL, NULL);
+    // The instruction on its way, after the conversation, until Claude Code takes it
+    const char *outbox_state = session->outbox_state == EKC_Outbox_Queued ? (session->claude_ready ? "[waits: Claude Code is busy with a dialog]" : "[waits for Claude Code to start]")
+                             : session->outbox_state == EKC_Outbox_Empty || session->outbox_state == EKC_Outbox_Failed ? NULL : "[sending]";
+    if (outbox_state != NULL) lines += KC_ScreenWrap(session->outbox, columns, NULL, NULL) + 1;
     int visible = (int)(conversation.height / APP.mono.ch);
     if (GUI_CheckCollisionCursorControlWin(conversation)) {
         GUI_CTX.temp->window_wheel_child = true;
@@ -1117,7 +1125,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     if (session->state == EKC_Ship_Launching && session->term >= 0) {
         // Until Claude Code reports (a question before it starts): its screen
         KC_TermTail(&APP.terms[session->term], conversation, KC_CRT_DIM);
-    } else if (session->message_count == 0) {
+    } else if (session->message_count == 0 && outbox_state == NULL) {
         KC_ScreenText("Type an instruction below and press Enter.", conversation.x, conversation.y, conversation.x + conversation.width, KC_CRT_DIM);
     } else {
         KC_ScreenWrapDraw draw = { conversation, conversation.y, lines - visible - (int)cockpit->scroll, KC_CRT_TEXT, NULL };
@@ -1126,6 +1134,12 @@ static void KC_MainScreen(int index, Rectangle screen)
             draw.color  = session->messages[m].from_user ? KC_CRT_WHITE : KC_CRT_TEXT;
             draw.mark   = session->messages[m].from_user ? ">" : "C";
             KC_ScreenWrap(session->messages[m].text, columns, KC_ScreenWrapLine, &draw);
+        }
+        if (outbox_state != NULL) {
+            draw.color  = KC_CRT_DIM;
+            draw.mark   = ">";
+            KC_ScreenWrap(session->outbox, columns, KC_ScreenWrapLine, &draw);
+            KC_ScreenWrapLine(outbox_state, &draw);
         }
     }
 
@@ -1140,14 +1154,21 @@ static void KC_MainScreen(int index, Rectangle screen)
     }
     // The instruction field, Enter sends it to this ship's Claude Code
     GUI_GridForCols(6, row + 6);
+    // Not taken by Claude Code: back into the field, to send again or change
+    if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
+        snprintf(cockpit->input, sizeof(cockpit->input), "%s", session->outbox);
+        KC_SessionOutboxClear(session);
+    }
     bool typed_enter = GUI_IsFocused(cockpit->input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
     GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Text);
     bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Send", NULL);
     if ((typed_enter || send) && cockpit->input[0] != '\0') {
         KC_AppEnterSession(index);
-        KC_AppSendToClaude(cockpit->input);
-        cockpit->input[0]   = '\0';
-        cockpit->scroll     = 0;
+        // Kept in the field if it cannot go yet
+        if (KC_AppSendToClaude(cockpit->input)) {
+            cockpit->input[0]   = '\0';
+            cockpit->scroll     = 0;
+        }
         GUI_SetFocus(cockpit->input);
     }
 }
