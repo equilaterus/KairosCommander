@@ -45,6 +45,7 @@
     "lists it and opens it in a window. To show how something looks, save a screenshot and give its path."
 #define KC_OUTBOX_ENTER_S   0.3         // From the text typed to its Enter
 #define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
+#define KC_CLAUDE_READY_S   15.0        // Running this long without SessionStart: taken as ready
 
 // > TYPES
 // A child process whose output (stdout and stderr) is read without blocking
@@ -124,6 +125,7 @@ typedef struct {
     int             message_count;
     int             events;                 // Events read since it opened
     bool            claude_ready;           // Its Claude Code reported SessionStart
+    double          claude_since;           // When its Claude Code was started (the application's clock)
     // Its context window, from Claude Code's status line (status.json)
     bool            ctx_known;              // Claude Code said how full it is
     float           ctx_percent;            // 0..100
@@ -169,7 +171,9 @@ void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
 // Claude Code's status line JSON (its context window), as it gives it
 void    KC_SessionApplyStatus(KC_Session *session, const char *json);
-// The argv to start Claude Code for it (resuming once it ran), in `store`
+// Claude Code keeps its conversation: there is something to resume
+bool    KC_SessionHasConversation(const KC_Session *session);
+// The argv to start Claude Code for it (resuming its conversation), in `store`
 int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
 void    KC_SessionProgress(const KC_Session *session, int *done, int *total);
 const char *KC_SessionCurrentTask(const KC_Session *session);
@@ -866,6 +870,25 @@ static void KC_JsonEscape(const char *text, char *out, size_t size)
     out[at] = '\0';
 }
 
+// Claude Code's transcript: $CLAUDE_CONFIG_DIR (or ~/.claude)/projects/
+// <the directory, every character but letters and digits as '-'>/<id>.jsonl
+bool KC_SessionHasConversation(const KC_Session *session)
+{
+    char base[KC_PATH_MAX], mangled[KC_PATH_MAX], path[3 * KC_PATH_MAX];
+    const char *config = getenv("CLAUDE_CONFIG_DIR"), *home = getenv("HOME");
+    if (config != NULL && config[0] != '\0') snprintf(base, sizeof(base), "%s", config);
+    else if (home != NULL) snprintf(base, sizeof(base), "%s/.claude", home);
+    else return false;
+    size_t i = 0;
+    for (; session->dir[i] != '\0' && i + 1 < sizeof(mangled); i++) {
+        char c = session->dir[i];
+        mangled[i] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : '-';
+    }
+    mangled[i] = '\0';
+    snprintf(path, sizeof(path), "%s/projects/%s/%s.jsonl", base, mangled, session->id);
+    return access(path, F_OK) == 0;
+}
+
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
 {
     static const char *events_names[] = {
@@ -906,11 +929,14 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     argv[count++] = settings;
     argv[count++] = "-n";
     argv[count++] = name;
-    argv[count++] = session->started ? "--resume" : "--session-id";
+    // Resumed only when its conversation exists: a session that never got a
+    // prompt has none, and --resume would end at once
+    bool resume = session->started && KC_SessionHasConversation(session);
+    argv[count++] = resume ? "--resume" : "--session-id";
     argv[count++] = id;
     argv[count++] = "--append-system-prompt";
     argv[count++] = (char *)KC_SESSION_SYSTEM;
-    if (!session->started && session->prompt[0] != '\0') {
+    if (!resume && session->prompt[0] != '\0') {
         argv[count++] = "--";
         argv[count++] = (char *)session->prompt;
     }
@@ -997,16 +1023,20 @@ EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double no
         // Claude Code gone: the instruction waits whole for the next one
         if (session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent) session->outbox_state = EKC_Outbox_Queued;
         session->claude_ready = false;
+        session->claude_since = 0;
         return EKC_OutboxStep_None;
     }
     bool idle = session->state == EKC_Ship_Ready || session->state == EKC_Ship_Waiting;
     switch (session->outbox_state) {
-    case EKC_Outbox_Queued:
-        // Not into a dialog (an authorization) nor before Claude Code is up
-        if (!session->claude_ready || session->state == EKC_Ship_Permission) return EKC_OutboxStep_None;
+    case EKC_Outbox_Queued: {
+        // Not into a dialog (an authorization) nor before Claude Code is up;
+        // its SessionStart missed, it is up after a while anyway
+        bool up = session->claude_ready || (session->claude_since > 0 && now - session->claude_since > KC_CLAUDE_READY_S);
+        if (!up || session->state == EKC_Ship_Permission) return EKC_OutboxStep_None;
         session->outbox_state   = EKC_Outbox_Typed;
         session->outbox_time    = now;
         return EKC_OutboxStep_Type;
+    }
     case EKC_Outbox_Typed:
         if (now - session->outbox_time < KC_OUTBOX_ENTER_S) return EKC_OutboxStep_None;
         session->outbox_state   = EKC_Outbox_Sent;

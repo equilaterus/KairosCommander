@@ -1,3 +1,4 @@
+#include <ctype.h>
 // Session tests: Claude Code's hook events as they come (JSON), the hook
 // command itself run by a real shell, a real git worktree and its status,
 // and sessions.ini, on a temporary configuration and repository
@@ -75,6 +76,15 @@ static void TestOutbox(void)
     CHECK(KC_SessionOutboxStep(&session, true, 3.5 + KC_OUTBOX_CONFIRM_S + 0.1) == EKC_OutboxStep_Enter);
     CHECK(KC_SessionOutboxStep(&session, true, 3.6 + 2 * KC_OUTBOX_CONFIRM_S + 0.1) == EKC_OutboxStep_None);
     CHECK(session.outbox_state == EKC_Outbox_Failed && strcmp(session.outbox, "next") == 0);
+
+    // No SessionStart (a hook missed): up after KC_CLAUDE_READY_S anyway
+    KC_Session quiet;
+    memset(&quiet, 0, sizeof(quiet));
+    quiet.state = EKC_Ship_Launching;
+    quiet.claude_since = 10;
+    CHECK(KC_SessionOutboxPut(&quiet, "hello"));
+    CHECK(KC_SessionOutboxStep(&quiet, true, 12) == EKC_OutboxStep_None);
+    CHECK(KC_SessionOutboxStep(&quiet, true, 10 + KC_CLAUDE_READY_S + 1) == EKC_OutboxStep_Type);
 
     // Claude Code exits on the way: the instruction waits for the next one
     CHECK(KC_SessionOutboxPut(&session, "again"));
@@ -233,7 +243,20 @@ static void TestWorktree(void)
     // Before the first answer it says nothing: the ship keeps what it knew
     KC_SessionApplyStatus(&session, "{\"context_window\":{\"context_window_size\":1000000,\"current_usage\":null,\"used_percentage\":null}}");
     CHECK(session.ctx_known && session.ctx_percent == 40);
+    // Resumed only when Claude Code keeps its conversation: started and
+    // never prompted, it starts again with its id
     session.started = true;
+    argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
+    CHECK(argc == 11 && strcmp(argv[5], "--session-id") == 0 && !KC_SessionHasConversation(&session));
+    char transcript[2048], mangled[700];
+    snprintf(command, sizeof(command), "%s/claude", base);
+    setenv("CLAUDE_CONFIG_DIR", command, 1);
+    size_t m = 0;
+    for (; session.dir[m] && m + 1 < sizeof(mangled); m++) mangled[m] = isalnum((unsigned char)session.dir[m]) ? session.dir[m] : '-';
+    mangled[m] = '\0';
+    snprintf(transcript, sizeof(transcript), "mkdir -p '%s/projects/%s' && touch '%s/projects/%s/%s.jsonl'", command, mangled, command, mangled, session.id);
+    CHECK(Run(transcript) == 0);
+    CHECK(KC_SessionHasConversation(&session));
     argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
     CHECK(argc == 9 && strcmp(argv[5], "--resume") == 0);
 

@@ -24,6 +24,7 @@
 //   image N                  the selected ship's N-th image, in the image window
 //   hangar N | launch N      ship N to the hangar, or back in orbit
 //   view active|hangar       the orbit window's tab
+//   input text               the selected cockpit's field (\n: a new line)
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
 //   status {json}            its status line's JSON (the context window)
@@ -93,6 +94,15 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
     else if (strcmp(command, "hangar") == 0)    KC_SpaceSetHangar(atoi(argument) - 1, true);
     else if (strcmp(command, "launch") == 0)    KC_SpaceSetHangar(atoi(argument) - 1, false);
+    else if (strcmp(command, "input") == 0 && APP.session >= 0) {
+        char *out = SPACE.cockpits[APP.session].input;
+        size_t at = 0;
+        for (const char *p = argument; *p && at + 1 < sizeof(SPACE.cockpits[0].input); p++) {
+            if (p[0] == '\\' && p[1] == 'n') { out[at++] = '\n'; p++; }
+            else out[at++] = *p;
+        }
+        out[at] = '\0';
+    }
     else if (strcmp(command, "view") == 0)      SPACE.orbit_tab = strcmp(argument, "hangar") == 0;
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {

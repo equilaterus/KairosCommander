@@ -727,6 +727,7 @@ static void KC_AppStartClaude(KC_Session *session)
     }
     session->state          = EKC_Ship_Launching;
     session->claude_ready   = false;
+    session->claude_since   = GetTime();
     session->dirty          = true;
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }

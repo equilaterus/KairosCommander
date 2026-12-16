@@ -89,6 +89,7 @@ typedef struct {
     char            input[1024];        // The instruction field
     float           scroll;             // Conversation lines scrolled back
     Rectangle       buttons[8];         // Where its buttons were drawn
+    Rectangle       input_rect;         // Where its instruction field was drawn
     bool            art;                // Drawn with its art, or compact
     int             mode;               // 0 auto, 1 art, 2 compact (settings' cockpit_art at first)
     bool            mode_set;
@@ -1149,7 +1150,9 @@ static void KC_MainScreen(int index, Rectangle screen)
     bool permission = session->state == EKC_Ship_Permission;
     char probe[1][KC_PATH_MAX];
     bool with_images = KC_SessionImages(session, probe, 1) > 0;
-    float bottom = (permission ? 2 : 1) * (row + 6) + (with_images ? row + 6 : 0);
+    // The field: three lines of its font, less on a short monitor
+    float input_h = fminf(3 * GUI_TextLineHeight(GUI_GetFont()) + 12, fmaxf(row + 6, screen.height * 0.3f));
+    float bottom = (permission ? row + 6 : 0) + (with_images ? row + 6 : 0) + input_h + 2;
     GUI_GridForXY(0, -row, bottom);
     Rectangle conversation = GUI_GridNextY();
     int columns = (int)((conversation.width - 2 * cw) / cw);
@@ -1195,8 +1198,6 @@ static void KC_MainScreen(int index, Rectangle screen)
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Allow", NULL)) { KC_AppEnterSession(index); KC_AppAnswerPermission(true); }
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Deny", NULL))    { KC_AppEnterSession(index); KC_AppAnswerPermission(false); }
     }
-    // The instruction field, Enter sends it to this ship's Claude Code
-    GUI_GridForCols(6, row + 6);
     // The images its messages name: a click opens one in the image window
     static char images[16][KC_PATH_MAX];
     int image_count = KC_SessionImages(session, images, 16);
@@ -1212,15 +1213,35 @@ static void KC_MainScreen(int index, Rectangle screen)
         snprintf(cockpit->input, sizeof(cockpit->input), "%s", session->outbox);
         KC_SessionOutboxClear(session);
     }
-    bool typed_enter = GUI_IsFocused(cockpit->input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER));
-    GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Text);
-    bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "Send", NULL);
-    if ((typed_enter || send) && cockpit->input[0] != '\0') {
-        KC_AppEnterSession(index);
-        // Kept in the field if it cannot go yet
-        if (KC_AppSendToClaude(cockpit->input)) {
-            cockpit->input[0]   = '\0';
-            cockpit->scroll     = 0;
+    // The instruction field, in lines: Enter sends it to this ship's Claude
+    // Code, Shift+Enter is a new line. While one is on its way, the button
+    // says so; a click takes it back into the field.
+    GUI_GridForCols(6, input_h);
+    cockpit->input_rect = GUI_GridAt(0, 0);
+    bool typed_enter = GUI_IsFocused(cockpit->input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !KC_ShiftDown();
+    // The text as it was before Enter put its new line in it (wherever the caret is)
+    static char before[sizeof(((KC_Cockpit *)0)->input)];
+    if (typed_enter) snprintf(before, sizeof(before), "%s", cockpit->input);
+    GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
+    bool pending = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent;
+    bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), pending ? EGUI_ThemeColor_Orange : EGUI_ThemeColor_Abstractica), pending ? "Sending\n(take back)" : "Send", NULL);
+    if (send && pending) {
+        // Back into the field, before or after what is there
+        char back[sizeof(cockpit->input)];
+        snprintf(back, sizeof(back), "%s%s%s", session->outbox, cockpit->input[0] ? "\n" : "", cockpit->input);
+        snprintf(cockpit->input, sizeof(cockpit->input), "%s", back);
+        KC_SessionOutboxClear(session);
+        GUI_SetFocus(cockpit->input);
+    } else if (typed_enter || send) {
+        // Enter has just put a new line in the field: it is not part of it
+        if (typed_enter) snprintf(cockpit->input, sizeof(cockpit->input), "%s", before);
+        if (cockpit->input[0] != '\0') {
+            KC_AppEnterSession(index);
+            // Kept in the field if it cannot go yet
+            if (KC_AppSendToClaude(cockpit->input)) {
+                cockpit->input[0]   = '\0';
+                cockpit->scroll     = 0;
+            }
         }
         GUI_SetFocus(cockpit->input);
     }

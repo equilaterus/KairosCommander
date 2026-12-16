@@ -492,6 +492,24 @@ static void TestShips(void)
     TEST_Expect("it opens in the image window", image != NULL && !image->minimized && IsTextureValid(SPACE.image) && SPACE.image.width == 40);
     TEST_ExpectString("named in its title", image->title, "Image: look.png");
     GUI_MinimizeWindow(KC_IMAGE_ID); Frame();
+    // With images listed the field stays where it is: a click on it, two
+    // lines (Shift+Enter), Enter sends them
+    KC_SpaceOpenCockpit(0); Frame(); Frame();
+    Rectangle field = SPACE.cockpits[0].input_rect;
+    TEST_IN.mouse = Center(field); Frame();
+    TEST_Click(Center(field)); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("a click on the field gives it the keyboard", GUI_IsFocused(SPACE.cockpits[0].input));
+    TEST_Type("line one"); Frame();
+    Press(KEY_LEFT_SHIFT, KEY_ENTER);
+    TEST_Type("line two"); Frame();
+    TEST_ExpectString("Shift+Enter is a new line", SPACE.cockpits[0].input, "line one\nline two");
+    TEST_Key(KEY_ENTER); Frame();
+    TEST_Expect("Enter sends both lines", SPACE.cockpits[0].input[0] == '\0' && strcmp(session->outbox, "line one\nline two") == 0);
+    TEST_Expect("and they reach Claude Code", ClaudeShows("line two", 3) && WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"line one\\nline two\"}");
+    TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
+
     // In the Project window an image opens in the image window, not as text
     GUI_Window *files = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
     GUI_RestoreWindow(files->id); GUI_RaiseWindow(files->id);
