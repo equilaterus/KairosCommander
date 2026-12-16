@@ -331,6 +331,19 @@ static void HookEvent(KC_Session *session, const char *json)
     rename(path, final);
 }
 
+// Writes the status line's JSON where its command does
+static void StatusLine(KC_Session *session, const char *json)
+{
+    char name[96], path[KC_PATH_MAX], temporary[KC_PATH_MAX + 8];
+    snprintf(name, sizeof(name), "sessions/%s/status.json", session->id);
+    KC_ConfigPath(name, path, sizeof(path));
+    snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    FILE *file = fopen(temporary, "w");
+    fputs(json, file);
+    fclose(file);
+    rename(temporary, path);
+}
+
 static bool WaitFor(bool (*condition)(void), double seconds)
 {
     double end = RealTime() + seconds;
@@ -393,9 +406,16 @@ static void TestShips(void)
         "{\"content\":\"One\",\"status\":\"completed\",\"activeForm\":\"Doing one\"},"
         "{\"content\":\"Two\",\"status\":\"in_progress\",\"activeForm\":\"Doing two\"}]}}");
     TEST_Expect("its hook events give its state and tasks", WaitFor(ShipWorking, 3));
-    float before = SPACE.ships_view[0].radius;
-    Frames(60);
-    TEST_Expect("half its tasks done: it comes nearer, slowly", SPACE.ships_view[0].radius < before - 0.01f && SPACE.ships_view[0].radius > 0.9f);
+    // Its context window, from Claude Code's status line: it moves right,
+    // toward the Earth (the limit), calmly
+    float before = SPACE.ships_view[0].position.x, lane = SPACE.ships_view[0].position.y;
+    StatusLine(session, "{\"context_window\":{\"context_window_size\":1000000,\"used_percentage\":50}}");
+    Frames(30);
+    float moved = SPACE.ships_view[0].position.x;
+    TEST_Expect("half its context used: it moves right, calmly", moved > before + 5 && moved < KC_ShipTarget(0).x - 5 && session->ctx_percent == 50);
+    Frames(600);
+    TEST_Expect("and gets halfway to the limit, in its lane", fabsf(SPACE.ships_view[0].position.x - KC_ShipTarget(0).x) < 2
+        && SPACE.ships_view[0].position.y == lane && KC_ShipTarget(0).x < KC_LimitX());
 
     // A click on the ship: its cockpit, its worktree the open project
     Rectangle ship = KC_SpaceShipRect(0);
@@ -405,6 +425,21 @@ static void TestShips(void)
     TEST_Expect("a click on the ship opens its cockpit window", KC_SpaceCockpitShown(0) && GUI_GetWindowZ(KC_SHIP_WIN_ID(0)) == 0 && APP.session == 0);
     TEST_Expect("docked in the first cockpit column", GUI_GetDockedWindow(KC_SLOT_AGENT_A) == KC_SHIP_WIN_ID(0));
     TEST_Expect("its worktree is the open project", WaitFor(WorktreeOpen, 3));
+
+    // The project window says whose files it shows, and opens them even
+    // when the editor was never opened on this desk
+    GUI_Window *project = GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer));
+    GUI_RestoreWindow(project->id); Frame(); Frame();
+    TEST_ExpectString("the project window names the ship", project->title, "Project: Probe");
+    if (GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor)) != NULL) GUI_RemoveWindow(KC_WIN_ID(EKC_Win_Editor));
+    Frame();
+    TEST_Expect("a click on a file of the worktree", ClickRow("main.c"));
+    TEST_Release(); Frame();
+    GUI_Window *shown = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+    TEST_Expect("opens it in the editor, shown", shown != NULL && !shown->minimized && APP.doc_selected >= 0
+        && strstr(APP.docs[APP.doc_selected].path, "/worktrees/probe-") != NULL);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
+    GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
     // The instruction field, an ImKairos input in the main monitor: Enter

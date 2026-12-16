@@ -6,11 +6,11 @@
 //
 //   Orbit     a window: space, the Earth and a ship per session, pixel
 //             art at about 640x480 scaled by a whole factor with
-//             nearest-neighbor. A ship's distance comes from its real task
-//             list (done / total); with no list it keeps a high orbit and
-//             shows activity, never a made-up percentage. A ship that waits
-//             for the user flies a slow holding loop. A click on a ship opens
-//             its cockpit.
+//             nearest-neighbor. Each ship has its lane, in order, top to
+//             bottom, and moves right toward the Earth as its context window
+//             fills (Claude Code's status line); unknown, it waits at the
+//             start, never a made-up percentage. A ship that waits for the
+//             user bobs in its lane. A click on a ship opens its cockpit.
 //   Cockpit   an ImKairos window per ship: the cockpit art (its windshield
 //             showing the Earth where the ship is) scaled to the window, and
 //             over its monitors ImKairos controls laid out with the grid: the
@@ -553,24 +553,37 @@ static Color KC_ShipStateColor(EKC_Ship state)
     }
 }
 
-// The orbit a session's state asks for: 0 low .. 1 far. With a task list,
-// done / total; without one it stays high (no progress is made up).
-static float KC_ShipTargetRadius(const KC_Session *session)
+// > LANES
+// Each ship flies its own lane, in order, top to bottom; along it, from the
+// left (an empty context window) to the Earth at the right (its limit). The
+// context comes from Claude Code's status line; unknown, the ship waits at
+// the start of its lane.
+static Vector2 KC_EarthCenter(void)
 {
-    int done, total;
-    KC_SessionProgress(session, &done, &total);
-    if (session->state == EKC_Ship_Failed || session->state == EKC_Ship_Launching) return 1.0f;
-    if (total > 0) return 0.95f - 0.95f * (float)done / (float)total;
-    return session->state == EKC_Ship_Dormant ? 1.0f : 0.85f;
+    float d = (float)KC_SpaceEarthDiameter();
+    return (Vector2){ floorf(SPACE.width - d * 0.3f), floorf(SPACE.height / 2.0f) };
 }
 
-// The ellipse of the orbits around the Earth's center, in logical pixels
-static Vector2 KC_OrbitSize(float radius)
+// The context window's limit: just before the Earth
+static float KC_LimitX(void)
 {
-    float earth = KC_SpaceEarthDiameter() / 2.0f;
-    float far_x = SPACE.width * 0.46f, far_y = SPACE.height * 0.34f;
-    float near_x = earth + 34, near_y = earth * 0.55f + 30;
-    return (Vector2){ near_x + (far_x - near_x) * radius, near_y + (far_y - near_y) * radius };
+    return KC_EarthCenter().x - KC_SpaceEarthDiameter() / 2.0f - 8;
+}
+
+static float KC_LaneHeight(void)
+{
+    float top = 6 + 2 * KC_PIX_LINE, bottom = SPACE.height - KC_PIX_LINE - 6;
+    int count = APP.session_count > 0 ? APP.session_count : 1;
+    return fminf(KC_SHIP_CELL + 6, (bottom - top) / count);
+}
+
+static Vector2 KC_ShipTarget(int index)
+{
+    const KC_Session *session = &APP.sessions[index];
+    float top = 6 + 2 * KC_PIX_LINE, lane = KC_LaneHeight();
+    float start = 6 + KC_SHIP_CELL / 2.0f, end = KC_LimitX() - KC_SHIP_CELL / 2.0f;
+    float done = session->ctx_known ? session->ctx_percent / 100 : 0;
+    return (Vector2){ floorf(start + (end - start) * done), floorf(top + lane * (index + 0.5f)) };
 }
 
 static void KC_ShipsUpdate(float dt)
@@ -578,62 +591,38 @@ static void KC_ShipsUpdate(float dt)
     for (int i = 0; i < APP.session_count; i++) {
         KC_Session *session = &APP.sessions[i];
         KC_ShipView *ship = &SPACE.ships_view[i];
+        Vector2 target = KC_ShipTarget(i);
         if (!ship->placed) {
-            // New ships appear far away, each at its own angle
             ship->placed    = true;
-            ship->angle     = 2.4f * i + (float)(KC_Hash(session->id, strlen(session->id)) % 60) / 100.0f;
-            ship->radius    = 1.0f;
-            ship->direction = 0;
+            ship->angle     = (float)(KC_Hash(session->id, strlen(session->id)) % 60) / 10.0f;   // Its view of the Earth
+            ship->position  = target;
         }
-        float target = KC_ShipTargetRadius(session);
-        // Slow, as a ship: minutes to change orbit
+        // Calm: a few seconds to reach where its context puts it
         float pace = APP.settings.ship_speed;
-        ship->radius += (target - ship->radius) * fminf(1, dt * 0.02f * pace);
-        bool holding = KC_SessionWaitsForUser(session);
-        // Barely drifting: a working ship takes about a quarter of an hour per orbit
-        float speed = session->state == EKC_Ship_Working ? 0.007f : session->state == EKC_Ship_Launching ? 0.005f : 0.0f;
-        if (!holding) ship->angle += speed * pace * dt / sqrtf(0.35f + ship->radius);
-        ship->hold += (holding ? 0.12f : 0.0f) * pace * dt;
-        Vector2 size = KC_OrbitSize(ship->radius);
-        Vector2 anchor = { cosf(ship->angle) * size.x, sinf(ship->angle) * size.y };
-        // Holding pattern: a small loop around where it stopped
-        if (holding) {
-            anchor.x += cosf(ship->hold) * 6 - 6;
-            anchor.y += sinf(ship->hold) * 3;
-        }
-        // Working without a task list: a slow breathing of the orbit shows activity
-        if (session->state == EKC_Ship_Working && session->task_count == 0) {
-            float breath = sinf((float)GetTime() * 0.1f + i) * 0.015f;
-            anchor.x *= 1 + breath;
-            anchor.y *= 1 + breath;
-        }
-        ship->last      = ship->position;
-        ship->position  = anchor;
-        ship->behind    = anchor.y < 0;
-        // It faces along its orbit (the ellipse's tangent), even when barely moving
-        Vector2 tangent = { -sinf(ship->angle) * size.x, cosf(ship->angle) * size.y };
-        float heading = atan2f(-tangent.y, tangent.x);
-        ship->direction = ((int)lroundf(heading / (PI / 4)) + 8) % 8;
+        ship->position.x += (target.x - ship->position.x) * fminf(1, dt * 0.6f * pace);
+        ship->position.y += (target.y - ship->position.y) * fminf(1, dt * 2.0f);
+        // Waiting for the user: a slight bob in its lane
+        ship->hold      += (KC_SessionWaitsForUser(session) ? 0.8f : 0) * pace * dt;
+        ship->radius     = 1 - (session->ctx_known ? session->ctx_percent / 100 : 0);
+        ship->direction  = 0;
+        ship->last       = ship->position;
     }
-}
-
-static Vector2 KC_OrbitalCenter(void)
-{
-    return (Vector2){ floorf(SPACE.width / 2.0f), floorf(SPACE.height / 2.0f + 8) };
 }
 
 Rectangle KC_SpaceShipRect(int index)
 {
-    Vector2 center = Vector2Add(KC_OrbitalCenter(), SPACE.ships_view[index].position);
+    Vector2 center = SPACE.ships_view[index].position;
     Rectangle rect = { floorf(center.x - KC_SHIP_CELL / 2.0f), floorf(center.y - KC_SHIP_CELL / 2.0f), KC_SHIP_CELL, KC_SHIP_CELL };
     return KC_SpaceToScreen(rect);
 }
+// < LANES
 
 static void KC_ShipDraw(int index, bool hovered)
 {
     KC_Session *session = &APP.sessions[index];
     KC_ShipView *ship = &SPACE.ships_view[index];
-    Vector2 center = Vector2Add(KC_OrbitalCenter(), ship->position);
+    Vector2 center = ship->position;
+    if (KC_SessionWaitsForUser(session)) center.y += roundf(sinf(ship->hold) * 2);
     Vector2 corner = { floorf(center.x - KC_SHIP_CELL / 2.0f), floorf(center.y - KC_SHIP_CELL / 2.0f) };
     int hull = session->hull % 3;
     bool engines = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching || KC_SessionWaitsForUser(session);
@@ -666,13 +655,19 @@ static void KC_ShipDraw(int index, bool hovered)
     KC_SessionProgress(session, &done, &total);
     const char *state = KC_ShipStateName(session->state);
     bool blink = KC_SessionWaitsForUser(session) && fmod(GetTime(), 1.0) < 0.5;
-    char line[160];
-    if (total > 0) snprintf(line, sizeof(line), "%s  %d/%d", state, done, total);
-    else snprintf(line, sizeof(line), "%s", state);
+    char line[160], ctx[32] = "CTX ?";
+    if (session->ctx_known) snprintf(ctx, sizeof(ctx), "CTX %d%%", (int)session->ctx_percent);
+    if (total > 0) snprintf(line, sizeof(line), "%s %d/%d  %s", state, done, total, ctx);
+    else snprintf(line, sizeof(line), "%s  %s", state, ctx);
     float x = corner.x + KC_SHIP_CELL - 4, y = corner.y + 8;
-    float width = fminf(150, SPACE.width * 0.3f);
-    bool compact = SPACE.width < 560;      // A small orbit: the name and the state
-    if (x + width > SPACE.width) x = corner.x + 4 - width;
+    float width = fminf(170, SPACE.width * 0.4f);
+    bool compact = SPACE.width < 560 || KC_LaneHeight() < 3 * KC_PIX_LINE + 4;     // The name and the state
+    // Past the middle of its lane: the label at the lane's start, left of it
+    if (x + width > KC_LimitX()) {
+        width = fmaxf(40, corner.x + 2 - 6);
+        x = 6;
+    }
+    if (compact) y = corner.y + KC_SHIP_CELL / 2.0f - KC_PIX_LINE;
     KC_PixText(session->name, x, y, width, hovered ? KC_CRT_WHITE : KC_CRT_TEXT);
     // The task when there is one, then the state
     const char *task = KC_SessionCurrentTask(session);
@@ -706,6 +701,10 @@ static bool KC_MusicFind(char *out, size_t size)
 void KC_MusicStart(void)
 {
     char path[KC_PATH_MAX];
+    // Never under a script (checks, screenshots) or with KC_SILENT: the
+    // person at the computer is not interrupted
+    const char *silent = getenv("KC_SILENT"), *script = getenv("KC_SCRIPT");
+    if ((silent != NULL && silent[0] != '\0') || (script != NULL && script[0] != '\0')) return;
     if (APP.settings.music[0] != '\0') snprintf(path, sizeof(path), "%s", APP.settings.music);
     else if (!KC_MusicFind(path, sizeof(path))) snprintf(path, sizeof(path), "%s", KC_MUSIC_DEFAULT);
     if (!FileExists(path)) {
@@ -1052,7 +1051,12 @@ static void KC_MainScreen(int index, Rectangle screen)
     KC_ScreenText(session->name, name.x, name.y, name.x + name.width, KC_CRT_WHITE);
     bool blink = session->state == EKC_Ship_Permission && fmod(GetTime(), 1.2) < 0.6;
     KC_ScreenText(KC_ShipStateName(session->state), state.x, state.y, state.x + state.width, blink ? KC_CRT_WHITE : KC_ShipStateColor(session->state));
-    KC_ScreenText(session->branch, branch.x, branch.y, branch.x + branch.width, KC_CRT_DIM);
+    // The context window: how full, of how much (Claude Code's own numbers)
+    if (session->ctx_known)
+        KC_ScreenText(TextFormat("CTX %d%%  %ldK/%ldK", (int)session->ctx_percent, session->ctx_tokens / 1000, session->ctx_size / 1000),
+            branch.x, branch.y, branch.x + branch.width, session->ctx_percent >= 80 ? KC_CRT_RED : KC_CRT_TEAL);
+    else
+        KC_ScreenText(session->branch, branch.x, branch.y, branch.x + branch.width, KC_CRT_DIM);
 
     // Progress, from the task list only
     int done, total;
@@ -1532,21 +1536,26 @@ static void KC_OrbitalView(void)
 {
     KC_SCREEN = KC_CRT_COLORS;
     KC_SpaceBackground();
-    Vector2 center = KC_OrbitalCenter();
+    Vector2 center = KC_EarthCenter();
     // The ship under the mouse: the nearest one's cell
     SPACE.hovered_ship = -1;
     float best = 1e9f;
     for (int i = 0; i < APP.session_count; i++) {
-        Vector2 at = Vector2Add(center, SPACE.ships_view[i].position);
+        Vector2 at = SPACE.ships_view[i].position;
         float distance = Vector2Distance(at, SPACE.mouse);
         if (SPACE.mouse_free && distance < 20 && distance < best) { best = distance; SPACE.hovered_ship = i; }
     }
-    // The far side first, then the Earth, then the near side
-    for (int pass = 0; pass < 2; pass++) {
-        if (pass == 1) KC_SpaceEarth(center, KC_SpaceEarthDiameter());
-        for (int i = 0; i < APP.session_count; i++)
-            if (SPACE.ships_view[i].behind == (pass == 0)) KC_ShipDraw(i, i == SPACE.hovered_ship);
+    // The Earth at the right, the context window's limit before it, a
+    // dotted lane per ship, then the ships
+    KC_SpaceEarth(center, KC_SpaceEarthDiameter());
+    float limit = KC_LimitX(), top = 6 + 2 * KC_PIX_LINE, lane = KC_LaneHeight();
+    for (int y = (int)top; y < SPACE.height - KC_PIX_LINE - 6; y += 4) DrawPixel((int)limit, y, KC_CRT_DIM);
+    KC_PixText("LIMIT", limit - KC_PixWidth("LIMIT") - 3, top - KC_PIX_LINE, 0, KC_CRT_DIM);
+    for (int i = 0; i < APP.session_count; i++) {
+        int y = (int)(top + lane * (i + 0.5f));
+        for (int x = 6; x < (int)limit; x += 6) DrawPixel(x, y, (Color){ 60, 70, 80, 255 });
     }
+    for (int i = 0; i < APP.session_count; i++) KC_ShipDraw(i, i == SPACE.hovered_ship);
     // The fleet, at the top
     int waiting = 0, working = 0;
     for (int i = 0; i < APP.session_count; i++) {

@@ -190,6 +190,7 @@ KC_Terminal *KC_AppSelectedTerminal(void);
 void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
+void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
 
@@ -572,9 +573,13 @@ void KC_AppStop(void)
 // > WINDOWS
 void KC_AppShowWindow(EKC_Win win)
 {
+    if (APP.opening_project) return;
+    // Opened the first time it is needed (the desk starts without it)
+    if (GUI_GetWindow(KC_WIN_ID(win)) == NULL) KC_DeskOpenWindow(win);
     GUI_Window *window = GUI_GetWindow(KC_WIN_ID(win));
-    if (window == NULL || APP.opening_project) return;
+    if (window == NULL) return;
     if (window->minimized) GUI_RestoreWindow(window->id);
+    GUI_RaiseWindow(window->id);
 }
 // < WINDOWS
 

@@ -22,6 +22,7 @@
 //   button BUILD|...|BACK    a button of the selected ship's cockpit
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
+//   status {json}            its status line's JSON (the context window)
 //   move x y                 the mouse, in screen pixels
 #include "_ui_desk.h"
 
@@ -116,6 +117,7 @@ static void KC_ScriptRun(char *command)
     }
     else if (strcmp(command, "say") == 0)       KC_AppSendToClaude(argument);
     else if (strcmp(command, "event") == 0 && KC_AppSession() != NULL) KC_SessionApplyEvent(KC_AppSession(), argument);
+    else if (strcmp(command, "status") == 0 && KC_AppSession() != NULL) KC_SessionApplyStatus(KC_AppSession(), argument);
     else if (strcmp(command, "move") == 0) {
         float x = 0, y = 0;
         sscanf(argument, "%f %f", &x, &y);

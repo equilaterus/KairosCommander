@@ -12,6 +12,7 @@ void    KC_ExplorerContents(GUI_Window *window);
 void    KC_LauncherContents(GUI_Window *window);
 
 void    KC_SpaceOpenNewShip(const char *repo);  // _ui_space.h
+static EGUI_ThemeColor KC_ShipStateTheme(EKC_Ship state);   // _ui_space.h
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -194,16 +195,25 @@ static void KC_ExplorerTree(Rectangle area)
 
 void KC_ExplorerContents(GUI_Window *window)
 {
-    (void)window;
+    // Whose files: the ship whose worktree is open, named in the title too
+    static char title[96];
+    KC_Session *ship = KC_AppSession();
+    bool ships = ship != NULL && APP.project_open && strcmp(APP.project, ship->dir) == 0;
+    if (ships)                  snprintf(title, sizeof(title), "Project: %s", ship->name);
+    else if (APP.project_open)  snprintf(title, sizeof(title), "Project: %s", KC_Basename(APP.project));
+    else                        snprintf(title, sizeof(title), "Project");
+    window->title = title;
     if (!APP.project_open) {
         GUI_GridForY(KC_ROW_H);
-        GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No project open.");
+        GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "No ship selected." : "No ships yet.");
+        GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "Click a ship in the Orbit: its worktree shows here." : "Launch one: its worktree shows here.");
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "New ship...", NULL))
             KC_SpaceOpenNewShip(NULL);
         return;
     }
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBox(GUI_GridNextY()), KC_Basename(APP.project));
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), ships ? KC_ShipStateTheme(ship->state) : EGUI_ThemeColor_Gray),
+        ships ? TextFormat("%s  ·  %s", ship->name, ship->branch[0] ? ship->branch : KC_Basename(APP.project)) : KC_Basename(APP.project));
     GUI_GridForCols(4, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+File", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewFile);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+Dir", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewDir);

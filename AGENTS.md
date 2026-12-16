@@ -29,6 +29,8 @@
   run in parallel; do not add steps that serialize them.
 - `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
   screenshots and workflow checks: `gamescope --backend headless -- ...`.
+- Tests and scripted runs never make sound: the music does not start under
+  `KC_SCRIPT` or `KC_SILENT`, and the tests do not open the audio device.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.
   Never delete a project tree recursively.
 - The PTY terminal is the one process substrate for shells, Claude Code and the

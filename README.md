@@ -34,10 +34,13 @@ them.
 - **Orbit**: the Earth and a ship per agent session, in its own window. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
-  the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Ships approach the Earth
-  as their real task list gets done (Claude's TodoWrite / Task tools); with no
-  list they keep a high orbit and only show activity. A ship that waits for you
-  (a permission, the end of a turn) flies a holding loop. One click on a ship (or
+  the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Each ship flies its own lane, in order, top
+  to bottom, and moves right toward the Earth as its context window fills
+  (Claude Code's own numbers, from its status line: `CTX 45%`); the dotted
+  **LIMIT** before the Earth is the window's end. With nothing reported yet it
+  waits at the start of its lane. The cockpit shows the tasks (TodoWrite /
+  Task tools) and `CTX 45%  450K/1000K`. A ship that waits for you
+  (a permission, the end of a turn) bobs in its lane. One click on a ship (or
   `1`-`9`) opens its cockpit. Sessions are kept: a dormant ship resumes its own
   Claude Code conversation (`claude --resume <id>`) when you enter it.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
@@ -64,7 +67,9 @@ them.
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
-deleted by the IDE. Nothing is changed in your Claude Code configuration.
+deleted by the IDE, and a status line command that writes its context window
+to `sessions/<id>/status.json` (in these sessions it replaces your own status
+line). Nothing is changed in your Claude Code configuration.
 
 - **Music**: Broky's *Drift Over D* (`art/broky/ai/mus`) plays repeating in the
   background; a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,

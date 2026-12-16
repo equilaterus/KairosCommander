@@ -117,6 +117,12 @@ typedef struct {
     int             message_count;
     int             events;                 // Events read since it opened
     bool            claude_ready;           // Its Claude Code reported SessionStart
+    // Its context window, from Claude Code's status line (status.json)
+    bool            ctx_known;              // Claude Code said how full it is
+    float           ctx_percent;            // 0..100
+    long            ctx_tokens, ctx_size;
+    char            model[48];
+    long            status_mtime;
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -154,6 +160,8 @@ bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, c
 void    KC_SessionPoll(KC_Session *session, double now);
 void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
+// Claude Code's status line JSON (its context window), as it gives it
+void    KC_SessionApplyStatus(KC_Session *session, const char *json);
 // The argv to start Claude Code for it (resuming once it ran), in `store`
 int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
 void    KC_SessionProgress(const KC_Session *session, int *done, int *total);
@@ -305,6 +313,15 @@ bool KC_JsonString(const char *value, char *out, size_t cap)
         }
     }
     out[at] = '\0';
+    return true;
+}
+
+// A number value (not null, not a string)
+static bool KC_JsonNumber(const char *value, double *out)
+{
+    const char *p = KC_JsonSpace(value);
+    if (p == NULL || !(*p == '-' || (*p >= '0' && *p <= '9'))) return false;
+    *out = strtod(p, NULL);
     return true;
 }
 
@@ -741,6 +758,58 @@ static void KC_SessionReadGit(KC_Session *session)
     }
 }
 
+// > CONTEXT
+// The status line command of Claude Code gets, as JSON, its context window:
+// context_window_size, used_percentage (null before the first answer) and
+// current_usage (the tokens of the last request). It writes it to
+// sessions/<id>/status.json; the ship is drawn from it.
+void KC_SessionApplyStatus(KC_Session *session, const char *json)
+{
+    const char *window = KC_JsonGet(json, "context_window");
+    double size = 0, percent = 0, tokens = 0, part;
+    if (window == NULL) return;
+    KC_JsonNumber(KC_JsonGet(window, "context_window_size"), &size);
+    const char *usage = KC_JsonGet(window, "current_usage");
+    static const char *parts[] = { "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens" };
+    for (int i = 0; usage != NULL && i < 3; i++)
+        if (KC_JsonNumber(KC_JsonGet(usage, parts[i]), &part)) tokens += part;
+    bool known = KC_JsonNumber(KC_JsonGet(window, "used_percentage"), &percent);
+    if (!known && tokens > 0 && size > 0) { percent = 100 * tokens / size; known = true; }
+    if (size > 0) session->ctx_size = (long)size;
+    if (known) {
+        session->ctx_known      = true;
+        session->ctx_percent    = percent < 0 ? 0 : percent > 100 ? 100 : (float)percent;
+        session->ctx_tokens     = tokens > 0 ? (long)tokens : (long)(percent / 100 * size);
+        session->dirty          = true;
+    }
+    const char *model = KC_JsonGet(json, "model");
+    if (model != NULL) KC_JsonField(model, "display_name", session->model, sizeof(session->model));
+}
+
+static bool KC_SessionStatusPath(const KC_Session *session, char *out, size_t size)
+{
+    char name[96];
+    snprintf(name, sizeof(name), "sessions/%s/status.json", session->id);
+    return KC_ConfigPath(name, out, size);
+}
+
+static void KC_SessionReadStatus(KC_Session *session)
+{
+    char path[KC_PATH_MAX];
+    struct stat info;
+    if (!KC_SessionStatusPath(session, path, sizeof(path)) || stat(path, &info) != 0) return;
+    if ((long)info.st_mtime * 1000 + info.st_mtim.tv_nsec / 1000000 == session->status_mtime) return;
+    session->status_mtime = (long)info.st_mtime * 1000 + info.st_mtim.tv_nsec / 1000000;
+    FILE *file = fopen(path, "r");
+    if (file == NULL) return;
+    char json[16384];
+    size_t got = fread(json, 1, sizeof(json) - 1, file);
+    fclose(file);
+    json[got] = '\0';
+    KC_SessionApplyStatus(session, json);
+}
+// < CONTEXT
+
 void KC_SessionPoll(KC_Session *session, double now)
 {
     if (session->setup.running && KC_ProcPoll(&session->setup)) {
@@ -758,6 +827,7 @@ void KC_SessionPoll(KC_Session *session, double now)
     if (now >= session->next_poll) {
         session->next_poll = now + KC_SESSION_POLL_S;
         KC_SessionReadEvents(session, now);
+        KC_SessionReadStatus(session);
     }
     if (session->git.running) {
         if (KC_ProcPoll(&session->git)) {
@@ -803,8 +873,15 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     for (size_t i = 0; i < sizeof(events_names) / sizeof(events_names[0]) && at < size; i++)
         at += (size_t)snprintf(store + at, size - at, "%s\"%s\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"%s\"}]}]",
             i ? "," : "", events_names[i], escaped);
+    // The status line: its JSON (the context window) into status.json; it shows nothing
+    char status[KC_PATH_MAX], status_command[KC_PATH_MAX + 200], status_escaped[2 * KC_PATH_MAX + 400];
+    snprintf(status, sizeof(status), "%s", events);
+    char *slash = strrchr(status, '/');
+    if (slash != NULL) *slash = '\0';
+    snprintf(status_command, sizeof(status_command), "d='%s'; t=$(mktemp \"$d/.s.XXXXXX\") && cat > \"$t\" && mv \"$t\" \"$d/status.json\"", status);
+    KC_JsonEscape(status_command, status_escaped, sizeof(status_escaped));
     if (at + 3 >= size) return 0;
-    at += (size_t)snprintf(store + at, size - at, "}}") + 1;
+    at += (size_t)snprintf(store + at, size - at, "},\"statusLine\":{\"type\":\"command\",\"command\":\"%s\"}}", status_escaped) + 1;
     char *settings = store;
     char *name = store + at;
     at += (size_t)snprintf(name, size - at, "%s", session->name) + 1;
@@ -981,6 +1058,13 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         snprintf(task->active, sizeof(task->active), "%s", fields[3] ? fields[3] : "");
     } else if (strcmp(key, "message") == 0 && strlen(text) > 2) {
         KC_SessionMessage(session, text[0] == 'u', text + 2);
+    } else if (strcmp(key, "context") == 0) {
+        // percent|tokens|size
+        float percent = 0;
+        long tokens = 0, size = 0;
+        if (sscanf(text, "%f|%ld|%ld", &percent, &tokens, &size) == 3) {
+            session->ctx_known = true; session->ctx_percent = percent; session->ctx_tokens = tokens; session->ctx_size = size;
+        }
     } else if (strcmp(key, "outbox") == 0 && text[0] != '\0') {
         // An instruction that had not arrived: it goes the next time
         KC_SessionOutboxPut(session, text);
@@ -1033,6 +1117,8 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             if (text != NULL) KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
             free(text);
         }
+        if (session->ctx_known)
+            KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         if (session->outbox_state != EKC_Outbox_Empty) {
             text = KC_IniEscapeDup(session->outbox);
             if (text != NULL) KC_TextAdd(&out, "outbox = %s\n", text);

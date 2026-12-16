@@ -197,6 +197,26 @@ static void TestWorktree(void)
     KC_SessionEventsDir(&session, events, sizeof(events));
     snprintf(command, sizeof(command), "test -z \"$(ls -A '%s')\"", events);
     CHECK(Run(command) == 0);       // Read and deleted
+
+    // The status line command, run as Claude Code runs it with its JSON:
+    // the context window into the ship
+    const char *status = strstr(argv[2], "\"statusLine\"");
+    CHECK(status != NULL);
+    char status_command[4096];
+    KC_JsonField(KC_JsonGet(argv[2], "statusLine"), "command", status_command, sizeof(status_command));
+    snprintf(command, sizeof(command), "%s/status.sh", base);
+    file = fopen(command, "w");
+    fprintf(file, "%s\n", status_command);
+    fclose(file);
+    snprintf(script, sizeof(script), "printf '%%s' '{\"model\":{\"display_name\":\"Opus\"},\"context_window\":{\"context_window_size\":1000000,"
+        "\"current_usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":90,\"cache_read_input_tokens\":399900},\"used_percentage\":40}}' | sh '%s'", command);
+    CHECK(Run(script) == 0);
+    session.next_poll = 0;
+    KC_SessionPoll(&session, 100);
+    CHECK(session.ctx_known && session.ctx_percent == 40 && session.ctx_tokens == 400000 && session.ctx_size == 1000000 && strcmp(session.model, "Opus") == 0);
+    // Before the first answer it says nothing: the ship keeps what it knew
+    KC_SessionApplyStatus(&session, "{\"context_window\":{\"context_window_size\":1000000,\"current_usage\":null,\"used_percentage\":null}}");
+    CHECK(session.ctx_known && session.ctx_percent == 40);
     session.started = true;
     argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
     CHECK(argc == 7 && strcmp(argv[5], "--resume") == 0);
@@ -222,6 +242,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
+    CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
     KC_SessionFree(&loaded[0]);
     KC_SessionFree(&session);
