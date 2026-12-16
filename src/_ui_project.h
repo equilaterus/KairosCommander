@@ -12,6 +12,8 @@ void    KC_ExplorerContents(GUI_Window *window);
 void    KC_LauncherContents(GUI_Window *window);
 
 void    KC_SpaceOpenNewShip(const char *repo);  // _ui_space.h
+void    KC_DeskShowProject(const char *path);   // _ui_desk.h
+void    KC_LauncherFor(bool project);           // Where the launcher's choice goes
 static EGUI_ThemeColor KC_ShipStateTheme(EKC_Ship state);   // _ui_space.h
 
 // > IMPLEMENTATION
@@ -213,7 +215,7 @@ void KC_ExplorerContents(GUI_Window *window)
     }
     GUI_GridForXY(0, KC_ROW_H, 0);
     GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), ships ? KC_ShipStateTheme(ship->state) : EGUI_ThemeColor_Gray),
-        ships ? TextFormat("%s  ·  %s", ship->name, ship->branch[0] ? ship->branch : KC_Basename(APP.project)) : KC_Basename(APP.project));
+        ships ? TextFormat("Branch %s", ship->branch[0] ? ship->branch : "(not a repository)") : APP.project);
     GUI_GridForCols(4, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+File", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewFile);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+Dir", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewDir);
@@ -255,16 +257,26 @@ static void KC_BrowseLoad(void)
     qsort(KC_BrowseNames, (size_t)KC_BrowseCount, KC_NAME_MAX, KC_NameCompare);
 }
 
-// The chosen directory goes to the New ship window
+// The chosen directory goes to the New ship window, or (File > Change
+// project) opens in the Project window
+static bool KC_LauncherProject;
+
+void KC_LauncherFor(bool project)
+{
+    KC_LauncherProject = project;
+}
+
 static void KC_LauncherOpen(const char *path)
 {
     GUI_MinimizeWindow(KC_LAUNCHER_ID);
-    KC_SpaceOpenNewShip(path);
+    if (KC_LauncherProject) KC_DeskShowProject(path);
+    else                    KC_SpaceOpenNewShip(path);
+    KC_LauncherProject = false;
 }
 
 void KC_LauncherContents(GUI_Window *window)
 {
-    (void)window;
+    window->title = KC_LauncherProject ? "Change project" : "Choose a project for a new ship";
     if (APP.browse_dir[0] == '\0') snprintf(APP.browse_dir, sizeof(APP.browse_dir), "%s", APP.launch_dir);
 
     GUI_GridForXY(0, KC_ROW_H, 0);

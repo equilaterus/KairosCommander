@@ -16,6 +16,8 @@
 Rectangle KC_DeskLimits(void);
 void    KC_DeskOpenWindow(EKC_Win win);
 void    KC_DeskOpenLauncher(bool show);
+void    KC_DeskShowProject(const char *path);
+void    KC_DeskToggleGuiFont(void);
 void    KC_DeskSetupLook(GUI_Setup *setup);
 void    KC_DeskSetupLayout(void);
 void    KC_DeskApplyLayout(void);
@@ -42,13 +44,109 @@ void KC_DeskSetupLook(GUI_Setup *setup)
     share->atlas_reload_size    = 0;
     share->custom               = font;
     SetTextureFilter(share->custom.texture, share->texture_filter);
-    setup->font                 = EGUI_Font_ShareTech;
+    setup->font                 = APP.settings.gui_unifont ? EGUI_Font_Default : EGUI_Font_ShareTech;
 }
 
+// The windows' chrome in ShareTech or in Unifont (ImKairos's default font)
+void KC_DeskToggleGuiFont(void)
+{
+    APP.settings.gui_unifont = !APP.settings.gui_unifont;
+    GUI_FontSetup *share = &GUI_CTX.setup->fonts[EGUI_Font_ShareTech];
+    bool sharetech = IsFontValid(share->custom);
+    GUI_CTX.setup->font = APP.settings.gui_unifont || !sharetech ? EGUI_Font_Default : EGUI_Font_ShareTech;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, "GUI font: %s", APP.settings.gui_unifont ? "Unifont" : "ShareTech");
+}
+
+// Under the menu bar
 Rectangle KC_DeskLimits(void)
 {
-    return (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
+    return (Rectangle){ 0, KC_MENU_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_MENU_H };
 }
+
+// > MENU
+// The menu bar at the top, ImKairos controls on the screen: File, Recent,
+// Options; each opens its list as a dropdown (an overlay), closed by a click.
+#define KC_MENU_W       300
+
+static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
+static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
+
+// The dropdown of `count` rows under its button, its shadow; then its rows
+static Rectangle KC_MenuBegin(int count, float width)
+{
+    GUI_BeginOverlay(true, false);
+    Rectangle owner = GUI_OverlayCurrent()->owner_shape;
+    Rectangle shape = { owner.x, owner.y + owner.height, width, (float)(count * KC_ROW_H) };
+    GUI_DrawShadow(shape);
+    return shape;
+}
+
+static bool KC_MenuItem(Rectangle menu, int row, const char *label)
+{
+    Rectangle rect = { menu.x, menu.y + row * KC_ROW_H, menu.width, KC_ROW_H };
+    return GUI_Button(GUI_MakeBoxColor(rect, GUI_OverlayColors()), label, NULL);
+}
+
+static void KC_MenuFile(void)
+{
+    Rectangle menu = KC_MenuBegin(3, KC_MENU_W);
+    if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
+    if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
+    if (KC_MenuItem(menu, 2, "Exit"))                   APP.quit = true;
+    GUI_EndOverlay(menu, true);
+}
+
+static void KC_MenuRecent(void)
+{
+    int count = APP.history.count > 0 ? APP.history.count : 1;
+    Rectangle menu = KC_MenuBegin(count, 560);
+    if (APP.history.count == 0) KC_MenuItem(menu, 0, "No recent projects");
+    for (int i = 0; i < APP.history.count; i++) {
+        const char *path = APP.history.items[i].path;
+        if (KC_MenuItem(menu, i, TextFormat("%s   %s", KC_Basename(path), path))) KC_DeskShowProject(path);
+    }
+    GUI_EndOverlay(menu, true);
+}
+
+static void KC_MenuOptions(void)
+{
+    Rectangle menu = KC_MenuBegin(5, KC_MENU_W);
+    bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+    if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     ToggleBorderlessWindowed();
+    if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
+    if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
+    if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
+    if (KC_MenuItem(menu, 4, "Dock the desk again"))                                            KC_DeskDockAll();
+    GUI_EndOverlay(menu, true);
+}
+
+// A project of the history in the Project window and the editor, no ship
+// selected (a cockpit brought to the front selects its ship again)
+void KC_DeskShowProject(const char *path)
+{
+    APP.session = -1;
+    if (KC_AppOpenProject(path)) KC_AppShowWindow(EKC_Win_Explorer);
+}
+
+static void KC_DeskMenuBar(void)
+{
+    Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
+    GUI_Text(GUI_MakeBoxColor(bar, KC_LOOK_WINDOWS), "");
+    GUI_GridReset(bar);
+    GUI_GridForXY(96, KC_MENU_H, 0);
+    if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
+    KC_MenuRequest = NULL;
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_WINDOWS), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
+    // The last message, at the right
+    if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
+        Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_WINDOWS), APP.status);
+    }
+}
+// < MENU
 
 static bool KC_DeskVisible(EKC_Win win)
 {
@@ -263,6 +361,8 @@ void KC_DeskFrame(GUI_State *state, bool update)
                 if (!KC_DeskAnyWindowShown()) state->dock_layout = EGUI_DockLayout_Free;
                 GUI_UpdateAndDrawWindows(APP.limits);
                 state->dock_layout = layout;
+                // After the windows: its dropdowns over them (ImKairos's layers)
+                KC_DeskMenuBar();
                 KC_DeskCapture();
             GUI_EndDraw();
         EndTextureMode();

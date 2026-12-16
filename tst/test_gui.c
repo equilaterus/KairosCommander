@@ -441,6 +441,26 @@ static void TestShips(void)
     TEST_Expect("opens it in the editor, shown", shown != NULL && !shown->minimized && APP.doc_selected >= 0
         && strstr(APP.docs[APP.doc_selected].path, "/worktrees/probe-") != NULL);
     GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
+
+    // The menu bar: File > Change project opens the chooser for the Project
+    // window; a project opened so stays there, the cockpit open, until a
+    // cockpit comes to the front again
+    Vector2 file = { 48, KC_MENU_H / 2.0f };
+    TEST_IN.mouse = file; Frame();
+    TEST_Click(file); Frame();
+    TEST_Release(); Frame();
+    Vector2 change = { 60, KC_MENU_H + KC_ROW_H * 1.5f };
+    TEST_IN.mouse = change; Frame();
+    TEST_Click(change); Frame();
+    TEST_Release(); Frame();
+    GUI_Window *chooser = GUI_GetWindow(KC_LAUNCHER_ID);
+    TEST_Expect("File > Change project opens the chooser", chooser != NULL && !chooser->minimized);
+    TEST_ExpectString("for the project window", chooser->title, "Change project");
+    GUI_MinimizeWindow(KC_LAUNCHER_ID);
+    KC_DeskShowProject(repo); Frames(10);
+    TEST_Expect("the chosen project shows, no ship selected", APP.project_open && strcmp(APP.project, repo) == 0 && APP.session == -1);
+    KC_SpaceOpenCockpit(0); Frame();
+    TEST_Expect("the cockpit in front: its worktree again", WaitFor(WorktreeOpen, 3) && APP.session == 0);
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
@@ -461,11 +481,11 @@ static void TestShips(void)
     KC_AppAnswerPermission(true);
     TEST_Expect("answered, it works again", session->state == EKC_Ship_Working && session->permission[0] == '\0');
 
-    // BUILD runs the worktree's build; CODE and DIFF open their windows
-    Rectangle build = KC_SpaceButtonRect(0, EKC_Button_Build);
-    TEST_IN.mouse = Center(build); Frame();
-    TEST_Click(Center(build)); Frame();
-    TEST_Release(); Frame();
+    // The cockpit shows Run, Stop, Code, Diff, Terminal, Hide; Build (F7)
+    // runs the worktree's build; CODE and DIFF open their windows
+    TEST_Expect("no Build or Test button in the cockpit", SPACE.cockpits[0].buttons[EKC_Button_Build].width == 0
+        && SPACE.cockpits[0].buttons[EKC_Button_Test].width == 0 && SPACE.cockpits[0].buttons[EKC_Button_Run].width > 0);
+    KC_SpaceButton(0, EKC_Button_Build); Frame();
     char built[128];
     snprintf(built, sizeof(built), "built-in-%s", KC_Basename(session->dir));
     TEST_Expect("BUILD runs the build in the worktree", WaitTerminal(built, 5));
@@ -476,7 +496,10 @@ static void TestShips(void)
     for (int i = 0; i < APP.term_count; i++) if (APP.term_order[i] == session->term) APP.term_selected = i;
     KC_SpaceButton(0, EKC_Button_Stop); Frames(5);
     TEST_Expect("STOP with nothing running leaves Claude Code alone", APP.terms[session->term].running && APP.terms[session->term].stop_time == 0);
-    KC_SpaceButton(0, EKC_Button_Run); Frame();
+    Rectangle run = KC_SpaceButtonRect(0, EKC_Button_Run);
+    TEST_IN.mouse = Center(run); Frame();
+    TEST_Click(Center(run)); Frame();
+    TEST_Release(); Frame();
     TEST_Expect("RUN starts the run", KC_ShipCommandTerm(session, EKC_Cmd_Run) != NULL && KC_ShipCommandTerm(session, EKC_Cmd_Run)->running);
     KC_SpaceButton(0, EKC_Button_Stop);
     TEST_Expect("STOP stops the run", WaitFor(ShipRunStopped, 5));

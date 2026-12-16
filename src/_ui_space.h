@@ -128,6 +128,7 @@ typedef struct {
     int             orbit_scale;
     Rectangle       orbit_rect;     // Where its canvas was drawn, on the screen
     int             open_request;   // A ship clicked: its cockpit opens next frame
+    int             front_cockpit;  // The cockpit window last seen in front, 0 none
     // Logical size of the canvas being drawn (the background or the orbit)
     int             width, height;
     Vector2         mouse;          // In the orbit's logical pixels
@@ -180,7 +181,11 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "BACK" };
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HIDE" };
+// The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and scripts);
+// HIDE puts the cockpit away, its session goes on
+static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Back };
+#define KC_COCKPIT_BUTTON_COUNT 6
 // Colorway of each button in buttons.png: gray, petrol, orange, red
 static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2 };
 
@@ -1350,14 +1355,16 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
         total > 0 ? TextFormat("%s  %d/%d", KC_ShipStateName(session->state), done, total) : KC_ShipStateName(session->state));
     GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 5)), session->branch[0] ? session->branch : session->dir);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
-    GUI_GridForCols(narrow ? EKC_Button_Count / 2 : EKC_Button_Count, KC_ROW_H);
+    int per_row = narrow ? KC_COCKPIT_BUTTON_COUNT / 2 : KC_COCKPIT_BUTTON_COUNT;
+    GUI_GridForCols(per_row, KC_ROW_H);
     static const EGUI_ThemeColor colors[EKC_Button_Count] = {
         EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red,
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Back" };
-    for (int b = 0; b < EKC_Button_Count; b++) {
-        if (narrow && b == EKC_Button_Count / 2) GUI_GridForCols(EKC_Button_Count / 2, KC_ROW_H);
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hide" };
+    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
+        EKC_Button b = KC_COCKPIT_BUTTONS[k];
+        if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
         if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]), labels[b], NULL)) KC_SpaceButton(index, b);
     }
@@ -1392,7 +1399,11 @@ void KC_CockpitContents(GUI_Window *window)
     window->title = session->name;
     Rectangle area = window->workspace;
     // The front cockpit is the selected ship: its worktree the open project
-    if (GUI_GetWindowZ(window->id) == 0 && APP.session != index) KC_AppEnterSession(index);
+    // (when it comes to the front: a project opened from the menu stays until then)
+    if (GUI_GetWindowZ(window->id) == 0 && SPACE.front_cockpit != window->id) {
+        SPACE.front_cockpit = window->id;
+        if (APP.session != index) KC_AppEnterSession(index);
+    }
     bool with_art = KC_CockpitWantsArt(window, index);
     cockpit->art = with_art;
     if (!with_art) KC_CockpitCompact(window, index);
@@ -1411,8 +1422,11 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    for (int b = 0; b < EKC_Button_Count; b++) {
-        Rectangle socket = { SPACE.button_at[b].x, SPACE.button_at[b].y, KC_BUTTON_W, KC_BUTTON_H };
+    // Six buttons in the eight sockets: the middle ones
+    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
+        EKC_Button b = KC_COCKPIT_BUTTONS[k];
+        int at = k + (EKC_Button_Count - KC_COCKPIT_BUTTON_COUNT) / 2;
+        Rectangle socket = { SPACE.button_at[at].x, SPACE.button_at[at].y, KC_BUTTON_W, KC_BUTTON_H };
         cockpit->buttons[b] = KC_ART(socket);
         bool lit = false;
         if (b == EKC_Button_Build || b == EKC_Button_Run || b == EKC_Button_Test) {
@@ -1586,10 +1600,9 @@ void KC_OrbitContents(GUI_Window *window)
 {
     Rectangle area = window->workspace;
     GUI_GridReset(area);
-    GUI_GridForCols(3, KC_ROW_H);
+    // Music and fonts are in the menu bar (Options)
+    GUI_GridForCols(1, KC_ROW_H);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), SPACE.playing ? "Music" : "Silent", NULL)) KC_MusicToggle();
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), APP.settings.pixel_font ? "Pixel" : "Unifont", NULL)) KC_SpaceToggleFont();
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
     int scale = (int)fmaxf(1, floorf(fminf(view.width / KC_ORBIT_MIN_W, view.height / (KC_ORBIT_MIN_W * 0.75f))));
@@ -1619,6 +1632,8 @@ void KC_SpaceDraw(void)
     // A ship clicked last frame: its cockpit, after ImKairos raised the orbit
     if (SPACE.open_request >= 0 && SPACE.open_request < APP.session_count) KC_SpaceOpenCockpit(SPACE.open_request);
     SPACE.open_request = -1;
+    GUI_Window *front = GUI_GetWindowByZindex(0);
+    if (front == NULL || front->minimized || front->id < KC_SHIP_WIN_ID(0) || front->id >= KC_SHIP_WIN_ID(KC_MAX_SESSIONS)) SPACE.front_cockpit = 0;
 
     // Behind every window: space
     SPACE.width  = SPACE.canvas_w;

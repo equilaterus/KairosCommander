@@ -84,6 +84,7 @@ typedef struct {
     bool            maximized;
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
+    bool            gui_unifont;                // The windows' chrome in Unifont, not ShareTech
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
     // The views
@@ -429,6 +430,8 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         settings->font_scale = atoi(value);
     } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
         settings->pixel_font = strcmp(value, "pixel") == 0;
+    } else if (strcmp(section, "text") == 0 && strcmp(key, "gui_font") == 0) {
+        settings->gui_unifont = strcmp(value, "unifont") == 0;
     } else if (strcmp(section, "sound") == 0 && strcmp(key, "music") == 0) {
         snprintf(settings->music, sizeof(settings->music), "%s", value);
     } else if (strcmp(section, "sound") == 0 && strcmp(key, "volume") == 0) {
@@ -468,7 +471,8 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\n\n"
         "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
-        "[text]\nscale = %d\nfont = %s\n\n"
+        "# gui_font: sharetech or unifont, the windows' titles, buttons and menus\n"
+        "[text]\nscale = %d\nfont = %s\ngui_font = %s\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
         "[sound]\nmusic = %s\nvolume = %.2f\n\n"
@@ -480,7 +484,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# column (orbit over project), orbit_height of it, agents_split between the cockpits\n"
         "[space]\nship_speed = %.2f\ncockpit_art = %s\nwhole_scale = %d\nside_width = %.3f\norbit_height = %.3f\nagents_split = %.3f\n",
         settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
-        settings->pixel_font ? "pixel" : "unifont", settings->music, settings->music_volume,
+        settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->music, settings->music_volume,
         settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split);
     return KC_WriteFileAtomic(path, text);

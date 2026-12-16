@@ -57,12 +57,17 @@ them.
   Claude Code is up and without a dialog, and stays there until Claude Code
   says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
-  run's output). The buttons act on that ship's worktree: **Build**, **Run**,
-  **Test**, **Stop**, **Code** (the Editor window), **Diff**
-  (`git diff HEAD`), **Terminal** (Claude Code's own screen and the shells).
-  The cockpit in front is the selected ship: the IDE windows show its
-  worktree. **Back** or Escape put the cockpit away; every session keeps
-  running in the background.
+  run's output). The buttons act on that ship's worktree: **Run**, **Stop**
+  (its build, run or test; never Claude Code), **Code** (the Editor window),
+  **Diff** (`git diff HEAD`), **Terminal** (Claude Code's own screen and the
+  shells); F7 builds and F6 tests. The cockpit brought to the front is the
+  selected ship: the Project window shows its worktree. **Hide** or Escape put
+  the cockpit away; every session keeps running in the background. Up to 12
+  ships (`KC_MAX_SESSIONS`).
+- **Menu bar**: **File** (New ship, Change project: any project in the
+  Project window and the editor, Exit), **Recent** (the projects opened
+  before), **Options** (fullscreen, music, the GUI font: ShareTech or Unifont,
+  the text font: Unifont or pixel, dock the desk again).
 
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
