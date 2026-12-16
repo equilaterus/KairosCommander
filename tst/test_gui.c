@@ -354,6 +354,8 @@ static bool WaitFor(bool (*condition)(void), double seconds)
 static bool ShipReady(void)    { return APP.session_count == 1 && APP.sessions[0].term >= 0; }
 static bool ShipWorking(void)  { return APP.sessions[0].state == EKC_Ship_Working && APP.sessions[0].task_count == 2; }
 static bool ShipAsks(void)     { return APP.sessions[0].state == EKC_Ship_Permission; }
+static bool ShipBuildDone(void)   { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Build); return t != NULL && !t->running; }
+static bool ShipRunStopped(void)  { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Run); return t != NULL && !t->running; }
 static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outbox_Empty; }
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
@@ -380,7 +382,7 @@ static void TestShips(void)
     snprintf(repo, sizeof(repo), "%s/repo", base);
     snprintf(command, sizeof(command),
         "mkdir -p '%s' && cd '%s' && git init -q && git config user.email t@t && git config user.name t && "
-        "printf 'int main;\n' > main.c && printf '[commands]\nbuild = echo built-in-$(basename $PWD)\n' > .kairos-commander.ini && "
+        "printf 'int main;\n' > main.c && printf '[commands]\nbuild = echo built-in-$(basename $PWD)\nrun = sleep 30\n' > .kairos-commander.ini && "
         "git add -A && git commit -qm init", repo, repo);
     TEST_Expect("a repository to fly from", system(command) == 0);
     for (int i = 0; i < EKC_Win_Count; i++) GUI_MinimizeWindow(KC_WIN_ID(i));     // Space in sight
@@ -467,6 +469,18 @@ static void TestShips(void)
     char built[128];
     snprintf(built, sizeof(built), "built-in-%s", KC_Basename(session->dir));
     TEST_Expect("BUILD runs the build in the worktree", WaitTerminal(built, 5));
+
+    // STOP stops the ship's commands, never its Claude Code: with its
+    // terminal selected and nothing else running, Claude Code goes on
+    TEST_Expect("the build ends", WaitFor(ShipBuildDone, 5));
+    for (int i = 0; i < APP.term_count; i++) if (APP.term_order[i] == session->term) APP.term_selected = i;
+    KC_SpaceButton(0, EKC_Button_Stop); Frames(5);
+    TEST_Expect("STOP with nothing running leaves Claude Code alone", APP.terms[session->term].running && APP.terms[session->term].stop_time == 0);
+    KC_SpaceButton(0, EKC_Button_Run); Frame();
+    TEST_Expect("RUN starts the run", KC_ShipCommandTerm(session, EKC_Cmd_Run) != NULL && KC_ShipCommandTerm(session, EKC_Cmd_Run)->running);
+    KC_SpaceButton(0, EKC_Button_Stop);
+    TEST_Expect("STOP stops the run", WaitFor(ShipRunStopped, 5));
+    TEST_Expect("and Claude Code goes on", APP.terms[session->term].running && APP.terms[session->term].stop_time == 0);
     KC_SpaceButton(0, EKC_Button_Code); Frame();
     GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
     TEST_Expect("CODE shows the editor", editor != NULL && !editor->minimized);

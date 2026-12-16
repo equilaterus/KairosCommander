@@ -1419,6 +1419,11 @@ void KC_CockpitContents(GUI_Window *window)
             KC_Terminal *term = KC_ShipCommandTerm(session, b == EKC_Button_Build ? EKC_Cmd_Build : b == EKC_Button_Run ? EKC_Cmd_Run : EKC_Cmd_Test);
             lit = term != NULL && term->running;
         }
+        // STOP lit while something it would stop runs
+        for (int c = 0; b == EKC_Button_Stop && c < EKC_Cmd_Count && !lit; c++) {
+            KC_Terminal *term = KC_ShipCommandTerm(session, (EKC_Cmd)c);
+            lit = term != NULL && term->running;
+        }
         if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], KC_BUTTON_LABELS[b], lit)) KC_SpaceButton(index, b);
     }
     }

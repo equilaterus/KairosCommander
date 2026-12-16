@@ -178,6 +178,7 @@ int     KC_AppSpawnTerminal(const char *directory, const char *title, char *cons
 void    KC_AppCloseAllTerminals(void);
 // The slot running `command` in the open project, -1 if none
 int     KC_AppCommandSlot(EKC_Cmd command);
+int     KC_AppStopCommands(void);
 // Sessions
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
 void    KC_AppEnterSession(int index);
@@ -557,17 +558,40 @@ void KC_AppRunCommand(EKC_Cmd command)
 }
 
 // Stops the last command if it runs, otherwise the selected terminal
+// Slot `slot` runs a ship's Claude Code
+static bool KC_AppIsClaudeTerm(int slot)
+{
+    for (int i = 0; i < APP.session_count; i++)
+        if (APP.sessions[i].term == slot) return true;
+    return false;
+}
+
+// Stops the open project's commands that run (build, run, test, clean:
+// each its process group, SIGTERM then SIGKILL); how many. A ship's Claude
+// Code is never one of them.
+int KC_AppStopCommands(void)
+{
+    int stopped = 0;
+    for (int i = 0; i < KC_MAX_TERMS; i++) {
+        if (!APP.term_used[i] || APP.term_owner[i] != APP.owner || APP.term_command[i] < 0 || !APP.terms[i].running) continue;
+        if (KC_AppIsClaudeTerm(i)) continue;
+        KC_TermStop(&APP.terms[i], GetTime());
+        stopped++;
+    }
+    return stopped;
+}
+
+// Shift+F5 and a cockpit's STOP: the open project's commands, only (a
+// shell or Claude Code is stopped in its own terminal, Ctrl+C)
 void KC_AppStop(void)
 {
-    int slot = APP.command_active ? KC_AppCommandSlot(APP.last_command) : -1;
-    KC_Terminal *term = slot >= 0 && APP.terms[slot].running ? &APP.terms[slot] : KC_AppSelectedTerminal();
-    if (term == NULL || !term->running) {
-        KC_AppStatus(false, "Nothing is running");
-        return;
-    }
-    KC_TermStop(term, GetTime());
-    KC_AppStatus(false, "Stopping %s...", term->title);
+    int stopped = KC_AppStopCommands();
+    KC_Session *ship = KC_AppSession();
+    const char *where = ship != NULL && APP.project_open && strcmp(APP.project, ship->dir) == 0 ? ship->name : KC_Basename(APP.project);
+    if (stopped > 0) KC_AppStatus(false, "%s: stopping %d command%s...", where, stopped, stopped == 1 ? "" : "s");
+    else KC_AppStatus(false, "%s: no build, run or test is running", where);
 }
+
 // < TERMINALS
 
 // > WINDOWS
