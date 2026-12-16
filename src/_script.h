@@ -15,6 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
+//   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
 //   maximize N               ship N's cockpit filling the screen
@@ -88,6 +89,10 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "float") == 0) {
         for (int i = 0; i < EKC_Win_Count; i++)
             if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) GUI_UndockWindow(KC_WIN_ID(i));
+    }
+    else if (strcmp(command, "hide") == 0) {
+        for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)
+            if (GUI_CTX.state->window_s[i].id != 0) GUI_MinimizeWindow(GUI_CTX.state->window_s[i].id);
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
     else if (strcmp(command, "ship") == 0) {

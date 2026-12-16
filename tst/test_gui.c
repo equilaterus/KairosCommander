@@ -285,6 +285,23 @@ static void TestDocking(void)
     TEST_Release(); Frame();
     TEST_Expect("dragging the edge widens the explorer", APP.workspace.explorer_width > before + 0.05f);
     TEST_Expect("the explorer is still docked", explorer->docked);
+
+    // Without a window on screen the dock is not there: its edge neither
+    // shows nor takes the click
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)
+        if (gui_state.window_s[i].id != 0 && !gui_state.window_s[i].minimized) GUI_MinimizeWindow(gui_state.window_s[i].id);
+    left    = GUI_GetDockSlotShape(EKC_Win_Explorer, APP.limits);
+    edge    = (Vector2){ left.x + left.width, left.y + 200 };
+    before  = APP.workspace.explorer_width;
+    TEST_IN.mouse = edge; Frame();
+    TEST_Expect("no window: the edge does not show", gui_temp.dock_split_at < 0);
+    TEST_Click(edge); Frame();
+    TEST_Drag((Vector2){ edge.x + 150, edge.y }); Frame(); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("no window: the edge does not resize", APP.workspace.explorer_width == before);
+    TEST_Expect("no window: the layout is kept", gui_state.dock_layout == EGUI_DockLayout_LeftMain);
+    KC_DeskDockAll(); Frame();
+    TEST_Expect("the windows come back docked", explorer->docked && GUI_GetDockedWindow(EKC_Win_Editor) == KC_WIN_ID(EKC_Win_Editor));
 }
 
 // Writes a hook event into the session's events directory, as Claude Code's

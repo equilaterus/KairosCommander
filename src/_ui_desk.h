@@ -150,6 +150,17 @@ void KC_DeskCapture(void)
         placement->height   = shape.height;
     }
 }
+
+// The dock only with a window on screen: alone over the space, its edges
+// between empty slots would show and take the clicks
+static bool KC_DeskAnyWindowShown(void)
+{
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++) {
+        GUI_Window *window = &GUI_CTX.state->window_s[i];
+        if (window->id != 0 && !window->minimized) return true;
+    }
+    return false;
+}
 // < DOCKING
 
 // > BARS
@@ -207,7 +218,10 @@ void KC_DeskFrame(GUI_State *state, bool update)
         BeginTextureMode(state->buffer);
             ClearBackground(BLANK);
             GUI_BeginDraw(EGUI_Cursor_Default);
+                EGUI_DockLayout layout = state->dock_layout;
+                if (!KC_DeskAnyWindowShown()) state->dock_layout = EGUI_DockLayout_Free;
                 GUI_UpdateAndDrawWindows(APP.limits);
+                state->dock_layout = layout;
                 KC_DeskCapture();
             GUI_EndDraw();
         EndTextureMode();
