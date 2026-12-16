@@ -68,7 +68,7 @@ Rectangle KC_DeskLimits(void)
 // The menu bar at the top, ImKairos controls on the screen: File, Recent,
 // Options; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
-X
+#define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
