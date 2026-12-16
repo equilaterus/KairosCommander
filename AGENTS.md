@@ -45,4 +45,4 @@
 - Configuration is human-readable INI outside the project. A project never needs
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.
 - Commit coherent increments on the checked-out development branch; never push
-  to `main`.
+  to `main`; YES push to `dev`.
