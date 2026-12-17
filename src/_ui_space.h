@@ -151,13 +151,18 @@ typedef struct {
     Rectangle       orbit_rect;     // Where its canvas was drawn, on the screen
     int             open_request;   // A ship clicked: its cockpit opens next frame
     int             front_cockpit;  // The cockpit window last seen in front, 0 none
-    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list), 2 what each has used (a list)
+    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list), 2 what each has used (a list), 3 the backlog
     float           orbit_scroll;   // Panels scrolled away above, in logical pixels
     int             lane_of[KC_MAX_SESSIONS];   // Lane of each ship in the orbit, -1 not there
     int             lane_count;
     int             lane_at[KC_MAX_SESSIONS];   // Where the lane of each ship starts, in lanes: a commander's is two while they fit
     int             lane_units;
     Rectangle       hangar_rect;    // The hangar's list, under the buttons
+    // The Tasks tab: the backlog of a project
+    char            backlog_repo[KC_PATH_MAX];      // Its project; empty, the selected ship's or the last
+    char            backlog_input[KC_BACKLOG_TEXT];
+    Rectangle       backlog_input_rect, backlog_add_rect, backlog_auto_rect, backlog_project_rect;
+    Rectangle       backlog_launch_rect[KC_BACKLOG_TASKS], backlog_edit_rect[KC_BACKLOG_TASKS], backlog_up_rect[KC_BACKLOG_TASKS];
     float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
     Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
     bool            talk_request;               // A commander's button: next frame, as open_request
@@ -239,6 +244,7 @@ void    KC_RenameContents(GUI_Window *window);
 // screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
 void    KC_SpaceTalk(int session);
 void    KC_SpaceVoicePoll(void);
+const char *KC_BacklogRepo(void);              // The Tasks tab's project
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
@@ -747,13 +753,7 @@ static void KC_LeftBar(Rectangle bar, float left, float unit)
 // What is left of the account's plan: the last one a ship's Claude Code told
 static const KC_Session *KC_PlanSource(void)
 {
-    const KC_Session *best = NULL;
-    for (int i = 0; i < APP.session_count; i++) {
-        const KC_Session *session = &APP.sessions[i];
-        if (!session->limit_hours.known && !session->limit_week.known) continue;
-        if (best == NULL || session->limits_at > best->limits_at) best = session;
-    }
-    return best;
+    return KC_SessionPlan(APP.sessions, APP.session_count);
 }
 
 // Its window ended after it was told: what was used is of the last one
@@ -2602,16 +2602,122 @@ static void KC_HangarList(GUI_Window *window, Rectangle view, void (*draw)(void)
 // The orbit window: the fleet and its commands on a row of ImKairos
 // controls, the canvas under them at the biggest whole factor that keeps
 // it KC_ORBIT_MIN_W wide
+// > TASKS TAB
+// The project's backlog: a field to keep a task, each with Launch (a new ship
+// with it), Up and Edit (back into the field); Auto sends the next to a free
+// ship while the plan has room
+const char *KC_BacklogRepo(void)
+{
+    if (SPACE.backlog_repo[0] != '\0') return SPACE.backlog_repo;
+    KC_Session *selected = KC_AppSession();
+    return selected != NULL ? selected->repo : APP.history.last;
+}
+
+// The next of the recent projects
+static void KC_BacklogNextProject(void)
+{
+    const char *repo = KC_BacklogRepo();
+    int at = -1;
+    for (int i = 0; i < APP.history.count; i++)
+        if (strcmp(APP.history.items[i].path, repo) == 0) at = i;
+    if (APP.history.count > 0)
+        snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", APP.history.items[(at + 1) % APP.history.count].path);
+}
+
+static void KC_BacklogKeep(void)
+{
+    if (KC_AppBacklogAdd(KC_BacklogRepo(), SPACE.backlog_input)) SPACE.backlog_input[0] = '\0';
+}
+
+// Its first line, and that there is more
+static const char *KC_BacklogLine(const char *text)
+{
+    static char line[200];
+    size_t length = strcspn(text, "\n");
+    snprintf(line, sizeof(line), "%.*s%s", (int)(length < 180 ? length : 180), text, text[length] != '\0' || length >= 180 ? " ..." : "");
+    return line;
+}
+
+static void KC_BacklogTop(void)
+{
+    const char *repo            = KC_BacklogRepo();
+    KC_BacklogProject *project  = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    GUI_GridForCols(4, KC_ROW_H);
+    SPACE.backlog_project_rect = GUI_GridNextXn(3);
+    if (GUI_Button(GUI_MakeBox(SPACE.backlog_project_rect), repo[0] ? TextFormat("Project: %s", KC_Basename(repo)) : "Project: none yet", NULL))
+        KC_BacklogNextProject();
+    bool manual = project != NULL && project->manual;
+    SPACE.backlog_auto_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_auto_rect, manual ? EGUI_ThemeColor_Gray : EGUI_ThemeColor_Green), manual ? "Auto: off" : "Auto: on", NULL)
+        && (project = KC_BacklogProjectOf(&APP.backlog, repo, true)) != NULL) {
+        project->manual = !manual;
+        KC_BacklogSave(&APP.backlog);
+    }
+    // The field, in lines: Enter keeps it, Shift+Enter is a new line
+    GUI_GridForCols(5, KC_ROW_H * 2);
+    SPACE.backlog_input_rect = GUI_GridNextXn(4);
+    KC_KeyboardField(SPACE.backlog_input, SPACE.backlog_input_rect);
+    bool enter = GUI_IsFocused(SPACE.backlog_input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !KC_ShiftDown();
+    static char before[sizeof(SPACE.backlog_input)];
+    if (enter) snprintf(before, sizeof(before), "%s", SPACE.backlog_input);
+    GUI_Box field   = GUI_MakeBoxColor(SPACE.backlog_input_rect, EGUI_ThemeColor_KairosEditor);
+    field.opt.font  = EGUI_Font_Default;
+    GUI_Input(field, SPACE.backlog_input, SPACE.backlog_input, sizeof(SPACE.backlog_input), EGUI_Input_Multi);
+    if (enter) snprintf(SPACE.backlog_input, sizeof(SPACE.backlog_input), "%s", before);
+    SPACE.backlog_add_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_add_rect, EGUI_ThemeColor_Abstractica), "Keep", NULL) || enter) KC_BacklogKeep();
+}
+
+static void KC_BacklogRows(void)
+{
+    EGUI_ThemeColor plain       = GUI_GetThemeColor();
+    const char *repo            = KC_BacklogRepo();
+    KC_BacklogProject *project  = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    int count                   = project != NULL ? project->count : 0;
+    bool room                   = KC_BacklogPlanRoom(KC_BacklogPlan(APP.sessions, APP.session_count), (long)time(NULL));
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    KC_CellText(GUI_GridNextY(), count == 0 ? "No task kept for this project"
+        : project->manual ? TextFormat("%d kept, each waits for Launch", count)
+        : room ? TextFormat("%d kept, the next to a free ship", count)
+        : TextFormat("%d kept, waiting: the plan is full", count), plain);
+    for (int i = 0; i < count; i++) {
+        GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+        KC_CellText(GUI_GridNextXn(6), TextFormat("%d %s", i + 1, KC_BacklogLine(project->tasks[i])), plain);
+        SPACE.backlog_up_rect[i]     = GUI_GridNextX();
+        SPACE.backlog_edit_rect[i]   = GUI_GridNextXn(2);
+        SPACE.backlog_launch_rect[i] = GUI_GridNextXn(3);
+        if (GUI_Button(GUI_MakeBox(SPACE.backlog_up_rect[i]), "^", NULL)) {
+            KC_BacklogMoveUp(&APP.backlog, repo, i);
+            KC_BacklogSave(&APP.backlog);
+            break;
+        }
+        // Back into the field, to change it or to let it go; not over what is written there
+        if (GUI_Button(GUI_MakeBox(SPACE.backlog_edit_rect[i]), "Edit", NULL)) {
+            if (SPACE.backlog_input[0] != '\0') KC_AppStatus(true, "The field has a task already: keep it first");
+            else if (KC_BacklogTake(&APP.backlog, repo, i, SPACE.backlog_input, sizeof(SPACE.backlog_input))) {
+                KC_BacklogSave(&APP.backlog);
+                GUI_SetFocus(SPACE.backlog_input);
+            }
+            break;
+        }
+        if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_launch_rect[i], EGUI_ThemeColor_Green), "Launch", NULL)) {
+            KC_AppBacklogLaunch(repo, i);
+            break;
+        }
+    }
+}
+// < TASKS TAB
+
 void KC_OrbitContents(GUI_Window *window)
 {
     Rectangle area = window->workspace;
     KC_DrawPlainTop(window);
     GUI_GridReset(area);
     // The tabs and New ship (music and fonts are in the menu bar, Options)
-    static const GUI_Tab tabs[3] = { { .label = "Active" }, { .label = "Hangar" }, { .label = "Stats" } };
-    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 3, .tabs = tabs };
-    GUI_GridForCols(3, KC_ROW_H);
-    GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(2)), &strip);
+    static const GUI_Tab tabs[4] = { { .label = "Active" }, { .label = "Hangar" }, { .label = "Stats" }, { .label = "Tasks" } };
+    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 4, .tabs = tabs };
+    GUI_GridForCols(4, KC_ROW_H);
+    GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(3)), &strip);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
     int commander = KC_AppCommander();
     GUI_GridForCols(4, KC_ROW_H);
@@ -2632,11 +2738,12 @@ void KC_OrbitContents(GUI_Window *window)
         SPACE.talk_request  = true;
         SPACE.talk_text     = KC_COMMANDER_CLEAN;
     }
+    if (SPACE.orbit_tab == 3) KC_BacklogTop();
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
     if (SPACE.orbit_tab != 0) {
         SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
-        KC_HangarList(window, view, SPACE.orbit_tab == 1 ? KC_HangarRows : KC_StatsRows);
+        KC_HangarList(window, view, SPACE.orbit_tab == 1 ? KC_HangarRows : SPACE.orbit_tab == 2 ? KC_StatsRows : KC_BacklogRows);
         // The list has its own scroll: the window, none
         GUI_GridReset(area);
         GUI_GridForY(area.height);

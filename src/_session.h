@@ -230,6 +230,7 @@ typedef struct {
     long            status_mtime;           // Milliseconds
     KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week
     long            limits_at;              // When they were told, milliseconds
+    long            limit_stop;             // When its turn ended at the plan's limit (StopFailure rate_limit), Unix time; 0 not
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -315,6 +316,11 @@ void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
+// The plan's limits as last told, by any of them; NULL if none told them
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count);
+// When the limit that stopped it starts again, as `plan` tells it: the week's
+// if that is used up, else the five hours'; 0 if no reset after its stop is known
+long    KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan);
 bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
 void    KC_SessionOutboxClear(KC_Session *session);
 EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
@@ -891,6 +897,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         free(prompt);
         // The instruction on its way arrived
         if (session->outbox_state == EKC_Outbox_Sent || session->outbox_state == EKC_Outbox_Failed) KC_SessionOutboxClear(session);
+        session->limit_stop = 0;    // It goes on: not waiting for the limit any more
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
@@ -927,6 +934,21 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Waiting;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
+    } else if (strcmp(event, "StopFailure") == 0) {
+        // The turn ended at an error of the API: Claude Code says which
+        char error[48] = "";
+        KC_JsonField(json, "error", error, sizeof(error));
+        char *answer = KC_JsonFieldDup(json, "last_assistant_message");
+        KC_SessionMessage(session, false, answer);
+        free(answer);
+        session->state = EKC_Ship_Waiting;
+        session->permission[0] = '\0';
+        if (strcmp(error, "rate_limit") == 0) {
+            session->limit_stop = (long)time(NULL);
+            snprintf(session->activity, sizeof(session->activity), "Stopped at the plan's limit");
+        } else {
+            snprintf(session->activity, sizeof(session->activity), "Stopped: %s", error[0] ? error : "an error of the API");
+        }
     } else if (strcmp(event, "SessionEnd") == 0) {
         session->state          = EKC_Ship_Dormant;
         session->claude_ready   = false;
@@ -1496,6 +1518,7 @@ bool KC_SessionDone(const KC_Session *session)
     KC_SessionProgress(session, &done, &total);
     bool idle = session->state == EKC_Ship_Dormant || session->state == EKC_Ship_Ready || session->state == EKC_Ship_Waiting;
     return session->worktree && !session->commander && idle && session->message_count > 0 && done == total
+        && session->limit_stop <= 0
         && session->outbox_state == EKC_Outbox_Empty && session->git_ok && session->files == 0 && session->own == 0;
 }
 
@@ -1521,7 +1544,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
 {
     static const char *events_names[] = {
         "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-        "PermissionRequest", "Notification", "Stop",
+        "PermissionRequest", "Notification", "Stop", "StopFailure",
     };
     char events[KC_PATH_MAX], command[KC_PATH_MAX + 200], escaped[2 * KC_PATH_MAX + 400];
     if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 12) return 0;
@@ -1670,6 +1693,24 @@ int KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max
 // < IMAGES
 
 // > OUTBOX
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count)
+{
+    const KC_Session *best = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!list[i].limit_hours.known && !list[i].limit_week.known) continue;
+        if (best == NULL || list[i].limits_at > best->limits_at) best = &list[i];
+    }
+    return best;
+}
+
+long KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan)
+{
+    if (session->limit_stop <= 0 || plan == NULL) return 0;
+    const KC_Limit *limit = plan->limit_week.known && plan->limit_week.used >= 99.5f ? &plan->limit_week : &plan->limit_hours;
+    // A reset from before the stop is of a window already over: not this one
+    return limit->known && limit->resets > session->limit_stop ? limit->resets : 0;
+}
+
 bool KC_SessionOutboxPut(KC_Session *session, const char *text)
 {
     if (session->outbox_state != EKC_Outbox_Empty && session->outbox_state != EKC_Outbox_Failed) return false;
@@ -1964,6 +2005,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
     else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
+    else if (strcmp(key, "limit_stop") == 0) session->limit_stop = atol(text);
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -2058,6 +2100,7 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             if (text != NULL) KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
             free(text);
         }
+        if (session->limit_stop > 0) KC_TextAdd(&out, "limit_stop = %ld\n", session->limit_stop);
         if (session->ctx_known)
             KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         const KC_Usage *usage = &session->usage;

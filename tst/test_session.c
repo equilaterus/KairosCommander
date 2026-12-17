@@ -159,6 +159,34 @@ static void TestEvents(void)
     CHECK(session.state == EKC_Ship_Dormant);
 }
 
+// A turn the plan's limit stopped (StopFailure rate_limit) and when it may go
+// on: only after a reset Claude Code's status line tells, of the limit used up
+static void TestLimitStop(void)
+{
+    KC_Session session, plan;
+    memset(&session, 0, sizeof(session));
+    memset(&plan, 0, sizeof(plan));
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Go\"}");
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"server_error\",\"last_assistant_message\":\"API Error: overloaded\"}");
+    CHECK(session.state == EKC_Ship_Waiting && session.limit_stop == 0 && strcmp(session.activity, "Stopped: server_error") == 0);
+    long before = (long)time(NULL);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\",\"error_details\":\"429\",\"last_assistant_message\":\"API Error: Rate limit reached\"}");
+    CHECK(session.state == EKC_Ship_Waiting && session.limit_stop >= before);
+    CHECK(strcmp(session.messages[session.message_count - 1].text, "API Error: Rate limit reached") == 0);
+    long stop = session.limit_stop;
+    CHECK(KC_SessionLimitWake(&session, NULL) == 0);
+    CHECK(KC_SessionPlan(&plan, 1) == NULL);
+    plan.limit_hours = (KC_Limit){ true, 100, stop - 60 };
+    CHECK(KC_SessionPlan(&plan, 1) == &plan);
+    CHECK(KC_SessionLimitWake(&session, &plan) == 0);      // A window already over
+    plan.limit_hours.resets = stop + 3600;
+    CHECK(KC_SessionLimitWake(&session, &plan) == stop + 3600);
+    plan.limit_week = (KC_Limit){ true, 100, stop + 86400 };
+    CHECK(KC_SessionLimitWake(&session, &plan) == stop + 86400);   // The week's, used up
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Go on\"}");
+    CHECK(session.limit_stop == 0 && KC_SessionLimitWake(&session, &plan) == 0);
+}
+
 // Waits for the session's git commands (real processes) with a time limit
 static void PollUntil(KC_Session *session, bool (*done)(KC_Session *), double seconds)
 {
@@ -428,6 +456,7 @@ static void TestWorktree(void)
     KC_SessionApplyEvent(&session, long_json);
     CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
     session.hangar = true;
+    session.limit_stop = 1700000000;
     CHECK(KC_SessionsSave(&session, 1));
     static KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
@@ -439,7 +468,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
-    CHECK(loaded[0].hangar && !loaded[0].integrate);
+    CHECK(loaded[0].hangar && !loaded[0].integrate && loaded[0].limit_stop == 1700000000);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
     CHECK(loaded[0].usage.answered == 1797519330);
@@ -695,6 +724,7 @@ int main(void)
 
     TestJson();
     TestEvents();
+    TestLimitStop();
     TestOutbox();
     TestAutoName();
     TestClaudePath();
