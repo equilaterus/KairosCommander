@@ -122,6 +122,7 @@ static struct {
     int         asked;              // Requests since the focus was lost
     bool        left;               // Lost by the user's hand: not taken back
     bool        was_focused;
+    bool        started;            // The first time the window is not as the settings say yet
 } KC_FULL;
 
 // The window as it is out of fullscreen
@@ -154,13 +155,16 @@ void KC_DeskToggleKeepFocus(void)
 // Between frames: the window as the settings say. The window manager's real
 // fullscreen, over panels and title bars (raylib's borderless one is a normal
 // window without a frame), at the monitor's own resolution
-static void KC_DeskFullscreen(void)
+void KC_DeskFullscreen(void)
 {
+    bool started    = KC_FULL.started;
+    KC_FULL.started = true;
     if (APP.settings.fullscreen == IsWindowFullscreen()) return;
     if (APP.settings.fullscreen) {
         KC_DeskWindowShape(&KC_FULL.shape, &KC_FULL.maximized);
         int monitor = GetCurrentMonitor();
         if (KC_FULL.maximized) RestoreWindow();
+        if (!started) KC_FULL.maximized = APP.settings.maximized;
         SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
         ToggleFullscreen();
         APP.settings.fullscreen = IsWindowFullscreen();     // No monitor: stays a window

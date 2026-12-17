@@ -82,7 +82,7 @@ typedef struct {
     int             width, height;
     int             x, y;
     bool            maximized;
-    bool            fullscreen;
+    bool            fullscreen;                 // The rest is for when it is off
     bool            keep_focus;                 // In fullscreen, taken back from a window that opens
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
@@ -460,9 +460,10 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .keep_focus = true, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
-                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.5f,
-                               .deck_mode = true, .keyboard_opacity = 0.75f };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .maximized = true, .fullscreen = true, .keep_focus = true,
+                               .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
+                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.389f,
+                               .deck_mode = false, .keyboard_opacity = 0.75f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
@@ -471,7 +472,7 @@ void KC_SettingsLoad(KC_Settings *settings)
     if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
     if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = 0.26f;
     if (!(settings->orbit_height >= 0.1f && settings->orbit_height <= 0.9f))    settings->orbit_height = 0.5f;
-    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.5f;
+    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.389f;
     if (!(settings->keyboard_opacity >= 0.3f && settings->keyboard_opacity <= 1)) settings->keyboard_opacity = 0.75f;
 }
 

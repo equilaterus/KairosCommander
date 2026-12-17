@@ -107,8 +107,9 @@ int main(int argc, char **argv)
     InitWindow(APP.settings.width, APP.settings.height, "Kairos Commander");
     SetExitKey(KEY_NULL);
     if (APP.settings.x >= 0 && APP.settings.y >= 0) SetWindowPosition(APP.settings.x, APP.settings.y);
-    if (APP.settings.maximized) MaximizeWindow();
     SetWindowMinSize(800, 500);
+    if (APP.settings.fullscreen)        KC_DeskFullscreen();
+    else if (APP.settings.maximized)    MaximizeWindow();
     SetTargetFPS(KC_FPS);
     HideCursor();
 

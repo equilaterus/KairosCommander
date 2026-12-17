@@ -86,7 +86,8 @@ them.
   works. An image clicked in the Project window opens there too.
 - **Menu bar**: **File** (New ship, Change project: any project in the Project
   window and the editor, Build and restart, Exit), **Recent** (the projects
-  opened before), **Options** (fullscreen, music, the GUI font: ShareTech or
+  opened before), **Options** (fullscreen: on
+  by default and kept in `settings.ini`, music, the GUI font: ShareTech or
   Unifont, the text font: Unifont or pixel, the text size: 1x to 4x with **-**
   and **+**, dock the desk again). **Build and restart** saves the open files,
   syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
@@ -116,10 +117,10 @@ from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
 Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 
 - **Fullscreen** (F11 or Options): the window manager's real one, over panels and
-  title bars; kept for the next start. **Fullscreen keeps focus** (on by
+  title bars; on by default and kept for the next start. **Fullscreen keeps focus** (on by
   default) takes the focus back when another window opens by itself and says so;
   Alt+Tab goes to that window. `[window] fullscreen, keep_focus` in `settings.ini`.
-- **Steam Deck mode** (Options, on by default): a see-through keyboard on the
+- **Steam Deck mode** (Options, off by default): a see-through keyboard on the
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
