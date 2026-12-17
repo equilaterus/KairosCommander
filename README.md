@@ -87,7 +87,8 @@ them.
   they are not closed nor moved. The Orbit has two tabs: **Active** (the panels
   of the ships not in the hangar) and **Hangar**: the plan in detail (used, left,
   when each limit starts again, who told it and when), then every ship in a row
-  with its state, its tasks done, its gas and **Open**; its cockpit has
+  with its state, its tasks done, its gas and **Open**, scrolled with the wheel
+  when they do not fit; its cockpit has
   **Hangar** and **Launch**.
 - **Commander**: a ship that watches over the others. **Commander**,
   under the Orbit's tabs (or `C`), launches one on the selected ship's project and

@@ -153,6 +153,8 @@ typedef struct {
     int             lane_count;
     int             lane_at[KC_MAX_SESSIONS];   // Where the lane of each ship starts, in lanes: a commander's is two while they fit
     int             lane_units;
+    Rectangle       hangar_rect;    // The hangar's list, under the buttons
+    float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
     Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
     bool            talk_request;               // A commander's button: next frame, as open_request
     const char      *talk_text;                 // What it asks, NULL to talk
@@ -2349,8 +2351,9 @@ static void KC_OrbitalView(void)
     if (SPACE.hovered_ship >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) SPACE.open_request = SPACE.hovered_ship;
 }
 
-// The hangar: the plan in detail, then every ship in a row with Open (the
-// window scrolls), those in the orbit first; its cockpit has Hangar and Launch. A ship goes to the hangar (out of the orbit, its
+// The hangar: the plan in detail, then every ship in a row with Open, those in
+// the orbit first, all of it scrolled under the orbit's buttons; its cockpit
+// has Hangar and Launch. A ship goes to the hangar (out of the orbit, its
 // cockpit put away, its session as it was) and back.
 bool KC_SpaceSetHangar(int index, bool hangar)
 {
@@ -2384,11 +2387,13 @@ void KC_SpaceTalkCommander(const char *instruction)
     if (instruction != NULL && !launch) KC_AppSendToClaude(instruction);      // The cockpit opened: it is the selected ship
 }
 
-// Text of the IDE's, in a cell of a window's grid
+// Text of the IDE's, in a cell of a window's grid, cut by its workspace
 static void KC_CellText(Rectangle cell, const char *text, EGUI_ThemeColor theme)
 {
-    KC_ScreenText(text, cell.x + 2, floorf(cell.y + (cell.height - APP.mono.ch) / 2), cell.x + cell.width - 2,
-        GUI_GetThemeColors(KC_TextTheme(GUI_GetThemeColor(), theme)).tx_color_0);
+    GUI_BeginControlScissor();
+        KC_ScreenText(text, cell.x + 2, floorf(cell.y + (cell.height - APP.mono.ch) / 2), cell.x + cell.width - 2,
+            GUI_GetThemeColors(KC_TextTheme(GUI_GetThemeColor(), theme)).tx_color_0);
+    EndScissorMode();
 }
 
 // A limit of the plan: its bar and what is left, then when it starts again
@@ -2400,7 +2405,9 @@ static void KC_PlanRow(const char *name, const KC_Limit *limit)
     Rectangle bar = GUI_GridNextXn(2), left = GUI_GridNextX();
     if (!limit->known) { KC_CellText(bar, "not told", plain); return; }
     bool over = KC_LimitOver(limit);
-    KC_LeftBar((Rectangle){ bar.x, bar.y + 6, bar.width - 4, bar.height - 12 }, KC_LimitLeft(limit), 2);
+    GUI_BeginControlScissor();
+        KC_LeftBar((Rectangle){ bar.x, bar.y + 6, bar.width - 4, bar.height - 12 }, KC_LimitLeft(limit), 2);
+    EndScissorMode();
     KC_CellText(left, TextFormat("%d%% left", (int)KC_LimitLeft(limit)), KC_LimitLeft(limit) <= 15 ? EGUI_ThemeColor_Red : plain);
     char when[32] = "";
     time_t resets = (time_t)limit->resets;
@@ -2419,6 +2426,12 @@ static void KC_HangarRow(int index)
     KC_Session *session = &APP.sessions[index];
     EGUI_ThemeColor plain = GUI_GetThemeColor();
     GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+    // Scrolled out of sight: only its place
+    if (!CheckCollisionRecs(GUI_GridAt(0, 0), SPACE.hangar_rect)) {
+        SPACE.open_rect[index] = (Rectangle){ 0 };
+        GUI_GridNextXn(KC_HANGAR_COLS);
+        return;
+    }
     KC_CellText(GUI_GridNextXn(4), session->name, session->commander ? EGUI_ThemeColor_Orange : plain);
     KC_CellText(GUI_GridNextXn(3), KC_ShipStateName(session->state), KC_ShipStateTheme(session->state));
     int percent = KC_SessionPercent(session);
@@ -2428,11 +2441,11 @@ static void KC_HangarRow(int index)
     KC_CellText(tasks, percent >= 0 ? TextFormat("%d%%", percent) : "--", plain);
     KC_CellText(gas, session->ctx_known ? TextFormat("%d%%", (int)left) : "?", session->ctx_known && left <= 15 ? EGUI_ThemeColor_Red : plain);
     Rectangle open = GUI_GridNextXn(2);
-    if (index < KC_MAX_SESSIONS) SPACE.open_rect[index] = open;
+    SPACE.open_rect[index] = open;
     if (GUI_Button(GUI_MakeBox(open), "Open", NULL)) KC_SpaceOpenCockpit(index);
 }
 
-static void KC_HangarList(void)
+static void KC_HangarRows(void)
 {
     EGUI_ThemeColor plain = GUI_GetThemeColor();
     const KC_Session *plan = KC_PlanSource();
@@ -2468,6 +2481,32 @@ static void KC_HangarList(void)
     }
 }
 
+// The rows in `view`, with a scroll of their own: what is above stays. While
+// they are drawn the window's workspace is the view, which cuts them and the
+// clicks on them.
+static void KC_HangarList(GUI_Window *window, Rectangle view)
+{
+    Rectangle workspace = window->workspace;
+    Rectangle rows      = { view.x, view.y, view.width - KC_SCROLLBAR_W - 2, view.height };
+    float most          = fmaxf(0, SPACE.hangar_height - view.height);
+    if (GUI_CheckCollisionCursorControlWin(view)) {
+        GUI_CTX.temp->window_wheel_child = true;
+        SPACE.hangar_scroll -= GetMouseWheelMove() * KC_ROW_H * 2;
+    }
+    SPACE.hangar_scroll = Clamp(SPACE.hangar_scroll, 0, most);
+    SPACE.hangar_rect   = view;
+    window->workspace   = rows;
+    GUI_GridReset(rows);
+    GUI_CTX.temp->grid.current_scroll = -SPACE.hangar_scroll;
+    KC_HangarRows();
+    GUI_GridAutoJump();
+    SPACE.hangar_height = GUI_CTX.temp->grid.used_height;
+    window->workspace   = workspace;
+    if (SPACE.hangar_height > view.height)
+        KC_DrawScrollbar((Rectangle){ view.x + view.width - KC_SCROLLBAR_W, view.y, KC_SCROLLBAR_W, view.height },
+            SPACE.hangar_scroll, SPACE.hangar_height, view.height, true);
+}
+
 // The orbit window: the fleet and its commands on a row of ImKairos
 // controls, the canvas under them at the biggest whole factor that keeps
 // it KC_ORBIT_MIN_W wide
@@ -2501,13 +2540,17 @@ void KC_OrbitContents(GUI_Window *window)
         SPACE.talk_request  = true;
         SPACE.talk_text     = KC_COMMANDER_CLEAN;
     }
-    if (SPACE.orbit_tab == 1) {
-        SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
-        KC_HangarList();
-        return;
-    }
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
+    if (SPACE.orbit_tab == 1) {
+        SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
+        KC_HangarList(window, view);
+        // The list has its own scroll: the window, none
+        GUI_GridReset(area);
+        GUI_GridForY(area.height);
+        GUI_GridNextY();
+        return;
+    }
     int scale = (int)fmaxf(1, floorf(fminf(view.width / KC_ORBIT_MIN_W, view.height / (KC_ORBIT_MIN_W * 0.75f))));
     int width = (int)(view.width / scale), height = (int)(view.height / scale);
     SPACE.orbit_scale = scale;

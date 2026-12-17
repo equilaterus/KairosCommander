@@ -1390,7 +1390,28 @@ static void TestCommander(void)
     APP.sessions[kept].hangar = true;
     APP.sessions[APP.session_count++] = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
     TEST_Expect("none comes back to a full one", !KC_SpaceSetHangar(kept, false) && APP.sessions[kept].hangar);
-    APP.session_count = kept;
+
+    // More ships than fit: the hangar's list scrolls, under the buttons
+    GUI_Window *orbit   = GUI_GetWindow(KC_ORBIT_ID);
+    int last            = APP.session_count - 1;
+    APP.sessions[last].hangar = true;
+    GUI_RaiseWindow(KC_ORBIT_ID);      // Floating windows were over it
+    SPACE.orbit_tab     = 1; Frames(3);
+    Rectangle list      = SPACE.hangar_rect, buttons = SPACE.commander_rect;
+    Vector2 middle      = { list.x + list.width / 2, list.y + list.height / 2 };
+    TEST_Expect("the hangar's list is taller than its place, in the window", SPACE.hangar_height > list.height
+        && list.y >= buttons.y + buttons.height && list.y + list.height <= orbit->workspace.y + orbit->workspace.height + 1);
+    TEST_Expect("its last ship is out of sight, not drawn", SPACE.open_rect[last].width == 0);
+    TEST_Wheel(middle, -1); Frames(2);
+    TEST_Expect("the wheel scrolls it", SPACE.hangar_scroll > 0);
+    TEST_Wheel(middle, -1000); Frames(2);
+    Rectangle open      = SPACE.open_rect[last];
+    TEST_Expect("to its last ship, whole", open.width > 0 && open.y >= list.y && open.y + open.height <= list.y + list.height + 1);
+    TEST_Expect("the buttons over it stay", SPACE.commander_rect.y == buttons.y && orbit->scroll_offset == 0);
+    TEST_Wheel(middle, 1000); Frames(2);
+    TEST_Expect("and back to the top", SPACE.hangar_scroll == 0);
+    SPACE.orbit_tab     = 0; Frames(2);
+    APP.session_count   = kept;
     KC_SpaceOpenCockpit(count); Frames(2);
 
     KC_SpaceCloseCockpit(count); Frames(2);
