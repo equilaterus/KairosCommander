@@ -56,6 +56,11 @@
     "When you make or refer to an image (a screenshot, a diagram, a render), write its file path " \
     "(absolute, or relative to the working directory), for example as a markdown link: the cockpit " \
     "lists it and opens it in a window. To show how something looks, save a screenshot and give its path."
+// In every ship but a commander: how the project is built is in its repository
+#define KC_SESSION_RULES    "Before you change, build, run or test anything in this project, it is required that you read the " \
+    "AGENTS.md at the root of your working directory (CLAUDE.md if there is none) and follow it: how to build and run " \
+    "the project is there. Read it with the Read tool unless its whole text is already in your context, and again " \
+    "after a merge that changes it. Do not work out another way to build before you try the one it gives."
 // And in every ship but a commander: the report the user follows it by
 #define KC_SESSION_REPORT   "The user follows your progress in that cockpit by the task list you keep in the file " \
     "{SESSION}/tasks.md, with the Write and Edit tools. It is required: at each new instruction, before you work " \
@@ -1351,7 +1356,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
         mkdir(orders, 0700);
         at += KC_CommanderSystem(status, system, size - at) + 1;
     } else {
-        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_REPORT, status, system, size - at) + 1;
+        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_RULES "\n\n" KC_SESSION_REPORT, status, system, size - at) + 1;
     }
     if (at >= size) return 0;
     char *claude = store + at;

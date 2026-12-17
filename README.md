@@ -10,10 +10,9 @@ the files it changes. No Electron, webview, JavaScript or server.
 ## Build and run
 
 Requirements: a C compiler, raylib 5.5 (`pkg-config raylib`), Linux PTYs, and the
-submodules.
+submodules (the build brings the ones that are missing).
 
 ```sh
-git submodule update --init --recursive
 sh run/build-linux.sh                   # also builds the vendored libvterm once
 sh run/test-linux.sh                    # module tests and the GUI test
 sh run/run-linux.sh [project-directory]

@@ -280,7 +280,7 @@ static void TestWorktree(void)
     char *argv[16];
     int argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
     CHECK(argc == 11 && strcmp(argv[5], "--session-id") == 0 && strcmp(argv[6], session.id) == 0);
-    CHECK(strcmp(argv[7], "--append-system-prompt") == 0 && strstr(argv[8], "image") != NULL);
+    CHECK(strcmp(argv[7], "--append-system-prompt") == 0 && strstr(argv[8], "image") != NULL && strstr(argv[8], "read the AGENTS.md") != NULL);
     CHECK(strcmp(argv[10], "Make it parse") == 0);
     const char *hook = strstr(argv[2], "\"command\":\"");
     CHECK(hook != NULL);

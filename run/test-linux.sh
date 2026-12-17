@@ -5,6 +5,7 @@ set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
+sh run/build-modules.sh
 
 # SteamOS has no compiler: the one of VSCodium's Flatpak, as run/build-linux.sh
 if ! command -v cc >/dev/null 2>&1 && command -v flatpak >/dev/null 2>&1 \

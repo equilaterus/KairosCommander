@@ -1,7 +1,22 @@
 # Kairos Commander contributor notes
 
-- Build and test with `sh run/build-linux.sh` and `sh run/test-linux.sh`; run the
-  complete suite after every behavior change.
+## Build and run
+
+```sh
+sh run/build-linux.sh       # bin/dbg-linux/kairos-commander
+sh run/test-linux.sh        # the complete suite: after every behavior change
+KC_SCRIPT='wait 2; shot /tmp/a.png; quit' sh run/run-linux.sh <project>    # the real IDE, headless: src/_script.h
+```
+
+- Run them as they are, from the root of your worktree. They find the compiler
+  (SteamOS has none: VSCodium's Flatpak), raylib and gamescope, and bring the
+  submodules a new worktree lacks: `lib/imkairos` and, inside it, `art/broky`.
+  Do not install, copy or link any of it by hand.
+- `lib/imkairos is not at the pinned commit` after a merge: run the command the
+  warning gives.
+
+## Rules
+
 - C99, Linux first, raylib and ImKairos. No Electron, webview, JavaScript or
   server layer.
 - Same structure as ImKairos: every module is a header in `src/` with its
