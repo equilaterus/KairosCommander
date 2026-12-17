@@ -35,7 +35,8 @@
 //   files                    the Project window's Files tab (Home at the start)
 //   git [N]                  the Project window's Git tab; N: its N-th commit in the Diff window, 0 what is not committed
 //   hangar N | launch N      ship N to the hangar, or back in orbit
-//   view active|hangar|stats [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
+//   view active|hangar|stats|tasks [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
+//   backlog text             a task kept in the Tasks tab's project (\n: a new line)
 //   front                    the orbit window in front
 //   talk [ship]              New ship's Talk, or its Stop; ship: the selected cockpit's
 //   input text               the selected cockpit's field (\n: a new line)
@@ -158,7 +159,17 @@ static void KC_ScriptRun(char *command)
     }
     else if (strcmp(command, "front") == 0)     { GUI_SetFocus(NULL); GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID); }
     else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : KC_TALK_NEW_SHIP);
-    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
+    else if (strcmp(command, "backlog") == 0) {
+        char text[KC_BACKLOG_TEXT];
+        size_t at = 0;
+        for (const char *p = argument; *p && at + 1 < sizeof(text); p++) {
+            if (p[0] == '\\' && p[1] == 'n') { text[at++] = '\n'; p++; }
+            else text[at++] = *p;
+        }
+        text[at] = '\0';
+        KC_AppBacklogAdd(KC_BacklogRepo(), text);
+    }
+    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : strncmp(argument, "tasks", 5) == 0 ? 3 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "recent") == 0 ? &KC_MenuRecentOwner

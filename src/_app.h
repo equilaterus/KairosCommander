@@ -19,6 +19,7 @@
 #include "_terminal.h"
 #include "_session.h"
 #include "_sync.h"
+#include "_backlog.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
 #define KC_MAX_TERMS        48      // Of every project: a session's go on in the background
@@ -105,6 +106,7 @@ typedef struct {
     char            project[KC_PATH_MAX];
     char            launch_dir[KC_PATH_MAX];
     KC_History      history;
+    KC_Backlog      backlog;            // The tasks kept for later, per project (backlog.ini)
     KC_Workspace    workspace;
     KC_Settings     settings;
     KC_Commands     commands;
@@ -167,6 +169,7 @@ typedef struct {
     int             session_count;
     int             session;                // The selected one, -1 if none
     double          next_sessions_save;
+    double          next_backlog;
     // Project commands
     EKC_Cmd         last_command;
     bool            command_active;                 // A command ran (status bar shows it)
@@ -243,6 +246,10 @@ void    KC_AppEnterSession(int index);
 void    KC_AppSetIntegrate(int index, bool integrate);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
+// Backlog: a task kept for later; launched as a new ship's (out of the list
+// once it is launched); false when it cannot be
+bool    KC_AppBacklogAdd(const char *repo, const char *text);
+bool    KC_AppBacklogLaunch(const char *repo, int index);
 // An instruction for a commander whose context has grown (settings' renew_at)
 // starts another with it, the last ship then, and the old one goes to the
 // hangar. Only an instruction does: nothing spends tokens by itself. False when
@@ -333,6 +340,7 @@ void KC_AppInit(void)
     APP.session         = -1;
     KC_SettingsLoad(&APP.settings);
     KC_HistoryLoad(&APP.history);
+    KC_BacklogLoad(&APP.backlog);
     KC_WorkspaceDefault(&APP.workspace);
 }
 
@@ -1590,6 +1598,49 @@ static void KC_AppPollCommands(double now)
     }
 }
 
+// > BACKLOG
+bool KC_AppBacklogAdd(const char *repo, const char *text)
+{
+    if (!KC_BacklogAdd(&APP.backlog, repo, text)) {
+        KC_AppStatus(true, repo[0] ? "The task is empty, or the list is full" : "Choose a project for the task first");
+        return false;
+    }
+    KC_BacklogSave(&APP.backlog);
+    return true;
+}
+
+bool KC_AppBacklogLaunch(const char *repo, int index)
+{
+    KC_BacklogProject *project = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    if (project == NULL || index < 0 || index >= project->count) return false;
+    if (!KC_AppNewSession(repo, "", project->tasks[index])) return false;
+    KC_BacklogTake(&APP.backlog, repo, index, NULL, 0);
+    KC_BacklogSave(&APP.backlog);
+    return true;
+}
+
+// While the plan has room, a free ship of the project gets its next task, as
+// an instruction to its Claude Code: one at a time, it is busy with it after
+static void KC_AppPollBacklog(double now)
+{
+    if (now < APP.next_backlog) return;
+    APP.next_backlog = now + 1;
+    if (!KC_BacklogPlanRoom(KC_BacklogPlan(APP.sessions, APP.session_count), (long)time(NULL))) return;
+    for (int i = 0; i < APP.backlog.count; i++) {
+        KC_BacklogProject *project = &APP.backlog.projects[i];
+        if (project->manual || project->count == 0) continue;
+        int ship = KC_BacklogFreeShip(APP.sessions, APP.session_count, project->repo);
+        if (ship < 0) continue;
+        KC_Session *session = &APP.sessions[ship];
+        if (!KC_SessionOutboxPut(session, project->tasks[0])) continue;
+        session->dirty = true;
+        KC_AppStatus(false, "%s takes the next task: %.60s", session->name, project->tasks[0]);
+        KC_BacklogTake(&APP.backlog, project->repo, 0, NULL, 0);
+        KC_BacklogSave(&APP.backlog);
+    }
+}
+// < BACKLOG
+
 void KC_AppPoll(double now)
 {
     for (int i = 0; i < KC_MAX_TERMS; i++) {
@@ -1600,6 +1651,7 @@ void KC_AppPoll(double now)
     }
     KC_AppPollCommands(now);
     KC_AppPollSessions(now);
+    KC_AppPollBacklog(now);
     KC_AppPollRestart();
     if (!APP.project_open) return;
     if (now >= APP.next_disk_poll) {

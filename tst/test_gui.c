@@ -1421,6 +1421,79 @@ static void Order(const KC_Session *commander, const char *order)
     fclose(file);
 }
 
+// The Tasks tab: tasks kept per project in backlog.ini, Launch makes a ship
+// of one, Auto gives the next to a free ship while the plan has room
+static KC_BacklogProject *Backlog(void) { return KC_BacklogProjectOf(&APP.backlog, APP.sessions[0].repo, false); }
+static bool BacklogTaken(void) { return Backlog() != NULL && Backlog()->count == 0; }
+
+static void TestBacklog(void)
+{
+    KC_Session *ship = &APP.sessions[0];
+    char path[600], text[600];
+    KC_SpaceCloseCockpit(0); Frames(2);
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID);
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", ship->repo);
+    SPACE.orbit_tab = 3; Frames(2);
+    Click(SPACE.backlog_auto_rect);
+    TEST_Expect("Auto off: the tasks wait", Backlog() != NULL && Backlog()->manual);
+    Click(SPACE.backlog_input_rect);
+    TEST_Type("Write the docs"); Frame();
+    TEST_Key(KEY_ENTER); Frame();
+    TEST_Expect("Enter keeps the task", Backlog()->count == 1 && strcmp(Backlog()->tasks[0], "Write the docs") == 0 && SPACE.backlog_input[0] == '\0');
+    TEST_Type("Fix the menu"); Frame();
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("and Keep", Backlog()->count == 2 && strcmp(Backlog()->tasks[1], "Fix the menu") == 0);
+    Click(SPACE.backlog_up_rect[1]);
+    TEST_ExpectString("^ moves it up", Backlog()->tasks[0], "Fix the menu");
+    Click(SPACE.backlog_edit_rect[1]);
+    TEST_Expect("Edit takes it back into the field", Backlog()->count == 1 && strcmp(SPACE.backlog_input, "Write the docs") == 0
+        && GUI_IsFocused(SPACE.backlog_input));
+    Click(SPACE.backlog_add_rect);
+    snprintf(path, sizeof(path), "%s/config/kairos-commander/backlog.ini", base);
+    FILE *file = fopen(path, "r");
+    size_t length = file != NULL ? fread(text, 1, sizeof(text) - 1, file) : 0;
+    if (file != NULL) fclose(file);
+    text[length] = '\0';
+    TEST_Expect("kept in the configuration, outside the project", strstr(text, "task = Fix the menu\ntask = Write the docs") != NULL
+        && strstr(text, "auto = 0") != NULL);
+
+    // A free ship: its turn ended, its tasks done, nothing uncommitted
+    KC_SessionOutboxClear(ship);
+    ship->state         = EKC_Ship_Waiting;
+    ship->hangar        = false;
+    ship->git_ok        = true;
+    ship->files         = 0;
+    ship->task_count    = 1;
+    ship->tasks[0]      = (KC_Task){ .text = "its task", .state = EKC_Task_Done };
+    FramesFor(1.2);
+    TEST_Expect("with Auto off, nothing goes by itself", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
+    Click(SPACE.backlog_auto_rect);
+    KC_Limit limit = ship->limit_hours;
+    long told = ship->limits_at;
+    ship->limit_hours = (KC_Limit){ true, 95, (long)time(NULL) + 3600 };
+    ship->limits_at   = 1L << 50;
+    FramesFor(1.2);
+    TEST_Expect("the plan without room: it waits", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
+    ship->limit_hours.used = 40;
+    FramesFor(1.2);
+    TEST_Expect("with room, the free ship gets the next", Backlog()->count == 1 && strcmp(ship->outbox, "Fix the menu") == 0);
+    FramesFor(1.2);
+    TEST_Expect("one at a time", Backlog()->count == 1);
+    ship->limit_hours = limit;
+    ship->limits_at   = told;
+    KC_SessionOutboxClear(ship);
+    ship->state = EKC_Ship_Working;
+
+    // Launch: a new ship with it
+    int count = APP.session_count;
+    Click(SPACE.backlog_launch_rect[0]);
+    TEST_Expect("Launch makes a ship of it", APP.session_count == count + 1 && strcmp(APP.sessions[count].prompt, "Write the docs") == 0
+        && WaitFor(BacklogTaken, 1));
+    SPACE.orbit_tab = 0;
+    SPACE.backlog_repo[0] = '\0';
+    Frames(2);
+}
+
 static void TestCommander(void)
 {
     int count = APP.session_count;
@@ -1699,6 +1772,7 @@ int main(void)
     TestDocking();
     TestShips();
     TestCommander();
+    TestBacklog();
     TestKeyboard();
     if (getenv("KC_TEST_NO_MANAGER") == NULL) TestFullscreen();
     TestTalk();
