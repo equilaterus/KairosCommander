@@ -226,7 +226,7 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   is told to go on with its task a minute after the reset its status line gave.
   Not one in the hangar; nothing happens before that reset is known.
   `[plan] wake_after_limit` in `settings.ini`.
-- **Talk** (New ship and every cockpit): dictates instead of typing; a second
+- **Talk** (New ship, every cockpit and the Tasks tab): dictates instead of typing; a second
   click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you
   do: **Launch**, or the **Send** beside Talk at the bottom of the cockpit.

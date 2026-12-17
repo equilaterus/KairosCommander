@@ -38,7 +38,7 @@
 //   view active|hangar|stats|tasks [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
 //   backlog text             a task kept in the Tasks tab's project (\n: a new line)
 //   front                    the orbit window in front
-//   talk [ship]              New ship's Talk, or its Stop; ship: the selected cockpit's
+//   talk [ship|tasks]        New ship's Talk, or its Stop; ship: the selected cockpit's; tasks: the Tasks tab's
 //   input text               the selected cockpit's field (\n: a new line)
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
@@ -158,7 +158,7 @@ static void KC_ScriptRun(char *command)
         out[at] = '\0';
     }
     else if (strcmp(command, "front") == 0)     { GUI_SetFocus(NULL); GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID); }
-    else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : KC_TALK_NEW_SHIP);
+    else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : strcmp(argument, "tasks") == 0 ? KC_TALK_BACKLOG : KC_TALK_NEW_SHIP);
     else if (strcmp(command, "backlog") == 0) {
         char text[KC_BACKLOG_TEXT];
         size_t at = 0;

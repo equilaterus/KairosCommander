@@ -1322,6 +1322,36 @@ static void TestWakeAfterLimit(void)
 
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
+// Talk in the Tasks tab: into its field, kept only with Keep
+static void TestTalkTasks(void)
+{
+    const char *repo = APP.sessions[0].repo;
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID);
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", repo);
+    SPACE.orbit_tab = 3; Frames(2);
+    KC_BacklogProject *list = KC_BacklogProjectOf(&APP.backlog, repo, true);
+    list->manual = true;            // Nothing goes to a ship by itself here
+    int count = list->count;
+    SPACE.backlog_input[0] = '\0';
+    Click(SPACE.backlog_talk_rect); Frames(2);
+    TEST_Expect("the Tasks tab's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == KC_TALK_BACKLOG);
+    FramesFor(0.15);
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("Keep waits for what is being said", list->count == count);
+    Click(SPACE.backlog_talk_rect);
+    TEST_Expect("again: it writes", WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("into the Tasks field", SPACE.backlog_input, "Arregla el menú.");
+    TEST_Expect("not kept until Keep", list->count == count);
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("Keep keeps it", list->count == count + 1 && strcmp(list->tasks[count], "Arregla el menú.") == 0);
+    KC_BacklogTake(&APP.backlog, repo, count, NULL, 0);
+    Click(SPACE.backlog_talk_rect); Frames(2);
+    SPACE.orbit_tab = 0; Frames(2);
+    TEST_Expect("another tab: nobody listens", VoiceIdle());
+    list->manual = false;
+    SPACE.backlog_repo[0] = '\0';
+}
+
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
 static void TestTalkCockpit(void)
 {
@@ -1416,6 +1446,7 @@ static void TestTalk(void)
     TEST_ExpectString("and waits in the prompt", SPACE.new_prompt, "Arregla el menú.");
     SPACE.new_prompt[0] = '\0';
     TestTalkCockpit();
+    TestTalkTasks();
     unsetenv("KC_VOICE");
 }
 

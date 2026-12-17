@@ -161,7 +161,7 @@ typedef struct {
     // The Tasks tab: the backlog of a project
     char            backlog_repo[KC_PATH_MAX];      // Its project; empty, the selected ship's or the last
     char            backlog_input[KC_BACKLOG_TEXT];
-    Rectangle       backlog_input_rect, backlog_add_rect, backlog_auto_rect, backlog_project_rect;
+    Rectangle       backlog_input_rect, backlog_add_rect, backlog_talk_rect, backlog_auto_rect, backlog_project_rect;
     Rectangle       backlog_launch_rect[KC_BACKLOG_TASKS], backlog_edit_rect[KC_BACKLOG_TASKS], backlog_up_rect[KC_BACKLOG_TASKS];
     float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
     Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
@@ -200,7 +200,7 @@ typedef struct {
     Rectangle       rename_ok;      // Where its button was drawn
     // Dictation, one at a time: into New ship's prompt or a cockpit
     KC_Voice        voice;
-    int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP
+    int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP or KC_TALK_BACKLOG
     double          voice_failed;   // When it last gave nothing: its Talk says so a while
     bool            voice_screen;   // For Claude Code's own prompt, through voice_text
     char            voice_text[2048];
@@ -210,6 +210,7 @@ typedef struct {
 static KC_Space SPACE;
 
 #define KC_TALK_NEW_SHIP    (-1)
+#define KC_TALK_BACKLOG     (-2)        // The Tasks tab's field
 #define KC_VOICE_DEAF       20      // Tenths of a second without sound: Talk says so
 
 // > INDEX
@@ -241,7 +242,7 @@ void    KC_NewShipContents(GUI_Window *window);
 void    KC_SpaceOpenRename(int session);
 void    KC_RenameContents(GUI_Window *window);
 // Dictate into a ship's cockpit (its field, or Claude Code's prompt when its
-// screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
+// screen shows), KC_TALK_NEW_SHIP's prompt or KC_TALK_BACKLOG's field; again, enough. Never sends it.
 void    KC_SpaceTalk(int session);
 void    KC_SpaceVoicePoll(void);
 const char *KC_BacklogRepo(void);              // The Tasks tab's project
@@ -1375,17 +1376,20 @@ static EKC_Voice KC_TalkState(int index)
 void KC_SpaceTalk(int index)
 {
     if (SPACE.voice.state != EKC_Voice_Idle && SPACE.voice_ship != index) {
-        KC_AppStatus(true, "Talk is in use in %s", SPACE.voice_ship == KC_TALK_NEW_SHIP ? "New ship" : APP.sessions[SPACE.voice_ship].name);
+        KC_AppStatus(true, "Talk is in use in %s", SPACE.voice_ship == KC_TALK_NEW_SHIP ? "New ship"
+            : SPACE.voice_ship == KC_TALK_BACKLOG ? "Tasks" : APP.sessions[SPACE.voice_ship].name);
     } else if (SPACE.voice.state == EKC_Voice_Recording) {
         KC_VoiceStop(&SPACE.voice);
         KC_TalkListening(false);
     } else if (SPACE.voice.state == EKC_Voice_Idle) {
-        bool ship           = index != KC_TALK_NEW_SHIP;
+        bool ship           = index >= 0;
         SPACE.voice_ship    = index;
         SPACE.voice_screen  = ship && SPACE.cockpits[index].embedded;
         SPACE.voice_text[0] = '\0';
-        char *target        = SPACE.voice_screen ? SPACE.voice_text : ship ? SPACE.cockpits[index].input : SPACE.new_prompt;
-        size_t size         = SPACE.voice_screen ? sizeof(SPACE.voice_text) : ship ? sizeof(SPACE.cockpits[index].input) : sizeof(SPACE.new_prompt);
+        char *target        = SPACE.voice_screen ? SPACE.voice_text : ship ? SPACE.cockpits[index].input
+                            : index == KC_TALK_BACKLOG ? SPACE.backlog_input : SPACE.new_prompt;
+        size_t size         = SPACE.voice_screen ? sizeof(SPACE.voice_text) : ship ? sizeof(SPACE.cockpits[index].input)
+                            : index == KC_TALK_BACKLOG ? sizeof(SPACE.backlog_input) : sizeof(SPACE.new_prompt);
         if (KC_VoiceStart(&SPACE.voice, target, size, GetTime())) KC_TalkListening(true);
         else KC_AppStatus(true, "%s", SPACE.voice.error);
     }
@@ -1414,9 +1418,9 @@ void KC_SpaceVoicePoll(void)
 {
     if (SPACE.voice.state == EKC_Voice_Idle) return;
     int index           = SPACE.voice_ship;
-    GUI_Window *window  = GUI_GetWindow(index == KC_TALK_NEW_SHIP ? KC_NEW_SHIP_ID : KC_SHIP_WIN_ID(index));
+    GUI_Window *window  = GUI_GetWindow(index == KC_TALK_NEW_SHIP ? KC_NEW_SHIP_ID : index == KC_TALK_BACKLOG ? KC_ORBIT_ID : KC_SHIP_WIN_ID(index));
     bool recording      = SPACE.voice.state == EKC_Voice_Recording;
-    bool away           = window == NULL || window->minimized;
+    bool away           = window == NULL || window->minimized || (index == KC_TALK_BACKLOG && SPACE.orbit_tab != 3);
     if (away && recording) {
         KC_VoiceCancel(&SPACE.voice);
     } else if (KC_VoicePoll(&SPACE.voice, GetTime())) {
@@ -2664,8 +2668,16 @@ static void KC_BacklogTop(void)
     field.opt.font  = EGUI_Font_Default;
     GUI_Input(field, SPACE.backlog_input, SPACE.backlog_input, sizeof(SPACE.backlog_input), EGUI_Input_Multi);
     if (enter) snprintf(SPACE.backlog_input, sizeof(SPACE.backlog_input), "%s", before);
-    SPACE.backlog_add_rect = GUI_GridNextX();
-    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_add_rect, EGUI_ThemeColor_Abstractica), "Keep", NULL) || enter) KC_BacklogKeep();
+    // Talk over Keep: what is said goes into the field, kept when Keep says so
+    Rectangle side          = GUI_GridNextX();
+    float half              = floorf(side.height / 2);
+    SPACE.backlog_talk_rect = (Rectangle){ side.x, side.y, side.width, half - 1 };
+    SPACE.backlog_add_rect  = (Rectangle){ side.x, side.y + half + 1, side.width, side.height - half - 1 };
+    KC_TalkButton(KC_TALK_BACKLOG, SPACE.backlog_talk_rect);
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_add_rect, EGUI_ThemeColor_Abstractica), "Keep", NULL) || enter) {
+        if (KC_TalkState(KC_TALK_BACKLOG) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
+        else KC_BacklogKeep();
+    }
 }
 
 static void KC_BacklogRows(void)
