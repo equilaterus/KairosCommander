@@ -15,6 +15,11 @@
 #include "_script.h"
 #include "_wallpaper.h"
 
+// A gamepad, scripted as the rest of the input: there or not, its R1 this frame
+static bool TEST_PAD, TEST_PAD_R1;
+bool __wrap_IsGamepadAvailable(int gamepad)                 { return TEST_PAD && gamepad == 0; }
+bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_PAD && gamepad == 0 && TEST_PAD_R1 && button == GAMEPAD_BUTTON_RIGHT_TRIGGER_1; }
+
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
 
@@ -1099,11 +1104,59 @@ static void TestKeyboard(void)
     window->shape.y = y;
     TEST_Type("z"); Frames(2);
     TEST_Expect("typing on a real keyboard puts it away", !KC_KeyboardShown());
+    GUI_SetFocus(SPACE.new_name); Frames(2);
+    TEST_Expect("another field shows it again (Steam's Space or its keyboard typed before)", KC_KeyboardShown());
     KC_SettingsSave(&APP.settings);
     KC_Settings saved;
     KC_SettingsLoad(&saved);
     TEST_Expect("the mode is kept in settings.ini", saved.deck_mode && saved.keyboard_opacity == 0.75f);
     APP.settings.deck_mode = false; Frame();
+}
+
+// R1 turns Steam Deck mode on and off, and the menu bar tells what is between
+// the gamepad and the IDE. Under Steam's Desktop layout R1 arrives as Alt alone
+static void PadAlt(int other)
+{
+    TEST_IN.keys_held[0] = KEY_LEFT_ALT;
+    TEST_IN.keys_held[1] = other;
+    TEST_IN.key_held_count = other != 0 ? 2 : 1; Frame();
+    TEST_IN.key_held_count = 0; Frames(2);
+}
+
+static void TestGamepad(void)
+{
+    APP.settings.deck_mode = false;
+    KC_PAD.probe        = (KC_Gamepad){ .deck = true, .steam_input = true };
+    KC_PAD.probed       = true;
+    KC_PAD.probed_at    = 1e9;      // What the test says, not this machine's
+    Frame();
+    TEST_Expect("the bar tells Steam Input's Desktop layout", strstr(KC_PadStatus(), "Steam Input: Desktop layout") != NULL
+        && strstr(KC_PadStatus(), "Deck mode off") != NULL);
+    PadAlt(0);
+    TEST_Expect("R1 as Alt alone: Steam Deck mode on", APP.settings.deck_mode && strstr(KC_PadStatus(), "Deck mode ON") != NULL);
+    PadAlt(KEY_TAB);
+    TEST_Expect("Alt+Tab is not R1", APP.settings.deck_mode);
+    PadAlt(0);
+    TEST_Expect("R1 again: off", !APP.settings.deck_mode);
+    KC_PAD.probe.by_steam = true; Frame();
+    PadAlt(0);
+    TEST_Expect("started by Steam, its layout: Alt is Alt", !APP.settings.deck_mode && strstr(KC_PadStatus(), "game layout") != NULL);
+    KC_PAD.probe = (KC_Gamepad){ 0 };
+    TEST_PAD = true; Frame();
+    TEST_Expect("a gamepad without Steam Input", strstr(KC_PadStatus(), "Gamepad, no Steam Input") != NULL);
+    TEST_PAD_R1 = true; Frame();
+    TEST_PAD_R1 = false; Frame();
+    TEST_Expect("the gamepad's R1: on", APP.settings.deck_mode);
+    TEST_PAD = false; Frame();
+    TEST_Expect("no gamepad", strstr(KC_PadStatus(), "No gamepad") != NULL);
+    Vector2 state = { GetScreenWidth() - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W / 2.0f, KC_MENU_H / 2.0f };
+    TEST_IN.mouse = state; Frame();
+    TEST_Click(state); Frame();
+    TEST_Release(); Frame();
+    KC_Settings saved;
+    KC_SettingsLoad(&saved);
+    TEST_Expect("a click on the bar's state: off, kept", !APP.settings.deck_mode && !saved.deck_mode);
+    KC_PAD.probed = false;
 }
 
 // F11: the window manager's fullscreen, and the window as it was after it. The
@@ -1700,6 +1753,7 @@ int main(void)
     TestShips();
     TestCommander();
     TestKeyboard();
+    TestGamepad();
     if (getenv("KC_TEST_NO_MANAGER") == NULL) TestFullscreen();
     TestTalk();
     TestNewShipEnter();

@@ -12,6 +12,7 @@
 //   _sync.h                                                     a checkout synced before a restart (tested)
 //   _ui_diff.h _ui_space.h                                      the Git tab and the Diff window; Orbital and Cockpit views
 //   _ui_check.h                                                 the Instructions window
+//   _gamepad.h                                                  Steam Input and the gamepad (tested)
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts

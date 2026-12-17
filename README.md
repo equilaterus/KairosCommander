@@ -197,7 +197,19 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
-  real keyboard types. `[steam_deck] mode, keyboard_opacity` in `settings.ini`.
+  real keyboard types (until another field is written). **R1** turns it on and
+  off, and so does a click on the input's state in the menu bar, beside the
+  clock: the mode, and what is between the gamepad and the IDE, read from the
+  system (Steam Input's Desktop layout, Steam Input with a game's layout, a
+  gamepad without Steam Input, no gamepad). `[steam_deck] mode, keyboard_opacity`
+  in `settings.ini`.
+- **On a Steam Deck, Steam Input**: the IDE started from the desktop gets Steam's
+  **Desktop layout**, which turns the buttons into keys: A Enter, **B Esc**,
+  **X opens Steam's own keyboard** (B closes it), Y Space, L1 Ctrl, **R1 Alt**,
+  R2 a click. The IDE takes an Alt pressed and released alone as R1 there. To
+  keep X and the others from doing that, add the IDE to Steam as a non-Steam
+  game, start it from Steam, and give it a layout where X sends nothing (or the
+  gamepad's X) and R1 the gamepad's R1: the bar then says "game layout".
 - **Talk** (New ship and every cockpit): dictates instead of typing; a second
   click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you

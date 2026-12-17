@@ -19,6 +19,7 @@
 #include "_terminal.h"
 #include "_session.h"
 #include "_sync.h"
+#include "_gamepad.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
 #define KC_MAX_TERMS        48      // Of every project: a session's go on in the background
