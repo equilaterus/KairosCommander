@@ -995,13 +995,16 @@ void KC_MusicStop(void)
 // < MUSIC
 
 // > IDE WINDOWS
-// Shown and in front; a click again when it is in front minimizes it
+// Shown and in front; a click again when it is in front minimizes it. Just
+// under the cockpit of the button it is in sight too, but not when that one is
+// maximized: it covers it
 static void KC_SpaceToggleWindow(int id, void (*open)(void))
 {
-    GUI_Window *window = GUI_GetWindow(id);
+    GUI_Window *window = GUI_GetWindow(id), *front = GUI_GetWindowByZindex(0);
+    int in_sight = front != NULL && front->maximized ? 0 : 1;
     if (window == NULL)                     open();
     else if (window->minimized)             { GUI_RestoreWindow(id); GUI_RaiseWindow(id); }
-    else if (GUI_GetWindowZ(id) <= 1)       GUI_MinimizeWindow(id);     // In front (or just under the cockpit)
+    else if (GUI_GetWindowZ(id) <= in_sight) GUI_MinimizeWindow(id);
     else                                    GUI_RaiseWindow(id);
 }
 
@@ -1019,7 +1022,7 @@ static void KC_SpaceOpenTerminal(void)
 
 static void KC_SpaceOpenDiff(void)
 {
-    KC_DiffShow("");
+    KC_DiffShow(KC_GIT_SHIP);
 }
 
 // The buttons act on their ship: it becomes the selected one (its worktree
@@ -1047,7 +1050,8 @@ void KC_SpaceButton(int index, EKC_Button button)
         break;
     }
     case EKC_Button_Diff:
-        if (KC_DIFF.hash[0] != '\0') KC_SpaceOpenDiff();       // It has a commit: the ship's changes
+        // It has a commit, or another ship's: this one's work
+        if (strcmp(KC_DIFF.hash, KC_GIT_SHIP) != 0 || strcmp(KC_DIFF.dir, APP.project) != 0) KC_SpaceOpenDiff();
         else KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff);
         break;
     case EKC_Button_Terminal: {

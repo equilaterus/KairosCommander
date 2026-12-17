@@ -69,7 +69,9 @@ them.
   added and deleted) and the systems (build, test, run, running processes, the
   run's output). The buttons act on that ship's worktree: **Run**, **Stop**
   (its build, run or test; never Claude Code),
-  **Diff** (what is not committed, new files too), **Terminal** (Claude Code's own screen and the
+  **Diff** (the ship's work: what its branch has and the
+  development branch does not, committed or not, new files too; once integrated,
+  its last commit), **Terminal** (Claude Code's own screen and the
   shells); F7 builds and F6 tests. **Integrate: on** (at first) has the ship take
   its finished work to the development branch by itself (the one the project's
   rules name, else `dev`, else the main one); a click turns it **off** and the work

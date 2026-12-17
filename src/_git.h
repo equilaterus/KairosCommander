@@ -9,6 +9,7 @@
 
 #define KC_GIT_COMMITS      200         // Of each kind: the branch's own, the rest
 #define KC_GIT_LOG_S        3.0         // Seconds between reads
+#define KC_GIT_SHIP         "ship"      // In place of a commit's hash
 #define KC_GIT_DIFF_MAX     8000000     // Bytes of a diff; the rest is not shown
 
 // > TYPES
@@ -66,7 +67,9 @@ typedef struct {
 bool    KC_GitLogStart(KC_GitLog *log, const char *directory);
 bool    KC_GitLogPoll(KC_GitLog *log);          // True once, when it was read
 void    KC_GitLogFree(KC_GitLog *log);
-// What `hash` changed, or the work not committed (new files too) when empty
+// What `hash` changed, or the work not committed (new files too) when empty.
+// KC_GIT_SHIP: the branch's work that its base does not have, committed or not
+// (no author, the base as subject); with none, its last own commit, if any
 bool    KC_GitDiffStart(KC_Proc *proc, const char *directory, const char *hash);
 // Takes `text`, the process's output (malloc), and points into it
 bool    KC_GitDiffParse(KC_GitDiff *diff, char *text);
@@ -107,12 +110,27 @@ static const char KC_GIT_DIFF_SCRIPT[] =
     "printf '%s\\n' \"$root\"\n"
     "g() { git -c core.quotePath=false \"$@\"; }\n"
     "flags='-p -M --no-color --no-ext-diff --submodule=short --src-prefix=a/ --dst-prefix=b/'\n"
-    "if [ -n \"$1\" ]; then\n"
-    "    git log -1 --no-show-signature --format='%an%x1f%ct%x1f%s%x1f%b%x1e' \"$1\" --\n"
-    "    g show --no-show-signature --format= $flags \"$1\" --\n"
+    "commit=$1 name= from=\n"
+    // Its base as the Git tab has it, or where that was pushed, whichever has more
+    "if [ \"$1\" = " KC_GIT_SHIP " ]; then\n"
+    "    commit= branch=$(git symbolic-ref --short -q HEAD)\n"
+    "    name=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}') || name=\n"
+    "    common=$(git rev-parse --path-format=absolute --git-common-dir)\n"
+    "    [ \"$(git rev-parse --absolute-git-dir)\" = \"$common\" ] || name=$(git --git-dir=\"$common\" symbolic-ref --short -q HEAD)\n"
+    "    [ -z \"$name\" ] || from=$(git merge-base HEAD \"$name\" $(git rev-parse -q --verify \"$name@{upstream}\"))\n"
+    "    if git diff --quiet \"${from:-HEAD}\" -- && [ -z \"$(git ls-files --others --exclude-standard | head -n 1)\" ]; then\n"
+    // Only what was committed here: not what came with a merge, nor what was undone
+    "        for own in $(git reflog show --format='%H %gs' \"$branch\" -- | sed -n '/^[0-9a-f]* commit (merge)/d; s/^\\([0-9a-f]*\\) commit.*/\\1/p' | head -n 50); do\n"
+    "            git merge-base --is-ancestor \"$own\" HEAD && commit=$own && break\n"
+    "        done\n"
+    "    fi\n"
+    "fi\n"
+    "if [ -n \"$commit\" ]; then\n"
+    "    git log -1 --no-show-signature --format='%an%x1f%ct%x1f%s%x1f%b%x1e' \"$commit\" --\n"
+    "    g show --no-show-signature --format= $flags \"$commit\" --\n"
     "else\n"
-    "    printf '\\037\\037\\037\\036\\n'\n"
-    "    base=$(git rev-parse -q --verify HEAD) || base=$(git hash-object -t tree /dev/null)\n"
+    "    printf '\\037\\037%s\\037\\036\\n' \"$name\"\n"
+    "    base=$from; [ -n \"$base\" ] || base=$(git rev-parse -q --verify HEAD) || base=$(git hash-object -t tree /dev/null)\n"
     "    g diff $flags \"$base\" --\n"
     "    git ls-files -z --others --exclude-standard | head -z -n 100 |\n"
     "        xargs -0 -r -n 1 git -c core.quotePath=false diff $flags --no-index -- /dev/null\n"
