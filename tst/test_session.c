@@ -182,6 +182,17 @@ static int Report(const char *directory, const char *event, const char *json)
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+// What the last hook said
+static void Said(char *out, size_t size)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s/out", base);
+    FILE *file = fopen(path, "r");
+    size_t got = file != NULL ? fread(out, 1, size - 1, file) : 0;
+    if (file != NULL) fclose(file);
+    out[got] = '\0';
+}
+
 // A ship has to report its tasks: what it is told, the hook that refuses to
 // go on without them, and the list it writes
 static void TestReport(KC_Session *session, const char *settings, const char *system_prompt)
@@ -223,6 +234,21 @@ static void TestReport(KC_Session *session, const char *settings, const char *sy
     for (int i = 0; i < 7; i++) CHECK(Report(directory, "tool", bash) == 0);
     for (int i = 0; i < 3; i++) CHECK(Report(directory, "tool", bash) == 2);
     CHECK(Report(directory, "tool", edit) == 0);
+    // Integrate: told with each instruction, and at the next tool when the
+    // user changes it, once
+    char said[4096], context[2048];
+    CHECK(session->integrate && KC_SessionCanIntegrate(session));
+    CHECK(Report(directory, "prompt", "{}") == 0);
+    Said(said, sizeof(said));
+    CHECK(strstr(said, KC_INTEGRATE_ON) != NULL);
+    session->integrate = false;
+    CHECK(KC_SessionTellIntegrate(session) && Report(directory, "after", bash) == 0);
+    Said(said, sizeof(said));
+    KC_JsonField(KC_JsonGet(said, "hookSpecificOutput"), "additionalContext", context, sizeof(context));
+    CHECK(strstr(context, KC_INTEGRATE_OFF) != NULL);
+    CHECK(Report(directory, "after", json) == 0);
+    Said(said, sizeof(said));
+    CHECK(said[0] == '\0');
 }
 
 static void TestWorktree(void)
@@ -343,7 +369,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
-    CHECK(loaded[0].hangar);
+    CHECK(loaded[0].hangar && !loaded[0].integrate);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
     KC_SessionFree(&loaded[0]);
@@ -354,7 +380,7 @@ static void TestWorktree(void)
     snprintf(plain, sizeof(plain), "%s/plain", base);
     mkdir(plain, 0755);
     CHECK(KC_SessionNew(&session, plain, "", ""));
-    CHECK(!session.worktree && strcmp(session.dir, plain) == 0 && strcmp(session.name, "plain") == 0);
+    CHECK(!KC_SessionCanIntegrate(&session) && !session.worktree && strcmp(session.dir, plain) == 0 && strcmp(session.name, "plain") == 0);
     KC_SessionFree(&session);
 }
 

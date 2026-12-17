@@ -70,7 +70,12 @@ them.
   run's output). The buttons act on that ship's worktree: **Run**, **Stop**
   (its build, run or test; never Claude Code), **Code** (the Editor window),
   **Diff** (what is not committed, new files too), **Terminal** (Claude Code's own screen and the
-  shells); F7 builds and F6 tests. The cockpit brought to the front is the
+  shells); F7 builds and F6 tests. **Integrate: on** (at first) has the ship take
+  its finished work to the development branch by itself (the one the project's
+  rules name, else `dev`, else the main one); a click turns it **off** and the work
+  stays committed on the ship's branch. Claude Code is told with each instruction,
+  and in the middle of one when it changes; a ship without a worktree, or a
+  commander, has no such button. The cockpit brought to the front is the
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
   back to the orbit); Escape only puts the cockpit away. Every session keeps

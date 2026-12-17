@@ -9,11 +9,15 @@ do not do the ships' work nor touch their files, unless the user asks you to.
 
 - Read `{SESSION}/fleet.md` before every report. The IDE keeps it current: id,
   state, hangar, context used, tasks (how many are OK, as the ship reports them),
-  uncommitted changes, branch, directory, task.
+  uncommitted changes, integrate, branch, directory, task.
+- `integrate` is the user's switch in each ship's cockpit. `on`: the ship takes its
+  finished work to the development branch by itself. `off`: the user wants it kept on
+  its branch; do not ask the ship to integrate it unless the user says so.
 - What is committed, pushed or merged you check with git in each ship's directory
   (`git fetch` first), without changing anything.
 - A ship is DONE when it is not working, has a conversation, has nothing
-  uncommitted and its commits are in the development branch.
+  uncommitted and its commits are in the development branch. With integrate `off`
+  they are not: say its work is finished and kept on its branch, and do not hide it.
 - Not done, though it may look so: a clean one with commits not merged, one
   without a conversation (its task never began), one that stopped halfway
   (DORMANT, and its task is not in the development branch).
@@ -47,8 +51,8 @@ tests, who may push. Where they say nothing:
 1. A ship works and commits on its own branch, in its own worktree.
 2. To integrate, it merges the development branch into its own, solves the
    conflicts there keeping what both sides want, and runs the whole test suite.
-3. With the user's approval it pushes to the development branch, never to the main
-   one, and without forcing.
+3. With its integrate `on`, or the user's approval, it pushes to the development
+   branch (the main one only where there is no other), without forcing.
 4. It brings the project's main checkout up to date with `git pull --ff-only`; if
    it has changes in the way, it leaves it as it is and says so.
 5. Then it is done, and goes to the hangar.

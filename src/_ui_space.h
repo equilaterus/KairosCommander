@@ -113,6 +113,7 @@ typedef struct {
     bool            tasks_moved;
     Rectangle       tasks_rect;         // Where its tasks were drawn
     Rectangle       screen_button;      // Where the button that changes it was drawn
+    Rectangle       integrate_rect;     // Where its Integrate was drawn
     Rectangle       talk_rect;          // Where its Talk was drawn
     Rectangle       enter_rect;         // And its Enter, with Claude Code's screen
 } KC_Cockpit;
@@ -1453,6 +1454,16 @@ static void KC_ScreenButton(int index, Rectangle shape)
     if (GUI_Button(GUI_MakeBox(shape), embedded ? "Screen: Claude" : "Screen: Chat", NULL)) KC_SpaceSetScreen(index, embedded ? 1 : 2);
 }
 
+// What it does with its finished work: to the development branch, or kept on its own
+static void KC_IntegrateButton(int index, Rectangle shape)
+{
+    bool integrate = APP.sessions[index].integrate;
+    SPACE.cockpits[index].integrate_rect = shape;
+    if (GUI_Button(GUI_MakeBoxColor(shape, integrate ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray),
+            integrate ? "Integrate: on" : "Integrate: off", NULL))
+        KC_AppSetIntegrate(index, !integrate);
+}
+
 // The map of its tasks and their percentage, then a row per task, "2 [IN
 // PROGRESS] its text"; a click on one with subtasks shows them. At most
 // `max_rows` in sight, the one in progress among them; the wheel moves them
@@ -1865,10 +1876,12 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     // Narrow (a column of the desk): the buttons in two rows, the monitors
     // one over the other
     bool narrow = area.width < 760;
+    bool integrates = KC_SessionCanIntegrate(session);
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
     // The window's title has its name, the monitor its state: the branch, the view
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 4)), session->branch[0] ? session->branch : session->dir);
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : integrates ? 3 : 4)), session->branch[0] ? session->branch : session->dir);
+    if (!narrow && integrates) KC_IntegrateButton(index, GUI_GridNextX());
     if (!narrow) KC_CockpitTalk(index, GUI_GridNextXn(2));
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
@@ -1891,8 +1904,9 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
             KC_SpaceButton(index, b);
     }
     if (narrow) {
-        GUI_GridForCols(1, KC_ROW_H);
-        KC_CockpitTalk(index, GUI_GridNextX());
+        GUI_GridForCols(integrates ? 3 : 1, KC_ROW_H);
+        if (integrates) KC_IntegrateButton(index, GUI_GridNextX());
+        KC_CockpitTalk(index, integrates ? GUI_GridNextXn(2) : GUI_GridNextX());
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -1978,6 +1992,10 @@ void KC_CockpitContents(GUI_Window *window)
         mode.x += mode.width + 4;
         KC_ScreenButton(index, mode);
         mode.x += mode.width + 4;
+        if (KC_SessionCanIntegrate(session)) {
+            KC_IntegrateButton(index, mode);
+            mode.x += mode.width + 4;
+        }
         mode.width = 200;
         KC_CockpitTalk(index, mode);
     }

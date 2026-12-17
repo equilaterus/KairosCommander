@@ -24,6 +24,7 @@
 //   maximize N               ship N's cockpit filling the screen
 //   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
+//   integrate on|off         the selected ship's Integrate
 //   menu file|recent|options a menu of the menu bar, open
 //   image N                  the selected ship's N-th image, in the image window
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
@@ -195,6 +196,7 @@ static void KC_ScriptRun(char *command)
         for (int i = 0; i < EKC_Button_Count; i++)
             if (strcasecmp(argument, KC_BUTTON_LABELS[i]) == 0) KC_SpaceButton(APP.session, i);
     }
+    else if (strcmp(command, "integrate") == 0) KC_AppSetIntegrate(APP.session, strcmp(argument, "off") != 0);
     else if (strcmp(command, "say") == 0)       KC_AppSendToClaude(argument);
     else if (strcmp(command, "event") == 0 && KC_AppSession() != NULL) KC_SessionApplyEvent(KC_AppSession(), argument);
     else if (strcmp(command, "status") == 0 && KC_AppSession() != NULL) KC_SessionApplyStatus(KC_AppSession(), argument);

@@ -227,6 +227,7 @@ bool    KC_AppNewCommander(const char *repo, const char *name, const char *promp
 int     KC_AppInOrbit(void);            // Ships out of the hangar: up to KC_MAX_ORBIT
 int     KC_AppCommander(void);          // The selected ship's project's, or the last one; -1 if none
 void    KC_AppEnterSession(int index);
+void    KC_AppSetIntegrate(int index, bool integrate);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
 void    KC_AppAnswerPermission(bool allow);
@@ -1170,6 +1171,19 @@ static void KC_AppPollCommander(int index, double now)
     KC_SessionWriteFleet(commander, APP.sessions, APP.session_count);
 }
 
+// Its Integrate, on or off; its Claude Code is told by its hook
+void KC_AppSetIntegrate(int index, bool integrate)
+{
+    if (index < 0 || index >= APP.session_count || !KC_SessionCanIntegrate(&APP.sessions[index])) return;
+    KC_Session *session = &APP.sessions[index];
+    session->integrate  = integrate;
+    session->dirty      = true;
+    if (!KC_SessionTellIntegrate(session)) KC_AppStatus(true, "%s: its Claude Code could not be told", session->name);
+    else KC_AppStatus(false, "%s: %s; it is told %s", session->name,
+        integrate ? "it integrates its finished work" : "its work stays on its branch",
+        KC_AppShipBusy(session) ? "at its next step" : "with its next instruction");
+}
+
 // The session's cockpit: its directory is the open project; Claude Code
 // resumes if it was not running
 void KC_AppEnterSession(int index)
@@ -1391,6 +1405,7 @@ int KC_AppTakeOver(void)
         session->term           = ship->term;
         session->state          = (EKC_Ship)ship->state;
         session->claude_ready   = ship->ready != 0;
+        KC_SessionTellIntegrate(session);       // The version that started it may not have
         session->claude_since   = now - ship->since;
         session->last_event     = ship->event >= 0 ? now - ship->event : 0;
         snprintf(session->activity, sizeof(session->activity), "%s", ship->activity);

@@ -902,6 +902,18 @@ static void TestShips(void)
     TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
     KC_SpaceOpenCockpit(0); Frame();
 
+    // Integrate: on at first; a click turns it off, and its hook has it
+    char integrate[KC_PATH_MAX], own[96];
+    snprintf(own, sizeof(own), "sessions/%s/integrate", session->id);
+    KC_ConfigPath(own, integrate, sizeof(integrate));
+    TEST_Expect("a ship integrates at first", session->integrate && FileExists(integrate));
+    Click(SPACE.cockpits[0].integrate_rect); Frame();
+    char *told = LoadFileText(integrate);
+    TEST_Expect("a click: Integrate off, told to its Claude Code", !session->integrate && told != NULL && strstr(told, "Integrate is OFF") != NULL);
+    UnloadFileText(told);
+    Click(SPACE.cockpits[0].integrate_rect); Frame();
+    TEST_Expect("and on again", session->integrate);
+
     // Its tasks, a row each; the subtasks of one, with a click on it
     Rectangle tasks = SPACE.cockpits[0].tasks_rect;
     float task_row  = APP.mono.ch + 2;

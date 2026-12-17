@@ -29,6 +29,7 @@
 //       sessions/<id>/events/           events not read yet
 //       sessions/<id>/tasks.md          its task list, written by its Claude Code
 //       sessions/<id>/report.sh         the hook that makes it write it
+//       sessions/<id>/integrate         what it does with its finished work, told by that hook
 //       sessions/<id>/fleet.md          a commander's: every ship, as the IDE knows it
 //       sessions/<id>/orders/           a commander's orders not carried out yet
 //       worktrees/<name>-<id8>/         the worktrees (branch kc/<name>-<id8>)
@@ -63,6 +64,19 @@
     "`[x] done`, `[!] failed: why`. Subtasks, only when they help, go under their task indented four spaces, with " \
     "the same marks. A small request is one task. When your turn ends it must say how things really are. " \
     "Do not talk about this file to the user."
+// What its Integrate says, told with each instruction and when the user changes
+// it. One line, without quotes nor backslashes: the hook puts it in JSON as it is
+#define KC_INTEGRATE_ON     "Kairos Commander: Integrate is ON for this ship. When what the user asked for is finished " \
+    "and its tests pass, integrate it without asking: commit on your branch, merge the development branch into it " \
+    "(the one the project's rules name; else dev or develop, if there is one; else the repository's main branch), " \
+    "solve the conflicts, test again, push to that development branch without forcing, and bring the project's main " \
+    "checkout up to date with git pull --ff-only if nothing is in the way. Without a remote, git merge --ff-only your " \
+    "branch in that checkout, if it is on the development branch. The project's rules come first, and before them what " \
+    "the user says in this conversation. Do not integrate what is not finished."
+#define KC_INTEGRATE_OFF    "Kairos Commander: Integrate is OFF for this ship. The user wants its work kept apart: commit on " \
+    "your own branch and stop there. Do not merge it into any other branch nor push it to one, even if the project's " \
+    "rules or an earlier message say so, until the user asks for it or turns Integrate on. When you finish, say that " \
+    "it is not integrated."
 // What the Orbit's buttons ask a commander
 #define KC_COMMANDER_PROMPT "Fleet report"
 #define KC_COMMANDER_CLEAN  "Clean up the fleet: hide the ships that are done"
@@ -159,6 +173,7 @@ typedef struct {
     bool            started;                // Claude Code ran once: it resumes, not starts
     int             hull;                   // Ship design
     bool            hangar;                 // Put away: not in the orbit, listed in the hangar
+    bool            integrate;              // Its finished work goes to the development branch (KC_INTEGRATE_ON)
     bool            commander;              // Watches over the others: reads fleet.md, gives orders
     uint64_t        fleet_hash;             // Of its fleet.md as written
     double          next_fleet;
@@ -229,6 +244,11 @@ bool    KC_SessionHasConversation(const KC_Session *session);
 // The claude executable: KC_CLAUDE, the PATH, its installer's directories, or the
 // one inside the newest VS Code / VSCodium extension; "claude" when there is none
 const char *KC_ClaudePath(char *out, size_t size);
+// Its work is on a branch of its own, which Integrate is about: not a
+// commander's, nor without a worktree
+bool    KC_SessionCanIntegrate(const KC_Session *session);
+// What its Integrate says, where its hook reads it: a Claude Code already running knows too
+bool    KC_SessionTellIntegrate(const KC_Session *session);
 // The argv to start Claude Code for it (resuming its conversation), in `store`
 int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
 void    KC_SessionProgress(const KC_Session *session, int *done, int *total);   // Subtasks do not count
@@ -671,6 +691,7 @@ bool KC_SessionNew(KC_Session *session, const char *repo, const char *name, cons
     session->term       = -1;
     session->git.pid    = -1;
     session->setup.pid  = -1;
+    session->integrate  = true;
     KC_SessionUuid(session->id, sizeof(session->id));
     snprintf(session->name, sizeof(session->name), "%s", name[0] ? name : KC_Basename(repo));
     snprintf(session->repo, sizeof(session->repo), "%s", repo);
@@ -994,6 +1015,7 @@ static const char *KC_REPORT_HOOK =
     "case $1 in\n"
     "prompt)\n"
     "    : > .turn; rm -f .calls .refused .since\n"
+    "    [ -f integrate ] && cat integrate && cp integrate .told\n"
     "    echo \"Kairos Commander: first write the task list of this instruction in $PWD/tasks.md, and keep it current as you go.\" ;;\n"
     "tool)\n"
     "    case $input in *\"$own\"*) exit 0 ;; esac\n"
@@ -1008,6 +1030,11 @@ static const char *KC_REPORT_HOOK =
     "    echo \"Report first: write your task list for this instruction in $PWD/tasks.md (a line per task: [ ] pending, [>] in progress, [x] done, [!] failed), then do this again.\" >&2\n"
     "    exit 2 ;;\n"
     "after)\n"
+    "    if [ -f integrate ] && [ \"$(cat integrate)\" != \"$(cat .told 2>/dev/null)\" ]; then\n"
+    "        cp integrate .told\n"
+    "        printf '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"The user changed it now. %s\"}}' \"$(cat .told)\"\n"
+    "        exit 0\n"
+    "    fi\n"
     "    case $input in *\"$own\"*) rm -f .since; exit 0 ;; esac\n"
     "    [ -f .turn ] || exit 0\n"
     "    [ $(($(count .since) % 40)) -eq 0 ] || exit 0\n"
@@ -1243,6 +1270,23 @@ static size_t KC_CommanderSystem(const char *directory, char *out, size_t size)
     return at < size ? at + KC_WithDirectory(protocol, directory, out + at, size - at) : at;
 }
 
+bool KC_SessionCanIntegrate(const KC_Session *session)
+{
+    return session->worktree && !session->commander;
+}
+
+bool KC_SessionTellIntegrate(const KC_Session *session)
+{
+    char path[KC_PATH_MAX], file[KC_PATH_MAX + 16];
+    if (!KC_SessionCanIntegrate(session) || !KC_SessionEventsDir(session, path, sizeof(path))) return false;
+    *strrchr(path, '/') = '\0';
+    snprintf(file, sizeof(file), "%s/integrate", path);
+    if (!KC_WriteFileAtomic(file, session->integrate ? KC_INTEGRATE_ON "\n" : KC_INTEGRATE_OFF "\n")) return false;
+    // The hook of a Claude Code started by an earlier version did not read it
+    snprintf(file, sizeof(file), "%s/report.sh", path);
+    return KC_WriteFileAtomic(file, KC_REPORT_HOOK);
+}
+
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
 {
     static const char *events_names[] = {
@@ -1262,6 +1306,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     char report[KC_PATH_MAX + 32];
     snprintf(report, sizeof(report), "%s/report.sh", status);
     bool reports = !session->commander && KC_WriteFileAtomic(report, KC_REPORT_HOOK);
+    KC_SessionTellIntegrate(session);
     // store: the settings JSON, then the name, then the prompt
     size_t at = 0;
     int written = snprintf(store, size, "{\"hooks\":{");
@@ -1472,7 +1517,7 @@ bool KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int cou
     if (!KC_SessionOwnPath(commander, "fleet.md", path, sizeof(path))) return false;
     KC_Text out = { 0 };
     KC_TextAdd(&out, "# The fleet, as Kairos Commander knows it\n\n"
-        "| id | name | state | hangar | context | tasks | uncommitted | branch | directory | task |\n|---|---|---|---|---|---|---|---|---|---|\n");
+        "| id | name | state | hangar | context | tasks | uncommitted | integrate | branch | directory | task |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
     for (int i = 0; i < count; i++) {
         const KC_Session *ship = &list[i];
         char name[48], task[160], context[16] = "?", tasks[32] = "?", changes[64] = "?";
@@ -1483,10 +1528,11 @@ bool KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int cou
         KC_SessionProgress(ship, &done, &total);
         if (total > 0) snprintf(tasks, sizeof(tasks), "%d/%d OK, %d%%", done, total, KC_SessionPercent(ship));
         if (ship->git_ok) snprintf(changes, sizeof(changes), "%d files +%d -%d", ship->files, ship->added, ship->deleted);
-        KC_TextAdd(&out, "| %.8s | %s%s | %s%s | %s | %s | %s | %s | %s | %s | %s |\n", ship->id, name,
+        KC_TextAdd(&out, "| %.8s | %s%s | %s%s | %s | %s | %s | %s | %s | %s | %s | %s |\n", ship->id, name,
             strcmp(ship->id, commander->id) == 0 ? " (you)" : ship->commander ? " (commander)" : "",
             KC_ShipStateName(ship->state), ship->message_count == 0 ? ", no conversation yet" : "",
-            ship->hangar ? "yes" : "no", context, tasks, changes, ship->branch, ship->dir, task);
+            ship->hangar ? "yes" : "no", context, tasks, changes,
+            !KC_SessionCanIntegrate(ship) ? "-" : ship->integrate ? "on" : "off", ship->branch, ship->dir, task);
     }
     KC_TextAdd(&out, "\n## Orders\n\n%s", commander->orders_done[0] ? commander->orders_done : "None yet\n");
     if (out.text == NULL) return false;
@@ -1626,6 +1672,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         session->git.fd     = -1;
         session->setup.fd   = -1;
         session->state      = EKC_Ship_Dormant;
+        session->integrate  = true;
     }
     KC_Session *session = &reading->list[reading->count - 1];
     size_t size = strlen(value) + 1;
@@ -1642,6 +1689,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
+    else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
@@ -1700,9 +1748,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\ncommander = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull, session->hangar, session->commander);
+            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];
