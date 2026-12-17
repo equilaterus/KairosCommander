@@ -371,7 +371,9 @@ static void KC_MenuProject(void)
 void KC_DeskShowProject(const char *path)
 {
     APP.session = -1;
-    if (KC_AppOpenProject(path)) KC_AppShowWindow(EKC_Win_Explorer);
+    if (!KC_AppOpenProject(path)) return;
+    if (APP.project_tab == EKC_ProjectTab_Home) APP.project_tab = EKC_ProjectTab_Files;
+    KC_AppShowWindow(EKC_Win_Explorer);
 }
 
 // The time at the right end of the bar. Its AM/PM is a button: 24 hours, where

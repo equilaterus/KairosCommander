@@ -144,6 +144,9 @@ int main(int argc, char **argv)
     }
     APP.mono.pixel = APP.settings.pixel_font;
     APP.splash      = LoadTexture(BROKY_AI_ROOT "/commander.png");
+    // Much smaller in the Project window's Home tab
+    GenTextureMipmaps(&APP.splash);
+    SetTextureFilter(APP.splash, TEXTURE_FILTER_TRILINEAR);
     // At half the size, drawn twice as big: its pixels are the art's
     Image wallpaper = KC_WallpaperImage(((int)screen_max.x + 1) / 2, ((int)screen_max.y + 1) / 2, (unsigned)GetRandomValue(0, 0xffff));
     APP.wallpaper   = LoadTextureFromImage(wallpaper);

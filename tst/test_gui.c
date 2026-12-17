@@ -75,6 +75,8 @@ static void ReadFile(const char *relative, char *out, size_t cap)
     if (file) fclose(file);
 }
 
+static void Click(Rectangle button);
+
 // Clicks the explorer row with this name
 static bool ClickRow(const char *name)
 {
@@ -109,6 +111,17 @@ static bool WaitTerminal(const char *text, double seconds)
         if (strstr(screen, text) != NULL) return true;
     } while (RealTime() < end);
     return false;
+}
+
+// The welcome first; a click on Files shows the tree
+static void TestHomeTab(void)
+{
+    TEST_Expect("the Project window starts in Home", APP.project_tab == EKC_ProjectTab_Home && APP.shape_tree.width == 0);
+    Rectangle tab = APP.shape_project_tabs;
+    tab.x += GUI_TabWidth(&(GUI_Tab){ .label = "Home" }, tab.height, GUI_GetFont());
+    tab.width = 20;
+    Click(tab);
+    TEST_Expect("a click on Files shows the tree", APP.project_tab == EKC_ProjectTab_Files && APP.shape_tree.width > 0);
 }
 
 static void TestExplorerOpensFile(void)
@@ -403,8 +416,6 @@ static bool GitRead(void)      { return KC_GIT.log.loaded && strcmp(KC_GIT.dir, 
 static bool DiffTwoFiles(void) { return KC_DIFF.loaded && KC_DIFF.diff.file_count == 2; }
 static bool DiffThreeFiles(void) { return KC_DIFF.loaded && KC_DIFF.diff.file_count == 3; }
 
-static void Click(Rectangle button);
-
 // The Project window's Git tab: the branch, its commits, and a click on one
 // shows what it changed in the Diff window, file by file
 static void TestGitTab(KC_Session *session)
@@ -419,7 +430,7 @@ static void TestGitTab(KC_Session *session)
     KC_GIT.next = 0;
     GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Explorer)); GUI_RaiseWindow(KC_WIN_ID(EKC_Win_Explorer)); Frames(2);
     Rectangle tab = APP.shape_project_tabs;
-    tab.x += GUI_TabWidth(&(GUI_Tab){ .label = "Files" }, tab.height, GUI_GetFont());
+    tab.x += GUI_TabWidth(&(GUI_Tab){ .label = "Home" }, tab.height, GUI_GetFont()) + GUI_TabWidth(&(GUI_Tab){ .label = "Files" }, tab.height, GUI_GetFont());
     tab.width = 20;
     Click(tab);
     TEST_Expect("a click on Git shows its tab", APP.project_tab == EKC_ProjectTab_Git);
@@ -1677,6 +1688,7 @@ int main(void)
     TestContrast();
     TestWallpaper();
     TestTerminalColors();
+    TestHomeTab();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();

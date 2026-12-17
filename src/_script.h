@@ -32,6 +32,7 @@
 //   rules agents|structure|tests|base|commander [y]   the Instructions window; y: scrolled, in pixels
 //   image N                  the selected ship's N-th image, in the image window
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
+//   files                    the Project window's Files tab (Home at the start)
 //   git [N]                  the Project window's Git tab; N: its N-th commit in the Diff window, 0 what is not committed
 //   hangar N | launch N      ship N to the hangar, or back in orbit
 //   view active|hangar|stats [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
@@ -189,6 +190,7 @@ static void KC_ScriptRun(char *command)
         if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
     else if (strcmp(command, "commander") == 0) KC_SpaceTalkCommander(strcmp(argument, "status") == 0 ? KC_COMMANDER_PROMPT : strcmp(argument, "clean") == 0 ? KC_COMMANDER_CLEAN : NULL);
+    else if (strcmp(command, "files") == 0)     APP.project_tab = EKC_ProjectTab_Files;
     else if (strcmp(command, "git") == 0) {
         int commit = atoi(argument);
         APP.project_tab = EKC_ProjectTab_Git;

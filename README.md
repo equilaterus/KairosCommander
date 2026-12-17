@@ -220,7 +220,8 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   raylib's pixel font by choice: **Pixel / Unifont** in the Orbit window, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in
   `settings.ini`).
-- **Project window**, two tabs. **Git**: the branch, what is to push or pull, what
+- **Project window**, three tabs. **Home**, the one at the start: the welcome,
+  with the picture of Kairos Commander. **Git**: the branch, what is to push or pull, what
   is not committed and the latest commits (no merges), the ones only in this
   branch apart from the history. A click on one opens the **Diff** window beside
   it: the files it changed at the left; at the right the selected one's lines,

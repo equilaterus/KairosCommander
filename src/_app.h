@@ -62,6 +62,7 @@ typedef enum {
 } EKC_Prompt;
 
 typedef enum {
+    EKC_ProjectTab_Home,        // The welcome, the first one at the start
     EKC_ProjectTab_Files,
     EKC_ProjectTab_Git,
     EKC_ProjectTab_Count

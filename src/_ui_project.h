@@ -1,7 +1,8 @@
 #pragma once
 // > MODULE: UI PROJECT
-// The Project window, with two tabs (Files, the explorer: the tree and the file
-// operations, each confirmed in a prompt row; Git, in _ui_diff.h) and the Launcher window (open a directory,
+// The Project window, with three tabs (Home, the welcome; Files, the explorer:
+// the tree and the file operations, each confirmed in a prompt row; Git, in
+// _ui_diff.h) and the Launcher window (open a directory,
 // recent projects, a folder browser).
 #include "_ui_terminal.h"
 
@@ -210,6 +211,18 @@ static void KC_DrawPlainTop(const GUI_Window *window)
     GUI_DrawPattern(in, EGUI_Pattern_Diagonal, SnapFloat(FloatMax(1, GUI_CTX.state->scale)));
 }
 
+// The Home tab: the IDE's picture as wide as the window, with room below for
+// what to do without a project
+static void KC_ProjectWelcome(void)
+{
+    if (!IsTextureValid(APP.splash)) return;
+    Rectangle room  = GUI_GridAvailable(GUI_CTX.temp->grid.current_workspace);
+    float height    = room.width * APP.splash.height / APP.splash.width;
+    float below     = APP.project_open ? 0 : KC_ROW_H * 3;
+    GUI_GridForXY(0, fmaxf(KC_ROW_H, fminf(height, room.height - below)), 0);
+    GUI_Image(APP.splash, GUI_GridNextY());
+}
+
 void KC_ExplorerContents(GUI_Window *window)
 {
     KC_DrawPlainTop(window);
@@ -221,19 +234,21 @@ void KC_ExplorerContents(GUI_Window *window)
     else if (APP.project_open)  snprintf(title, sizeof(title), "Project: %s", KC_Basename(APP.project));
     else                        snprintf(title, sizeof(title), "Project");
     window->title = title;
+    static const GUI_Tab tabs[EKC_ProjectTab_Count] = { { .label = "Home" }, { .label = "Files" }, { .label = "Git" } };
+    static GUI_Tabs strip = { .selected = &APP.project_tab, .count = EKC_ProjectTab_Count, .tabs = tabs };
+    GUI_GridForXY(0, GUI_TabStripHeight(GUI_GetFont()), 0);
+    APP.shape_project_tabs = GUI_GridNextY();
+    GUI_TabStrip(GUI_MakeBox(APP.shape_project_tabs), &strip);
+    if (APP.project_tab == EKC_ProjectTab_Home) KC_ProjectWelcome();
     if (!APP.project_open) {
-        GUI_GridForY(KC_ROW_H);
+        GUI_GridForXY(0, KC_ROW_H, 0);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "No ship selected." : "No ships yet.");
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "Click a ship in the Orbit: its worktree shows here." : "Launch one: its worktree shows here.");
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "New ship...", NULL))
             KC_SpaceOpenNewShip(NULL);
         return;
     }
-    static const GUI_Tab tabs[EKC_ProjectTab_Count] = { { .label = "Files" }, { .label = "Git" } };
-    static GUI_Tabs strip = { .selected = &APP.project_tab, .count = EKC_ProjectTab_Count, .tabs = tabs };
-    GUI_GridForXY(0, GUI_TabStripHeight(GUI_GetFont()), 0);
-    APP.shape_project_tabs = GUI_GridNextY();
-    GUI_TabStrip(GUI_MakeBox(APP.shape_project_tabs), &strip);
+    if (APP.project_tab == EKC_ProjectTab_Home) return;
     if (APP.project_tab == EKC_ProjectTab_Git) {
         KC_GitContents();
         return;
