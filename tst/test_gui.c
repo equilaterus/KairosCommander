@@ -376,6 +376,70 @@ static bool ClaudeShows(const char *text, double seconds)
     return false;
 }
 
+static void RestartEnds(void)
+{
+    for (double until = RealTime() + 10; APP.rebuild.running && RealTime() < until;) Frame();
+    Frame();
+}
+
+static void Click(Rectangle button)
+{
+    TEST_IN.mouse = Center(button); Frame();
+    TEST_Click(Center(button)); Frame();
+    TEST_Release(); Frame();
+}
+
+// A ship's version of the IDE: RESTART syncs its worktree with the project's
+// branch, builds it and starts it; conflicts go to a new ship with one click
+static void TestShipRestart(const char *repo)
+{
+    KC_Session *session = &APP.sessions[0];
+    char command[4096], built[KC_PATH_MAX + 64];
+    TEST_Expect("a ship of another project has no Restart", !KC_AppShipRestarts(0) && KC_SpaceButtonRect(0, EKC_Button_Restart).width == 0);
+    snprintf(command, sizeof(command), "cd '%s' && mkdir -p run src && : > src/_ui_desk.h && printf '/bin/\\n*.png\\n' > .gitignore && "
+        "echo 'mkdir -p bin/dbg-linux && cp main.c bin/dbg-linux/kairos-commander && chmod +x bin/dbg-linux/kairos-commander' > run/build-linux.sh && "
+        "git add -A && git commit -qm build && cd '%s' && git merge -q $(git -C '%s' symbolic-ref --short HEAD) && "
+        "echo ship > ship.txt && git add ship.txt && git commit -qm ship && cd '%s' && echo more > more.txt && git add -A && git commit -qm more",
+        repo, session->dir, repo, repo);
+    TEST_Expect("a project that builds the IDE, ahead of its ship", system(command) == 0);
+    KC_SpaceOpenCockpit(0); Frames(2);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Restart));
+    GUI_Window *window = GUI_GetWindow(KC_RESTART_ID);
+    TEST_Expect("RESTART asks first", window != NULL && !window->minimized && !APP.rebuild.running && !APP.quit && KC_RESTART_GO.width > 0);
+    Click(KC_RESTART_GO);
+    RestartEnds();
+    snprintf(built, sizeof(built), "%s/bin/dbg-linux/kairos-commander", session->dir);
+    TEST_Expect("it quits to start the ship's version", APP.quit && APP.restart && strcmp(APP.executable, built) == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -f more.txt -a -f ship.txt && test ! -e '%s/ship.txt'", session->dir, repo);
+    TEST_Expect("synced: the project's work in the ship, not the other way", system(command) == 0);
+    APP.quit = APP.restart = false;
+    KC_AppVersion();
+    TEST_ExpectString("it knows the version it is", APP.version, session->branch);
+    KC_AppRestart();
+    TEST_ExpectString("File > Build and restart goes back to the project's", APP.restart_root, repo);
+    RestartEnds();
+    TEST_Expect("and starts it", APP.quit && strncmp(APP.executable, repo, strlen(repo)) == 0);
+    APP.quit = APP.restart = false;
+    KC_AppVersion();
+    TEST_Expect("which is nobody's version", APP.version[0] == '\0');
+
+    snprintf(command, sizeof(command), "cd '%s' && echo one > main.c && git commit -qam one && cd '%s' && echo two > main.c && git commit -qam two", repo, session->dir);
+    TEST_Expect("the ship and the project change the same line", system(command) == 0);
+    KC_AppRestartAsk(0); Frames(2);
+    Click(KC_RESTART_GO);
+    RestartEnds();
+    TEST_Expect("conflicts: no restart, they are told", !APP.quit && APP.restart_step == EKC_Restart_Conflicts && APP.status_error
+        && strcmp(APP.restart_detail, "main.c\n") == 0 && KC_RESTART_SEND.width > 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -z \"$(git status --porcelain -uno)\" && test \"$(cat main.c)\" = two", session->dir);
+    TEST_Expect("the ship's worktree as it was", system(command) == 0);
+    Click(KC_RESTART_SEND);
+    TEST_Expect("one click: a new ship with them", APP.session_count == 2 && strstr(APP.sessions[1].prompt, "main.c") != NULL
+        && strstr(APP.sessions[1].prompt, session->branch) != NULL && strcmp(APP.sessions[1].repo, repo) == 0);
+    TEST_Expect("its cockpit opens, the window goes", KC_SpaceCockpitShown(1) && GUI_GetWindow(KC_RESTART_ID)->minimized);
+    for (double until = RealTime() + 10; APP.sessions[1].term < 0 && RealTime() < until;) Frame();
+    TEST_Expect("and its Claude Code starts", APP.sessions[1].term >= 0);
+}
+
 // A ship: a session in its own worktree, its state from hook events, its
 // cockpit's monitor and buttons, and back to orbit with it still running
 static void TestShips(void)
@@ -465,6 +529,30 @@ static void TestShips(void)
     TEST_Expect("the cockpit in front: its worktree again", WaitFor(WorktreeOpen, 3) && APP.session == 0);
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
+
+    // Options > Text size: - and + leave the menu open, the size is kept
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 4.5f };
+    Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = more; Frame();
+        TEST_Click(more); Frame();
+        TEST_Release(); Frame();
+    }
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options > Text size + twice, the menu open", APP.mono.scale == 3 && kept.font_scale == 3);
+    for (int i = 0; i < 3; i++) {
+        TEST_IN.mouse = less; Frame();
+        TEST_Click(less); Frame();
+        TEST_Release(); Frame();
+    }
+    TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
 
     // Claude Code's own screen in the cockpit: a click gives it the keyboard,
     // what is typed goes straight to it, once, Escape too
@@ -678,6 +766,8 @@ static void TestShips(void)
     APP.quit = APP.restart = false;
     KC_ProcFree(&APP.rebuild);
     snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    TestShipRestart(repo);
+    snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 
@@ -815,6 +905,7 @@ static void TestContrast(void)
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
+        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK,
     };
     static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
@@ -826,6 +917,19 @@ static void TestContrast(void)
             float contrast  = Contrast(text, GUI_GetThemeColors(surfaces[k]).bg_color_1);
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
+    }
+    // Title bars: white on dark; what is inside keeps the window's own colors
+    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK };
+    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR };
+    for (int i = 0; i < 2; i++) {
+        GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
+        float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
+        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 4.5f);
+        GUI_Window window       = { .colors = titles[i] };
+        EGUI_ThemeColor before  = GUI_GetThemeColor();
+        KC_WindowSurface(&window);
+        TEST_Expect("a window's contents keep their colors", GUI_GetThemeColor() == inside[i]);
+        GUI_SetThemeColors(before);
     }
 }
 

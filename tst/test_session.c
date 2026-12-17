@@ -4,6 +4,7 @@
 // and sessions.ini, on a temporary configuration and repository
 #define IMPLEMENT_ALL 1
 #include "_session.h"
+#include "_sync.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -357,6 +358,66 @@ static void TestClaudePath(void)
     free(old_claude);
 }
 
+// The sync of a checkout; what its process exits with, its output in `out`
+static int Sync(const char *root, char *out, size_t size)
+{
+    KC_Proc proc;
+    CHECK(KC_SyncStart(&proc, root));
+    for (int i = 0; i < 2000 && !KC_ProcPoll(&proc); i++) usleep(5000);
+    snprintf(out, size, "%s", proc.out ? proc.out : "");
+    int status = proc.exit_status;
+    KC_ProcFree(&proc);
+    return status;
+}
+
+// A ship's worktree synced before a restart: the remote's and the main
+// checkout's work merged; what cannot be leaves everything as it was
+static void TestSync(void)
+{
+    char main[500], ship[500], out[1024], text[KC_PATH_MAX], command[4096];
+    snprintf(main, sizeof(main), "%s/sync/main", base);
+    snprintf(ship, sizeof(ship), "%s/sync/ship", base);
+    #define GIT_AS "git config user.email t@t && git config user.name t"
+    snprintf(command, sizeof(command), "mkdir -p '%s/sync' && cd '%s/sync' && git init -q -b dev main && cd main && " GIT_AS " && echo a > a && echo b > b && "
+        "git add -A && git commit -qm init && git clone -q --bare . ../remote && git remote add origin ../remote && git fetch -q && git branch -q -u origin/dev && "
+        "git worktree add -q -b kc/ship ../ship && git clone -q ../remote ../other && cd ../other && " GIT_AS " && echo far > far && git add far && "
+        "git commit -qm far && git push -q 2>/dev/null && cd ../main && echo near > near && git add near && git commit -qm near", base, base);
+    CHECK(Run(command) == 0);
+    KC_SyncMainCheckout(ship, text, sizeof(text));
+    CHECK(strcmp(text, main) == 0);
+    KC_SyncMainCheckout(main, text, sizeof(text));
+    CHECK(strcmp(text, main) == 0);
+    CHECK(KC_SyncBranch(ship, text, sizeof(text)) && strcmp(text, "kc/ship") == 0);
+
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strcmp(out, "Merged dev, origin/dev\n") == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -f far -a -f near && test ! -e '%s/far'", ship, main);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strcmp(out, "Up to date\n") == 0);
+    CHECK(Sync(main, out, sizeof(out)) == 0 && strcmp(out, "Merged origin/dev\n") == 0);
+
+    // Uncommitted changes git would overwrite: not merged, kept
+    snprintf(command, sizeof(command), "cd '%s' && echo main > a && git commit -qam a && echo mine > '%s/a'", main, ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_BLOCKED && strncmp(out, "dev\n", 4) == 0 && strstr(out, "overwritten") != NULL);
+    snprintf(command, sizeof(command), "cd '%s' && test \"$(cat a)\" = mine && git commit -qam mine", ship);
+    CHECK(Run(command) == 0);
+    // Committed: a conflict, and no merge is started
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_CONFLICTS && strcmp(out, "dev\na\n") == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -z \"$(git status --porcelain)\" && test \"$(cat a)\" = mine", ship);
+    CHECK(Run(command) == 0);
+    // A merge the ship is in the middle of is not touched
+    snprintf(command, sizeof(command), "cd '%s' && ! git merge -q dev >/dev/null 2>&1", ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_BLOCKED && strstr(out, "not finished") != NULL);
+    snprintf(command, sizeof(command), "cd '%s' && test -e \"$(git rev-parse --git-dir)/MERGE_HEAD\" && git merge --abort", ship);
+    CHECK(Run(command) == 0);
+    // The remote away: what there is here
+    snprintf(command, sizeof(command), "cd '%s' && git reset -q --hard dev && mv ../remote ../gone", ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strstr(out, "Up to date (the remote") != NULL);
+    #undef GIT_AS
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-session-XXXXXX");
@@ -374,6 +435,14 @@ int main(void)
     TestAutoName();
     TestClaudePath();
     TestWorktree();
+    TestSync();
+    // One never started closes nothing of others
+    KC_Proc never = { 0 };
+    int input = open("/dev/null", O_RDONLY);
+    dup2(input, 0);
+    KC_ProcFree(&never);
+    CHECK(fcntl(0, F_GETFD) != -1);
+    close(input);
 
     char command[400];
     snprintf(command, sizeof(command), "rm -rf '%s'", base);

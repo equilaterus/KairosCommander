@@ -54,6 +54,13 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
         colors->bg_color_2      = dark_text[i].control;
         colors->bg_color_3      = dark_text[i].focus;
     }
+    // The same windows with a dark title bar, darker in front, its text white
+    GUI_ThemeColors *light  = &theme->colors[KC_LOOK_TITLE_LIGHT], *dark = &theme->colors[KC_LOOK_TITLE_DARK];
+    *light                  = theme->colors[EGUI_ThemeColor_Gray];
+    light->bg_color_2       = (Color){ 84, 108, 108, 255 };   // The controls' teal, darker
+    light->bg_color_3       = (Color){ 66, 86, 86, 255 };
+    *dark                   = theme->colors[EGUI_ThemeColor_Abstractica];
+    light->tx_color_0       = dark->tx_color_0 = WHITE;
 }
 
 // ShareTech for the chrome, Gray windows and bars, the editor and the
@@ -70,6 +77,16 @@ void KC_DeskSetupLook(GUI_Setup *setup)
     share->custom               = font;
     SetTextureFilter(share->custom.texture, share->texture_filter);
     setup->font                 = APP.settings.gui_unifont ? EGUI_Font_Default : EGUI_Font_ShareTech;
+}
+
+// The size of the text of the editor, the terminals, the explorer and the
+// cockpits: whole factors, 1x to 4x (Options, or Ctrl + and Ctrl -)
+static void KC_DeskSetScale(int scale)
+{
+    KC_MonoSetScale(&APP.mono, scale);
+    APP.settings.font_scale = APP.mono.scale;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
 }
 
 // The windows' chrome in ShareTech or in Unifont (ImKairos's default font)
@@ -111,6 +128,7 @@ Rectangle KC_DeskLimits(void)
 // The menu bar at the top, ImKairos controls on the screen: File, Recent,
 // Options; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
+#define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
@@ -132,12 +150,28 @@ static bool KC_MenuItem(Rectangle menu, int row, const char *label)
     return GUI_Button(GUI_MakeBoxColor(rect, GUI_OverlayColors()), label, NULL);
 }
 
+// "Text size: 1x" with its - and +; true with the mouse on it: the menu stays
+// open there, to press them until the text is right
+static bool KC_MenuTextSize(Rectangle menu, int row)
+{
+    Rectangle rect      = { menu.x, menu.y + row * KC_ROW_H, menu.width, KC_ROW_H };
+    Rectangle label     = { rect.x, rect.y, rect.width - 2 * KC_MENU_STEP_W, rect.height };
+    Rectangle less      = { label.x + label.width, rect.y, KC_MENU_STEP_W, rect.height };
+    Rectangle more      = { less.x + less.width, rect.y, KC_MENU_STEP_W, rect.height };
+    DrawRectangleRec(label, GUI_GetThemeColors(GUI_OverlayColors()).bg_color_1);     // GUI_Text has no background
+    GUI_Text(GUI_MakeBoxColor(label, GUI_OverlayColors()), TextFormat("Text size: %dx  (Ctrl +/-)", APP.mono.scale));
+    if (GUI_Button(GUI_MakeBoxColor(less, GUI_OverlayColors()), "-", NULL)) KC_DeskSetScale(APP.mono.scale - 1);
+    if (GUI_Button(GUI_MakeBoxColor(more, GUI_OverlayColors()), "+", NULL)) KC_DeskSetScale(APP.mono.scale + 1);
+    return CheckCollisionPointRec(GetMousePosition(), rect);
+}
+
 static void KC_MenuFile(void)
 {
     Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
     if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, "Build and restart"))      KC_AppRestart();
+    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+                                                        KC_AppRestart();
     if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
@@ -156,15 +190,16 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(6, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(7, KC_MENU_W);
     bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
     if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
-    if (KC_MenuItem(menu, 4, "Dock the desk again"))                                            KC_DeskDockAll();
-    if (KC_MenuItem(menu, 5, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
-    GUI_EndOverlay(menu, true);
+    bool sizing = KC_MenuTextSize(menu, 4);
+    if (KC_MenuItem(menu, 5, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 6, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    GUI_EndOverlay(menu, !sizing);
 }
 
 // A project of the history in the Project window and the editor, no ship
@@ -190,11 +225,85 @@ static void KC_DeskMenuBar(void)
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
+    } else if (APP.version[0] != '\0') {
+        // Never forgotten which version it is
+        Rectangle version = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
+            TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
 }
 // < MENU
 
 // > RESTART
+// A ship's version of the IDE tried without merging it to dev: what it will do
+// and its button; then, for any restart, what stopped the sync and the button
+// that sends it to a new ship
+static Rectangle KC_RESTART_GO, KC_RESTART_SEND;    // Where its buttons were drawn
+
+static void KC_RestartLine(EGUI_ThemeColor color, const char *text)
+{
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), color), text);
+}
+
+static void KC_RestartContents(GUI_Window *window)
+{
+    (void)window;
+    EGUI_ThemeColor plain = KC_LOOK_WINDOWS, red = KC_TextTheme(KC_LOOK_WINDOWS, EGUI_ThemeColor_Red);
+    bool stopped    = APP.restart_step == EKC_Restart_Conflicts || APP.restart_step == EKC_Restart_Blocked;
+    bool of_ship    = APP.restart_ship >= 0 && APP.restart_ship < APP.session_count;
+    KC_RESTART_GO   = KC_RESTART_SEND = (Rectangle){ 0 };
+    if (stopped) {
+        bool conflicts = APP.restart_step == EKC_Restart_Conflicts;
+        KC_RestartLine(red, TextFormat(conflicts ? "%s and %s have conflicts in:" : "git does not merge %s into %s:", APP.restart_ref, APP.restart_branch));
+        const char *line = APP.restart_detail;
+        for (int i = 0; i < 8 && *line != '\0'; i++) {
+            int length = (int)strcspn(line, "\n");
+            KC_RestartLine(plain, TextFormat("    %.*s", length < 200 ? length : 200, line));
+            line += (int)strcspn(line, "\n");
+            if (*line == '\n') line++;
+        }
+        if (*line != '\0') KC_RestartLine(plain, "    ...");
+        KC_RestartLine(plain, "Nothing was merged and the IDE did not restart. A new ship can solve it in its own worktree.");
+    } else if (of_ship) {
+        const KC_Session *session = &APP.sessions[APP.restart_ship];
+        KC_RestartLine(plain, TextFormat("Tries the version of %s (%s) without merging it to %s.", session->name, session->branch, APP.restart_base));
+        KC_RestartLine(plain, TextFormat("1. Sync: fetches, and merges %s into the ship's branch. %s does not change, nothing is pushed.", APP.restart_base, APP.restart_base));
+        KC_RestartLine(plain, "2. Builds its worktree, with its uncommitted changes.");
+        KC_RestartLine(plain, "3. Restarts the IDE with it. The ships resume; what they were doing is cut.");
+        KC_RestartLine(plain, "To go back: File > Build and restart.");
+        if (APP.restart_step == EKC_Restart_Failed) KC_RestartLine(red, TextFormat("%.300s", APP.restart_detail));
+    }
+    if (APP.rebuild.running) KC_RestartLine(plain, APP.restart_step == EKC_Restart_Sync ? "Syncing..." : "Building...");
+    GUI_GridForCols(4, KC_ROW_H);
+    if (stopped) {
+        KC_RESTART_SEND = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_SEND, EGUI_ThemeColor_Green), "Send to a new ship", NULL) && KC_AppRestartSend()) {
+            GUI_MinimizeWindow(KC_RESTART_ID);
+            KC_SpaceOpenCockpit(APP.session_count - 1);
+        }
+    } else if (of_ship && !APP.rebuild.running) {
+        KC_RESTART_GO = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_GO, EGUI_ThemeColor_Green), "Sync, build and restart", NULL)) KC_AppRestartShip(APP.restart_ship);
+    }
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Close", NULL)) GUI_MinimizeWindow(KC_RESTART_ID);
+}
+
+void KC_DeskOpenRestart(void)
+{
+    if (GUI_GetWindow(KC_RESTART_ID) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_RESTART_ID, KC_RestartContents);
+        opt.title           = "Restart";
+        opt.colors          = KC_LOOK_WINDOWS;
+        opt.focused_face    = true;
+        float width = fminf(820, GetScreenWidth() - 40.0f), height = fminf(400, GetScreenHeight() - 80.0f);
+        opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_RESTART_ID);
+    GUI_RaiseWindow(KC_RESTART_ID);
+}
+
 static void KC_DeskAwakeShip(int index, char *out, size_t size)
 {
     const KC_Session *session = &APP.sessions[index];
@@ -238,7 +347,7 @@ void KC_DeskOpenWindow(EKC_Win win)
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
+    opt.colors          = win == EKC_Win_Explorer ? KC_LOOK_WINDOWS : KC_LOOK_TITLE_DARK;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     // The project is part of the desk: no title bar, it is not closed nor moved
     if (win == EKC_Win_Explorer) opt.no_title = opt.no_close = opt.no_menu = opt.no_move = opt.no_resize = true;
@@ -253,7 +362,7 @@ void KC_DeskOpenLauncher(bool show)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_LAUNCHER_ID, KC_LauncherContents);
         opt.title           = "Choose a project";
-        opt.colors          = KC_LOOK_WINDOWS;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = true;
         float width = fminf(860, (float)GetScreenWidth() - 40), height = fminf(620, (float)GetScreenHeight() - 120);
         opt.shape           = (Rectangle){ ((float)GetScreenWidth() - width) / 2, 70, width, height };
@@ -382,14 +491,6 @@ static bool KC_DeskAnyWindowShown(void)
 // < DOCKING
 
 // > BARS
-static void KC_DeskSetScale(int scale)
-{
-    KC_MonoSetScale(&APP.mono, scale);
-    APP.settings.font_scale = APP.mono.scale;
-    KC_SettingsSave(&APP.settings);
-    KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
-}
-
 static long KC_DeskMemoryKiB(void)
 {
     static double next_read;

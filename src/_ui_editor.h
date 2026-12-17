@@ -139,7 +139,7 @@ static void KC_EditorFindBar(GUI_Document *doc)
 
 void KC_EditorContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     if (APP.doc_count == 0) {
         GUI_GridForY(KC_ROW_H);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No open files: pick one in the Project window.");

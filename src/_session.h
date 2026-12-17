@@ -428,7 +428,9 @@ void KC_ProcFree(KC_Proc *proc)
         kill(proc->pid, SIGTERM);
         waitpid(proc->pid, NULL, 0);
     }
-    if (proc->fd >= 0) close(proc->fd);
+    // Open only while it runs: one never started is all zeros, and 0 is not its
+    // own (after a restart, it can be the X connection)
+    if (proc->running && proc->fd >= 0) close(proc->fd);
     free(proc->out);
     memset(proc, 0, sizeof(*proc));
     proc->pid = -1;

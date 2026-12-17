@@ -15,7 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
-//   restart                  File > Restart (it builds first); the commands after it run in the new one
+//   restart [N]              File > Build and restart, or ship N's version (synced and built first); the commands after it run in the new one
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
@@ -125,7 +125,7 @@ static void KC_ScriptRun(char *command)
             if (GUI_CTX.state->window_s[i].id != 0) GUI_MinimizeWindow(GUI_CTX.state->window_s[i].id);
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
-    else if (strcmp(command, "restart") == 0)   KC_AppRestart();
+    else if (strcmp(command, "restart") == 0)   { if (argument[0] != '\0') KC_AppRestartShip(atoi(argument) - 1); else KC_AppRestart(); }
     else if (strcmp(command, "ship") == 0) {
         char *name = strchr(argument, '|'), *prompt = NULL;
         if (name != NULL) { *name++ = '\0'; prompt = strchr(name, '|'); }
