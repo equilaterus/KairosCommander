@@ -647,12 +647,12 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
-// ImKairos's Voronoi behind every window, tinted as in its smoke demo. The
-// texture is half the size of the largest monitor
+// The Voronoi plates behind every window (_wallpaper.h). The texture is half
+// the size of the largest monitor
 static void KC_DeskWallpaper(void)
 {
     if (!IsTextureValid(APP.wallpaper)) return;
-    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2, GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
+    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2, WHITE);
 }
 
 // One frame of the IDE: shortcuts, the view into its pixel canvas, the

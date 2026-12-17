@@ -13,6 +13,7 @@
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts
+//   _wallpaper.h                                                the Voronoi background
 //   _script.h                                                   KC_SCRIPT, headless checks
 #define IDE_SYNTAX_HL 0
 #define IMPLEMENT_ALL 1
@@ -23,9 +24,9 @@
 #include "_keyboard_input.h"     // Before ImKairos: the input of the on-screen keyboard
 #include "global.h"
 #include "gui.h"
-#include "examples/voronoi.h"     // ImKairos's wallpaper, as in its smoke demo
 
 #include "_script.h"
+#include "_wallpaper.h"
 
 #define KC_IDLE_S       1.5     // Without input or output this long, draw fewer frames
 #define KC_FPS          60
@@ -135,9 +136,10 @@ int main(int argc, char **argv)
     }
     APP.mono.pixel = APP.settings.pixel_font;
     APP.splash      = LoadTexture(BROKY_AI_ROOT "/commander.png");
-    // At half the size, drawn twice as big: a quarter of the time before the
-    // first frame (0.9 s for 2560x1440 unoptimized), its cells look the same
-    APP.wallpaper   = GenerateVoronoiTexture((int)screen_max.x / 2, (int)screen_max.y / 2);
+    // At half the size, drawn twice as big: its pixels are the art's
+    Image wallpaper = KC_WallpaperImage(((int)screen_max.x + 1) / 2, ((int)screen_max.y + 1) / 2, (unsigned)GetRandomValue(0, 0xffff));
+    APP.wallpaper   = LoadTextureFromImage(wallpaper);
+    UnloadImage(wallpaper);
     APP.started = GetTime();
     APP.limits  = KC_DeskLimits();
 

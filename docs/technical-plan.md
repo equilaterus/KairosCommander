@@ -32,7 +32,7 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 - **Look**: ShareTech for the chrome; dark title bars with white text; Gray
   windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
-  ImKairos's Voronoi wallpaper (its smoke demo's, at half size); no
+  a Voronoi wallpaper (`_wallpaper.h`: dark teal plates in pixel art, at half size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
   are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
   `_highlight.h`.

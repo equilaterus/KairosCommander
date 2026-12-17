@@ -13,6 +13,7 @@
 #include "tests/input.h"
 
 #include "_script.h"
+#include "_wallpaper.h"
 
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
@@ -1042,6 +1043,19 @@ static void TestContrast(void)
     }
 }
 
+// The background stays behind: darker than the windows, whatever its plates
+static void TestWallpaper(void)
+{
+    Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
+    Color *pixels   = (Color *)image.data;
+    float lightest  = 0;
+    for (int i = 0; i < 320 * 200; i++) lightest = fmaxf(lightest, Luminance(pixels[i]));
+    TEST_Expect("the wallpaper is darker than the windows", lightest > 0 && lightest < Luminance(GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1) * 0.6f);
+    TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
+    UnloadImage(image);
+    UnloadImage(same);
+}
+
 // The commander: its button launches it, then opens its cockpit with the
 // keyboard; its orders hide and bring back ships without taking it away
 static bool CommanderUp(void)  { return APP.sessions[APP.session_count - 1].term >= 0 && SPACE.cockpits[APP.session_count - 1].embedded; }
@@ -1214,6 +1228,7 @@ int main(void)
     Frames(3);
 
     TestContrast();
+    TestWallpaper();
     TestTerminalColors();
     TestExplorerOpensFile();
     TestEditorTyping();
