@@ -113,6 +113,9 @@ typedef struct {
     int             tasks_first;        // The first row in sight, when the wheel moved them
     bool            tasks_moved;
     Rectangle       tasks_rect;         // Where its tasks were drawn
+    Rectangle       progress_rect;      // Its progress monitor, as drawn last
+    int             progress_done, progress_total;  // What it showed
+    float           progress_scale;     // How big its percentage was, in times the text
     Rectangle       screen_button;      // Where the button that changes it was drawn
     Rectangle       integrate_rect;     // Where its Integrate was drawn
     Rectangle       talk_rect;          // Where its Talk was drawn
@@ -148,13 +151,18 @@ typedef struct {
     Rectangle       orbit_rect;     // Where its canvas was drawn, on the screen
     int             open_request;   // A ship clicked: its cockpit opens next frame
     int             front_cockpit;  // The cockpit window last seen in front, 0 none
-    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list), 2 what each has used (a list)
+    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list), 2 what each has used (a list), 3 the backlog
     float           orbit_scroll;   // Panels scrolled away above, in logical pixels
     int             lane_of[KC_MAX_SESSIONS];   // Lane of each ship in the orbit, -1 not there
     int             lane_count;
     int             lane_at[KC_MAX_SESSIONS];   // Where the lane of each ship starts, in lanes: a commander's is two while they fit
     int             lane_units;
     Rectangle       hangar_rect;    // The hangar's list, under the buttons
+    // The Tasks tab: the backlog of a project
+    char            backlog_repo[KC_PATH_MAX];      // Its project; empty, the selected ship's or the last
+    char            backlog_input[KC_BACKLOG_TEXT];
+    Rectangle       backlog_input_rect, backlog_add_rect, backlog_auto_rect, backlog_project_rect;
+    Rectangle       backlog_launch_rect[KC_BACKLOG_TASKS], backlog_edit_rect[KC_BACKLOG_TASKS], backlog_up_rect[KC_BACKLOG_TASKS];
     float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
     Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
     bool            talk_request;               // A commander's button: next frame, as open_request
@@ -236,6 +244,7 @@ void    KC_RenameContents(GUI_Window *window);
 // screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
 void    KC_SpaceTalk(int session);
 void    KC_SpaceVoicePoll(void);
+const char *KC_BacklogRepo(void);              // The Tasks tab's project
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
@@ -744,13 +753,7 @@ static void KC_LeftBar(Rectangle bar, float left, float unit)
 // What is left of the account's plan: the last one a ship's Claude Code told
 static const KC_Session *KC_PlanSource(void)
 {
-    const KC_Session *best = NULL;
-    for (int i = 0; i < APP.session_count; i++) {
-        const KC_Session *session = &APP.sessions[i];
-        if (!session->limit_hours.known && !session->limit_week.known) continue;
-        if (best == NULL || session->limits_at > best->limits_at) best = session;
-    }
-    return best;
+    return KC_SessionPlan(APP.sessions, APP.session_count);
 }
 
 // Its window ended after it was told: what was used is of the last one
@@ -1759,50 +1762,64 @@ static void KC_MainScreen(int index, Rectangle screen)
     }
 }
 
-static void KC_WorktreeScreen(int index, Rectangle screen)
+// The ship's progress, big: its percentage, how many tasks are OK (and
+// failed), their blocks, then the tasks as they are now, as many as fit
+static void KC_ProgressScreen(int index, Rectangle screen)
 {
     KC_Session *session = &APP.sessions[index];
-    KC_ScreenTitle(screen, "WORKTREE");
-    float row = APP.mono.ch;
-    GUI_GridReset((Rectangle){ screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 });
-    GUI_GridForXY(0, row, 0);
-    Rectangle line = GUI_GridNextY();
-    KC_ScreenText(session->worktree ? session->branch : "no git worktree", line.x, line.y, line.x + line.width, KC_CRT_WHITE);
-    if (!session->git_ok) {
-        line = GUI_GridNextY();
-        KC_ScreenText(session->worktree ? "reading git..." : "the project directory", line.x, line.y, line.x + line.width, KC_CRT_DIM);
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    KC_ScreenTitle(screen, "PROGRESS");
+    Rectangle in    = { screen.x + 6, screen.y + APP.mono.ch + 6, screen.width - 12, screen.height - APP.mono.ch - 10 };
+    int done, total, failed = 0, percent = KC_SessionPercent(session);
+    KC_SessionProgress(session, &done, &total);
+    for (int i = 0; i < session->task_count; i++) failed += !session->tasks[i].sub && session->tasks[i].state == EKC_Task_Failed;
+    cockpit->progress_rect  = screen;
+    cockpit->progress_done  = done;
+    cockpit->progress_total = total;
+    if (total == 0) {
+        KC_ScreenCentered(session->commander ? "a commander has no tasks" : "no tasks reported yet", in, KC_CRT_DIM);
+        cockpit->progress_scale = 0;
         return;
     }
-    GUI_GridForCols(3, row);
-    Rectangle files = GUI_GridNextX(), added = GUI_GridNextX(), deleted = GUI_GridNextX();
-    KC_ScreenText(TextFormat("FILES %d", session->files), files.x, files.y, files.x + files.width, KC_CRT_TEXT);
-    KC_ScreenText(TextFormat("+%d", session->added), added.x, added.y, added.x + added.width, KC_CRT_GREEN);
-    KC_ScreenText(TextFormat("-%d", session->deleted), deleted.x, deleted.y, deleted.x + deleted.width, KC_CRT_RED);
-    GUI_GridForXY(0, row, 0);
-    for (int i = 0; i < session->changed_count; i++) {
-        line = GUI_GridNextY();
-        if (line.y + row > screen.y + screen.height) break;
-        KC_ScreenText(session->changed[i], line.x, line.y, line.x + line.width, session->changed[i][0] == '?' ? KC_CRT_DIM : KC_CRT_TEXT);
+    // The percentage as big as it fits: "100%" in half the width, a third of the height
+    float base  = APP.mono.scale > 0 ? APP.mono.scale : 1, scale = base;
+    for (int k = 2; k <= 8; k++)
+        if (4 * APP.mono.cw / base * base * k <= in.width / 2 && APP.mono.ch / base * base * k <= in.height / 3) scale = base * k;
+    KC_Mono big = APP.mono;
+    KC_MonoSetScale(&big, scale);
+    cockpit->progress_scale = scale / base;
+    Color color = percent == 100 ? KC_CRT_GREEN : failed > 0 ? KC_CRT_RED : KC_CRT_WHITE;
+    float x     = KC_MonoText(&big, TextFormat("%d%%", percent), in.x, in.y, in.x + in.width, color);
+    // How many OK, half as big, beside it
+    KC_Mono half = APP.mono;
+    KC_MonoSetScale(&half, fmaxf(base, floorf(scale / base / 2) * base));
+    float right = x + 2 * APP.mono.cw;
+    KC_MonoText(&half, TextFormat("%d/%d OK", done, total), right, in.y, in.x + in.width, percent == 100 ? KC_CRT_GREEN : KC_CRT_TEXT);
+    if (failed > 0) KC_MonoText(&half, TextFormat("%d FAILED", failed), right, in.y + half.ch, in.x + in.width, KC_CRT_RED);
+    float y     = in.y + big.ch + 4;
+    float size  = 6 * fmaxf(1, floorf(scale / 2));
+    DrawRectangleRec((Rectangle){ in.x, y, in.width, size + 6 }, KC_BLOCK_PANEL);
+    KC_TaskBlocks(session, (Rectangle){ in.x + 3, y + 3, in.width - 6, size }, size);
+    y += size + 10;
+    // The tasks, the one under way kept in sight
+    float row   = half.ch + 2;
+    int fit     = (int)((in.y + in.height - y) / row), active = 0, number = 0;
+    for (int i = 0; i < session->task_count; i++)
+        if (!session->tasks[i].sub && session->tasks[i].state == EKC_Task_Active) active = i;
+    int skip    = 0;
+    for (int i = 0, n = 0; i < active; i++) n += !session->tasks[i].sub, skip = n - fit + 2 > 0 ? n - fit + 2 : 0;
+    for (int i = 0; i < session->task_count && fit > 0; i++) {
+        const KC_Task *task = &session->tasks[i];
+        if (task->sub || number++ < skip) continue;
+        Color mark  = task->state == EKC_Task_Done ? KC_CRT_GREEN : task->state == EKC_Task_Failed ? KC_CRT_RED
+                    : task->state == EKC_Task_Active ? KC_BLOCK_ACTIVE : KC_CRT_DIM;
+        const char *sign = task->state == EKC_Task_Done ? "OK" : task->state == EKC_Task_Failed ? "!!" : task->state == EKC_Task_Active ? ">>" : "..";
+        float at    = KC_MonoText(&half, sign, in.x, y, in.x + in.width, mark) + half.cw;
+        KC_MonoText(&half, task->state == EKC_Task_Active && task->active[0] ? task->active : task->text, at, y, in.x + in.width,
+            task->state == EKC_Task_Active ? KC_CRT_WHITE : task->state == EKC_Task_Pending ? KC_CRT_DIM : KC_CRT_TEXT);
+        y += row;
+        fit--;
     }
-    if (session->files == 0) { line = GUI_GridNextY(); KC_ScreenText("clean", line.x, line.y, line.x + line.width, KC_CRT_DIM); }
-}
-
-// A command of the ship's worktree: running, OK or failed
-static const char *KC_CommandState(const KC_Session *session, EKC_Cmd command, Color *color)
-{
-    uint64_t owner = KC_Hash(session->dir, strlen(session->dir));
-    *color = KC_CRT_DIM;
-    for (int slot = 0; slot < KC_MAX_TERMS; slot++) {
-        if (!APP.term_used[slot] || APP.term_owner[slot] != owner || APP.term_command[slot] != (int)command) continue;
-        KC_Terminal *term = &APP.terms[slot];
-        if (term->running) {
-            *color = KC_CRT_TEAL;
-            return TextFormat("RUNNING %.0fs", GetTime() - APP.term_started[slot]);
-        }
-        *color = term->exit_status == 0 ? KC_CRT_GREEN : KC_CRT_RED;
-        return term->exit_status == 0 ? "OK" : TextFormat("FAILED %d", term->exit_status);
-    }
-    return "--";
 }
 
 static KC_Terminal *KC_ShipCommandTerm(const KC_Session *session, EKC_Cmd command)
@@ -1811,43 +1828,6 @@ static KC_Terminal *KC_ShipCommandTerm(const KC_Session *session, EKC_Cmd comman
     for (int slot = 0; slot < KC_MAX_TERMS; slot++)
         if (APP.term_used[slot] && APP.term_owner[slot] == owner && APP.term_command[slot] == (int)command) return &APP.terms[slot];
     return NULL;
-}
-
-static void KC_SystemsScreen(int index, Rectangle screen, bool with_output)
-{
-    KC_Session *session = &APP.sessions[index];
-    KC_ScreenTitle(screen, "SYSTEMS");
-    float row = APP.mono.ch;
-    GUI_GridReset((Rectangle){ screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 });
-    static const EKC_Cmd commands[] = { EKC_Cmd_Build, EKC_Cmd_Test, EKC_Cmd_Run };
-    for (int i = 0; i < 3; i++) {
-        GUI_GridForCols(3, row);
-        Color color;
-        const char *state = KC_CommandState(session, commands[i], &color);
-        Rectangle name = GUI_GridNextX(), value = GUI_GridNextXn(2);
-        KC_ScreenText(KC_CommandName(commands[i]), name.x, name.y, name.x + name.width, KC_CRT_TEXT);
-        KC_ScreenText(state, value.x, value.y, value.x + value.width, color);
-    }
-    // Its processes
-    uint64_t owner = KC_Hash(session->dir, strlen(session->dir));
-    int running = 0;
-    for (int slot = 0; slot < KC_MAX_TERMS; slot++) running += APP.term_used[slot] && APP.term_owner[slot] == owner && APP.terms[slot].running;
-    GUI_GridForXY(0, row, 0);
-    Rectangle line = GUI_GridNextY();
-    KC_ScreenText(TextFormat("PROCESSES %d", running), line.x, line.y, line.x + line.width, KC_CRT_TEXT);
-    for (int slot = 0; slot < KC_MAX_TERMS; slot++) {
-        if (!APP.term_used[slot] || APP.term_owner[slot] != owner || !APP.terms[slot].running) continue;
-        line = GUI_GridNextY();
-        if (line.y + row > screen.y + screen.height) break;
-        KC_ScreenText(TextFormat("%d %s", (int)APP.terms[slot].pid, APP.terms[slot].title), line.x, line.y, line.x + line.width, KC_CRT_TEAL);
-    }
-    KC_Terminal *run = KC_ShipCommandTerm(session, EKC_Cmd_Run);
-    if (with_output && run != NULL) {
-        GUI_GridForXY(0, -row, 0);
-        Rectangle rest = GUI_GridNextY();
-        if (rest.y + rest.height > screen.y + screen.height) rest.height = screen.y + screen.height - rest.y - 2;
-        if (rest.height > row) KC_TermTail(run, rest, KC_CRT_DIM);
-    }
 }
 
 static void KC_OutputScreen(int index, Rectangle screen)
@@ -1977,21 +1957,18 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
-    Rectangle main, worktree, systems;
+    Rectangle main, progress;
     if (narrow) {
-        float low = fminf(9 * APP.mono.ch, body.height * 0.3f);
+        float low = fminf(12 * APP.mono.ch, body.height * 0.34f);
         main     = (Rectangle){ body.x, body.y + 2, body.width, body.height - low - 6 };
-        worktree = (Rectangle){ body.x, main.y + main.height + 4, floorf(body.width / 2) - 2, low };
-        systems  = (Rectangle){ worktree.x + worktree.width + 4, worktree.y, body.width - worktree.width - 4, low };
+        progress = (Rectangle){ body.x, main.y + main.height + 4, body.width, low };
     } else {
-        float side = fminf(320, body.width * 0.34f);
+        float side = fminf(360, body.width * 0.36f);
         main     = (Rectangle){ body.x, body.y + 2, body.width - side - 4, body.height - 2 };
-        worktree = (Rectangle){ body.x + body.width - side, body.y + 2, side, body.height * 0.5f - 3 };
-        systems  = (Rectangle){ worktree.x, worktree.y + worktree.height + 4, side, body.height - worktree.height - 6 };
+        progress = (Rectangle){ body.x + body.width - side, body.y + 2, side, body.height - 2 };
     }
     KC_MainScreen(index, main);
-    KC_WorktreeScreen(index, worktree);
-    KC_SystemsScreen(index, systems, true);
+    KC_ProgressScreen(index, progress);
 }
 
 // A ship's cockpit window: maximized, the art scaled to fit (nearest-neighbor;
@@ -2028,9 +2005,9 @@ void KC_CockpitContents(GUI_Window *window)
 
     if (with_art) {
         KC_MainScreen(index, KC_ART(SPACE.main_screen));
-    if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
-    if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
-    if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
+    if (SPACE.screen_count > 0) KC_ProgressScreen(index, KC_ART(SPACE.screens[0]));
+    // The run's output in the last of the others (no more worktree nor systems)
+    if (SPACE.screen_count > 1) KC_OutputScreen(index, KC_ART(SPACE.screens[SPACE.screen_count - 1]));
     // Five buttons in the eight sockets: the middle ones
     EKC_Button buttons[KC_SOCKETS];
     int count = KC_CockpitButtons(index, buttons);
@@ -2625,16 +2602,122 @@ static void KC_HangarList(GUI_Window *window, Rectangle view, void (*draw)(void)
 // The orbit window: the fleet and its commands on a row of ImKairos
 // controls, the canvas under them at the biggest whole factor that keeps
 // it KC_ORBIT_MIN_W wide
+// > TASKS TAB
+// The project's backlog: a field to keep a task, each with Launch (a new ship
+// with it), Up and Edit (back into the field); Auto sends the next to a free
+// ship while the plan has room
+const char *KC_BacklogRepo(void)
+{
+    if (SPACE.backlog_repo[0] != '\0') return SPACE.backlog_repo;
+    KC_Session *selected = KC_AppSession();
+    return selected != NULL ? selected->repo : APP.history.last;
+}
+
+// The next of the recent projects
+static void KC_BacklogNextProject(void)
+{
+    const char *repo = KC_BacklogRepo();
+    int at = -1;
+    for (int i = 0; i < APP.history.count; i++)
+        if (strcmp(APP.history.items[i].path, repo) == 0) at = i;
+    if (APP.history.count > 0)
+        snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", APP.history.items[(at + 1) % APP.history.count].path);
+}
+
+static void KC_BacklogKeep(void)
+{
+    if (KC_AppBacklogAdd(KC_BacklogRepo(), SPACE.backlog_input)) SPACE.backlog_input[0] = '\0';
+}
+
+// Its first line, and that there is more
+static const char *KC_BacklogLine(const char *text)
+{
+    static char line[200];
+    size_t length = strcspn(text, "\n");
+    snprintf(line, sizeof(line), "%.*s%s", (int)(length < 180 ? length : 180), text, text[length] != '\0' || length >= 180 ? " ..." : "");
+    return line;
+}
+
+static void KC_BacklogTop(void)
+{
+    const char *repo            = KC_BacklogRepo();
+    KC_BacklogProject *project  = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    GUI_GridForCols(4, KC_ROW_H);
+    SPACE.backlog_project_rect = GUI_GridNextXn(3);
+    if (GUI_Button(GUI_MakeBox(SPACE.backlog_project_rect), repo[0] ? TextFormat("Project: %s", KC_Basename(repo)) : "Project: none yet", NULL))
+        KC_BacklogNextProject();
+    bool manual = project != NULL && project->manual;
+    SPACE.backlog_auto_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_auto_rect, manual ? EGUI_ThemeColor_Gray : EGUI_ThemeColor_Green), manual ? "Auto: off" : "Auto: on", NULL)
+        && (project = KC_BacklogProjectOf(&APP.backlog, repo, true)) != NULL) {
+        project->manual = !manual;
+        KC_BacklogSave(&APP.backlog);
+    }
+    // The field, in lines: Enter keeps it, Shift+Enter is a new line
+    GUI_GridForCols(5, KC_ROW_H * 2);
+    SPACE.backlog_input_rect = GUI_GridNextXn(4);
+    KC_KeyboardField(SPACE.backlog_input, SPACE.backlog_input_rect);
+    bool enter = GUI_IsFocused(SPACE.backlog_input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !KC_ShiftDown();
+    static char before[sizeof(SPACE.backlog_input)];
+    if (enter) snprintf(before, sizeof(before), "%s", SPACE.backlog_input);
+    GUI_Box field   = GUI_MakeBoxColor(SPACE.backlog_input_rect, EGUI_ThemeColor_KairosEditor);
+    field.opt.font  = EGUI_Font_Default;
+    GUI_Input(field, SPACE.backlog_input, SPACE.backlog_input, sizeof(SPACE.backlog_input), EGUI_Input_Multi);
+    if (enter) snprintf(SPACE.backlog_input, sizeof(SPACE.backlog_input), "%s", before);
+    SPACE.backlog_add_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_add_rect, EGUI_ThemeColor_Abstractica), "Keep", NULL) || enter) KC_BacklogKeep();
+}
+
+static void KC_BacklogRows(void)
+{
+    EGUI_ThemeColor plain       = GUI_GetThemeColor();
+    const char *repo            = KC_BacklogRepo();
+    KC_BacklogProject *project  = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    int count                   = project != NULL ? project->count : 0;
+    bool room                   = KC_BacklogPlanRoom(KC_BacklogPlan(APP.sessions, APP.session_count), (long)time(NULL));
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    KC_CellText(GUI_GridNextY(), count == 0 ? "No task kept for this project"
+        : project->manual ? TextFormat("%d kept, each waits for Launch", count)
+        : room ? TextFormat("%d kept, the next to a free ship", count)
+        : TextFormat("%d kept, waiting: the plan is full", count), plain);
+    for (int i = 0; i < count; i++) {
+        GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+        KC_CellText(GUI_GridNextXn(6), TextFormat("%d %s", i + 1, KC_BacklogLine(project->tasks[i])), plain);
+        SPACE.backlog_up_rect[i]     = GUI_GridNextX();
+        SPACE.backlog_edit_rect[i]   = GUI_GridNextXn(2);
+        SPACE.backlog_launch_rect[i] = GUI_GridNextXn(3);
+        if (GUI_Button(GUI_MakeBox(SPACE.backlog_up_rect[i]), "^", NULL)) {
+            KC_BacklogMoveUp(&APP.backlog, repo, i);
+            KC_BacklogSave(&APP.backlog);
+            break;
+        }
+        // Back into the field, to change it or to let it go; not over what is written there
+        if (GUI_Button(GUI_MakeBox(SPACE.backlog_edit_rect[i]), "Edit", NULL)) {
+            if (SPACE.backlog_input[0] != '\0') KC_AppStatus(true, "The field has a task already: keep it first");
+            else if (KC_BacklogTake(&APP.backlog, repo, i, SPACE.backlog_input, sizeof(SPACE.backlog_input))) {
+                KC_BacklogSave(&APP.backlog);
+                GUI_SetFocus(SPACE.backlog_input);
+            }
+            break;
+        }
+        if (GUI_Button(GUI_MakeBoxColor(SPACE.backlog_launch_rect[i], EGUI_ThemeColor_Green), "Launch", NULL)) {
+            KC_AppBacklogLaunch(repo, i);
+            break;
+        }
+    }
+}
+// < TASKS TAB
+
 void KC_OrbitContents(GUI_Window *window)
 {
     Rectangle area = window->workspace;
     KC_DrawPlainTop(window);
     GUI_GridReset(area);
     // The tabs and New ship (music and fonts are in the menu bar, Options)
-    static const GUI_Tab tabs[3] = { { .label = "Active" }, { .label = "Hangar" }, { .label = "Stats" } };
-    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 3, .tabs = tabs };
-    GUI_GridForCols(3, KC_ROW_H);
-    GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(2)), &strip);
+    static const GUI_Tab tabs[4] = { { .label = "Active" }, { .label = "Hangar" }, { .label = "Stats" }, { .label = "Tasks" } };
+    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 4, .tabs = tabs };
+    GUI_GridForCols(4, KC_ROW_H);
+    GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(3)), &strip);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
     int commander = KC_AppCommander();
     GUI_GridForCols(4, KC_ROW_H);
@@ -2655,11 +2738,12 @@ void KC_OrbitContents(GUI_Window *window)
         SPACE.talk_request  = true;
         SPACE.talk_text     = KC_COMMANDER_CLEAN;
     }
+    if (SPACE.orbit_tab == 3) KC_BacklogTop();
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
     if (SPACE.orbit_tab != 0) {
         SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
-        KC_HangarList(window, view, SPACE.orbit_tab == 1 ? KC_HangarRows : KC_StatsRows);
+        KC_HangarList(window, view, SPACE.orbit_tab == 1 ? KC_HangarRows : SPACE.orbit_tab == 2 ? KC_StatsRows : KC_BacklogRows);
         // The list has its own scroll: the window, none
         GUI_GridReset(area);
         GUI_GridForY(area.height);

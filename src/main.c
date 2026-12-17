@@ -10,6 +10,7 @@
 //   _session.h                                                  agent sessions: hooks, worktrees (tested)
 //   _git.h                                                      branch, commits and diffs (tested)
 //   _sync.h                                                     a checkout synced before a restart (tested)
+//   _backlog.h                                                  the tasks kept for later, per project (tested)
 //   _ui_diff.h _ui_space.h                                      the Git tab and the Diff window; Orbital and Cockpit views
 //   _ui_check.h                                                 the Instructions window
 //   _gamepad.h                                                  Steam Input and the gamepad (tested)
@@ -210,6 +211,7 @@ int main(int argc, char **argv)
     KC_KeyboardUnload();
     KC_SpaceUnload();
     KC_HistorySave(&APP.history);
+    KC_BacklogFree(&APP.backlog);
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);
     if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);

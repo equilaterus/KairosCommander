@@ -108,6 +108,8 @@ typedef struct {
     float           agents_split;               // The first cockpit, of the two columns' width
     // Steam Deck mode: the on-screen keyboard (_keyboard.h)
     bool            deck_mode;
+    // The ships stopped at the plan's limit go on by themselves when it resets
+    bool            wake_after_limit;
     float           keyboard_opacity;
 } KC_Settings;
 
@@ -457,6 +459,8 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
     } else if (strcmp(section, "steam_deck") == 0) {
         if (strcmp(key, "mode") == 0)               settings->deck_mode = atoi(value) != 0;
         if (strcmp(key, "keyboard_opacity") == 0)   settings->keyboard_opacity = strtof(value, NULL);
+    } else if (strcmp(section, "plan") == 0 && strcmp(key, "wake_after_limit") == 0) {
+        settings->wake_after_limit = atoi(value) != 0;
     } else if (strcmp(section, "commander") == 0) {
         if (strcmp(key, "renew_at") == 0)       settings->renew_at = atoi(value);
         if (strcmp(key, "renew_cold_at") == 0)  settings->renew_cold_at = atoi(value);
@@ -520,6 +524,9 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# renew_cold_at: the same when it has not answered for an hour: its context is not cached\n"
         "# any more and would be paid whole (0: only renew_at counts)\n"
         "[commander]\nrenew_at = %d\nrenew_cold_at = %d\n\n"
+        "# wake_after_limit: 1 tells the ships whose turn the plan's limit stopped to go on\n"
+        "# when it resets (as Claude Code's status line says), 0 leaves them waiting for you\n"
+        "[plan]\nwake_after_limit = %d\n\n"
         "# mode: 1 shows a keyboard on the screen while a text field, the editor or a terminal\n"
         "# is written; keyboard_opacity from 0.3 to 1\n"
         "[steam_deck]\nmode = %d\nkeyboard_opacity = %.2f\n",
@@ -528,7 +535,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->clock_24h, settings->music, settings->music_volume,
         settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split,
-        settings->renew_at, settings->renew_cold_at, settings->deck_mode, settings->keyboard_opacity);
+        settings->renew_at, settings->renew_cold_at, settings->wake_after_limit, settings->deck_mode, settings->keyboard_opacity);
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS
