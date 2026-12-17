@@ -208,6 +208,9 @@ int     KC_AppCommandSlot(EKC_Cmd command);
 int     KC_AppStopCommands(void);
 // Sessions
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
+// A ship that watches over the others: without a prompt, it reports first
+bool    KC_AppNewCommander(const char *repo, const char *name, const char *prompt);
+int     KC_AppCommander(void);          // The selected ship's project's, or the last one; -1 if none
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
@@ -229,6 +232,7 @@ void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
+void    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
 void    KC_DeskOpenRestart(void);       // _ui_desk.h: the Restart window
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
@@ -964,7 +968,7 @@ static void KC_AppStartClaude(KC_Session *session)
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }
 
-bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
+static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt, bool commander)
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
     if (APP.session_count == KC_MAX_SESSIONS) {
@@ -982,7 +986,8 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
     while (*name == ' ') name++;
     if (name[0] == '\0') {
         char base[sizeof(automatic) - 8];
-        KC_SessionAutoName(prompt, directory, base, sizeof(base));
+        if (commander) snprintf(base, sizeof(base), "Commander");
+        else KC_SessionAutoName(prompt, directory, base, sizeof(base));
         snprintf(automatic, sizeof(automatic), "%s", base);
         for (int number = 2, i = 0; i < APP.session_count; i++) {
             if (strcmp(APP.sessions[i].name, automatic) != 0) continue;
@@ -996,12 +1001,64 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
         KC_AppStatus(true, "Cannot make a session in %s", directory);
         return false;
     }
+    session->commander = commander;
     APP.session_count++;
     KC_HistoryAdd(&APP.history, directory);
     KC_HistorySave(&APP.history);
     KC_AppSaveSessions();
     KC_AppStatus(false, "Ship %s launched%s", session->name, session->worktree ? ": making its worktree" : "");
     return true;
+}
+
+bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
+{
+    return KC_AppLaunch(repo, name, prompt, false);
+}
+
+bool KC_AppNewCommander(const char *repo, const char *name, const char *prompt)
+{
+    return KC_AppLaunch(repo, name, prompt[0] != '\0' ? prompt : KC_COMMANDER_PROMPT, true);
+}
+
+int KC_AppCommander(void)
+{
+    const KC_Session *selected = KC_AppSession();
+    int last = -1;
+    for (int i = APP.session_count - 1; i >= 0; i--) {
+        if (!APP.sessions[i].commander) continue;
+        if (i == APP.session || (selected != NULL && strcmp(APP.sessions[i].repo, selected->repo) == 0)) return i;
+        if (last < 0) last = i;
+    }
+    return last;
+}
+
+// A commander's orders, `hangar <ship>` or `launch <ship>` a line each; what
+// became of them goes to its fleet.md
+static void KC_AppPollCommander(int index, double now)
+{
+    KC_Session *commander = &APP.sessions[index];
+    if (now < commander->next_fleet) return;
+    char text[2048];
+    while (KC_SessionNextOrder(commander, text, sizeof(text))) {
+        for (char *line = strtok(text, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+            char *order = KC_Trim(line);
+            if (order[0] == '\0') continue;
+            char *target = order + strcspn(order, " ");
+            if (*target != '\0') *target++ = '\0';
+            target = KC_Trim(target);
+            bool hangar = strcasecmp(order, "hangar") == 0;
+            int ship = KC_SessionFind(APP.sessions, APP.session_count, target);
+            if (!hangar && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch)", order);
+            else if (ship < 0)      KC_SessionOrderDone(commander, "FAILED %s %.48s: no such ship, or more than one", order, target);
+            else if (ship == index) KC_SessionOrderDone(commander, "FAILED %s %.48s: that is you", order, target);
+            else {
+                KC_SpaceSetHangar(ship, hangar);
+                KC_SessionOrderDone(commander, "done: %s %s", order, APP.sessions[ship].name);
+            }
+        }
+    }
+    commander->next_fleet = now + KC_FLEET_S;
+    KC_SessionWriteFleet(commander, APP.sessions, APP.session_count);
 }
 
 // The session's cockpit: its directory is the open project; Claude Code
@@ -1072,6 +1129,7 @@ static void KC_AppPollSessions(double now)
         if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
+        if (session->commander) KC_AppPollCommander(i, now);
         dirty |= session->dirty;
     }
     if (dirty && now >= APP.next_sessions_save) {

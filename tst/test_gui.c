@@ -959,6 +959,83 @@ static void TestContrast(void)
     }
 }
 
+// The commander: its button launches it, then opens its cockpit with the
+// keyboard; its orders hide and bring back ships without taking it away
+static bool CommanderUp(void)  { return APP.sessions[APP.session_count - 1].term >= 0 && SPACE.cockpits[APP.session_count - 1].embedded; }
+static bool CommanderReady(void) { return APP.sessions[APP.session_count - 1].state == EKC_Ship_Ready; }
+static bool ShipAway(void)     { return APP.sessions[0].hangar; }
+static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
+
+static void Order(const KC_Session *commander, const char *order)
+{
+    char name[96], path[KC_PATH_MAX];
+    snprintf(name, sizeof(name), "sessions/%s/orders/one.txt", commander->id);
+    KC_ConfigPath(name, path, sizeof(path));
+    FILE *file = fopen(path, "w");
+    TEST_Expect("its orders have a directory", file != NULL);
+    if (file == NULL) return;
+    fprintf(file, "%s\n", order);
+    fclose(file);
+}
+
+static void TestCommander(void)
+{
+    int count = APP.session_count;
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)     // Nothing over the desk
+        if (gui_state.window_s[i].id != 0) GUI_MinimizeWindow(gui_state.window_s[i].id);
+    KC_DeskDockAll();
+    GUI_UnmaximizeWindow(KC_SHIP_WIN_ID(0));
+    KC_SpaceOpenCockpit(0);
+    SPACE.orbit_tab = 0; Frames(2);
+    TEST_Expect("no commander at first", KC_AppCommander() == -1 && SPACE.commander_rect.width > 0);
+    Click(SPACE.commander_rect); Frames(2);
+    TEST_Expect("one click launches it", APP.session_count == count + 1 && KC_AppCommander() == count && APP.sessions[count].commander);
+    KC_Session *commander = &APP.sessions[count];
+    TEST_ExpectString("with its name", commander->name, "Commander");
+    TEST_ExpectString("and a report first", commander->prompt, KC_COMMANDER_PROMPT);
+    TEST_ExpectString("on the selected ship's project", commander->repo, APP.sessions[0].repo);
+    TEST_Expect("its Claude Code starts in its cockpit", WaitFor(CommanderUp, 10) && KC_SpaceCockpitShown(count));
+    Frames(2);
+    TEST_Expect("with the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
+        && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
+
+    char order[100];
+    snprintf(order, sizeof(order), "hangar %.8s", APP.sessions[0].id);
+    KC_SpaceOpenCockpit(0); KC_SpaceOpenCockpit(count); Frames(2);
+    GUI_SetFocus(KC_TERMINAL_FOCUS(commander->term)); Frame();
+    Order(commander, order);
+    TEST_Expect("its order sends a ship to the hangar", WaitFor(ShipAway, 5) && !KC_SpaceCockpitShown(0));
+    TEST_Expect("the user keeps the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    TEST_Expect("its result is told", strstr(commander->orders_done, "done: hangar ") != NULL);
+    Order(commander, "hangar Commander\nburn it\nlaunch Probe");
+    TEST_Expect("another brings it back", WaitFor(ShipBack, 5));
+    TEST_Expect("never itself, nor what is not an order", !commander->hangar && strstr(commander->orders_done, "that is you") != NULL
+        && strstr(commander->orders_done, "FAILED burn") != NULL);
+
+    KC_SpaceCloseCockpit(count); Frames(2);
+    TEST_Expect("put away, the keyboard is free", !KC_SpaceCockpitShown(count) && !GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    Click(SPACE.commander_rect); Frames(3);
+    TEST_Expect("Talk opens its cockpit, no other is launched", APP.session_count == count + 1 && KC_SpaceCockpitShown(count)
+        && GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    HookEvent(commander, "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}");
+    TEST_Expect("the commander is ready", WaitFor(CommanderReady, 3));
+    KC_SpaceSetScreen(count, 1); KC_SpaceCloseCockpit(count); Frames(2);
+    Click(SPACE.commander_rect); Frames(3);
+    TEST_Expect("in the conversation, the field has the keyboard", GUI_IsFocused(SPACE.cockpits[count].input));
+    KC_SpaceCloseCockpit(count); Frames(2);
+    Click(SPACE.status_rect); Frames(2);
+    TEST_Expect("Status asks it for a report", KC_SpaceCockpitShown(count) && strcmp(commander->outbox, KC_COMMANDER_PROMPT) == 0);
+    Click(SPACE.clean_rect); Frames(2);
+    TEST_ExpectString("one at a time: the first is kept", commander->outbox, KC_COMMANDER_PROMPT);
+    HookEvent(commander, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Fleet report\"}");
+    KC_SessionOutboxClear(commander);
+    Click(SPACE.clean_rect); Frames(2);
+    TEST_ExpectString("Clean up asks it to hide those done", commander->outbox, KC_COMMANDER_CLEAN);
+    TEST_Expect("nothing else was launched", APP.session_count == count + 1);
+    KC_SpaceCloseCockpit(count); Frame();
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-gui-XXXXXX");
@@ -1016,6 +1093,7 @@ int main(void)
     TestExplorerPrompts();
     TestDocking();
     TestShips();
+    TestCommander();
     TestKeyboard();
     TestFullscreen();
     TestTalk();

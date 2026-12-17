@@ -24,6 +24,7 @@
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   menu file|recent|options a menu of the menu bar, open
 //   image N                  the selected ship's N-th image, in the image window
+//   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
 //   hangar N | launch N      ship N to the hangar, or back in orbit
 //   view active|hangar       the orbit window's tab
 //   front                    the orbit window in front
@@ -161,6 +162,7 @@ static void KC_ScriptRun(char *command)
         // As its Launch button: the dialog goes away
         if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
+    else if (strcmp(command, "commander") == 0) KC_SpaceTalkCommander(strcmp(argument, "status") == 0 ? KC_COMMANDER_PROMPT : strcmp(argument, "clean") == 0 ? KC_COMMANDER_CLEAN : NULL);
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
     else if (strcmp(command, "screen") == 0 && APP.session >= 0) KC_SpaceSetScreen(APP.session, strcmp(argument, "chat") == 0 ? 1 : 2);
     else if (strcmp(command, "maximize") == 0) {

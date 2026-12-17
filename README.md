@@ -79,6 +79,18 @@ them.
   **Hangar** (every ship in a list: its state and context, **Open** its
   cockpit, **Hangar** to put it away from the orbit, **Launch** to bring it
   back; the session goes on either way).
+- **Commander**: a ship that watches over the others. **Launch a commander**,
+  under the Orbit's tabs (or `C`), starts one on the selected ship's project and
+  it reports on the fleet; then the button is **Talk to Commander**: its cockpit,
+  with the keyboard in it. **Status** asks it how every ship is, **Clean up** to
+  send those that are done to the hangar (without a commander, they launch it
+  with that). **Commander** in New ship launches another, with the
+  prompt written there. It speaks in summaries (the overview first, in a table;
+  details when asked) and can send ships to the hangar and bring them back: ask
+  it to hide those that are done. In the Orbit it flies first, twice as big and
+  outlined in gold. The IDE keeps every ship's state for it in
+  `sessions/<id>/fleet.md` and carries out the files it writes in
+  `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`).
 - **Images**: when a ship's messages name image files (paths or markdown
   links, relative to its worktree), the cockpit lists them over the
   instruction field; one opens in the **Image** window (fitted, read again when

@@ -298,6 +298,77 @@ static void TestWorktree(void)
     KC_SessionFree(&session);
 }
 
+static void WriteOrder(const KC_Session *commander, const char *name, const char *text)
+{
+    char path[KC_PATH_MAX], file_name[96];
+    snprintf(file_name, sizeof(file_name), "sessions/%s/orders/%s", commander->id, name);
+    KC_ConfigPath(file_name, path, sizeof(path));
+    FILE *file = fopen(path, "w");
+    CHECK(file != NULL);
+    if (file == NULL) return;
+    fputs(text, file);
+    fclose(file);
+}
+
+// A commander: what it is told, its fleet.md and its orders
+static void TestCommander(void)
+{
+    static KC_Session ships[2];
+    char plain[600], store[16384], text[4096], path[KC_PATH_MAX], name[96];
+    char *argv[16];
+    snprintf(plain, sizeof(plain), "%s/commander", base);
+    mkdir(plain, 0755);
+    CHECK(KC_SessionNew(&ships[0], plain, "Boss", "") && KC_SessionNew(&ships[1], plain, "Fix | menu", "Arregla\nel menú"));
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9 && strstr(argv[8], "COMMANDER") == NULL
+          && KC_JsonGet(argv[2], "permissions") == NULL);
+    ships[0].commander = true;
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
+    snprintf(name, sizeof(name), "sessions/%s/orders/", ships[0].id);
+    CHECK(strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL && strstr(argv[8], "image") != NULL);
+    // Its permissions are part of the same JSON, whole
+    const char *permissions = KC_JsonGet(argv[2], "permissions");
+    CHECK(permissions != NULL && KC_JsonGet(argv[2], "statusLine") != NULL && *KC_JsonSkip(argv[2]) == '\0');
+    CHECK(KC_JsonString(KC_JsonFirst(KC_JsonGet(permissions, "allow")), text, sizeof(text)) && strncmp(text, "Edit(//", 7) == 0);
+
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2));
+    snprintf(name, sizeof(name), "sessions/%s/fleet.md", ships[0].id);
+    KC_ConfigPath(name, path, sizeof(path));
+    FILE *file = fopen(path, "r");
+    CHECK(file != NULL);
+    size_t got = file ? fread(text, 1, sizeof(text) - 1, file) : 0;
+    if (file) fclose(file);
+    text[got] = '\0';
+    CHECK(strstr(text, "Boss (you)") != NULL && strstr(text, "| Fix   menu | LAUNCHING, no conversation yet | no |") != NULL
+          && strstr(text, "| Arregla el menú |") != NULL);
+    // Written again only when something changed
+    unlink(path);
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2) && access(path, F_OK) != 0);
+    ships[1].hangar = true;
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2) && access(path, F_OK) == 0);
+
+    // Orders: read once; one without its line's end may be half written
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+    WriteOrder(&ships[0], "a.txt", "hangar");
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+    WriteOrder(&ships[0], "a.txt", "hangar Fix | menu\n");
+    CHECK(KC_SessionNextOrder(&ships[0], text, sizeof(text)) && strcmp(text, "hangar Fix | menu\n") == 0);
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+
+    snprintf(text, sizeof(text), "%.8s", ships[1].id);
+    CHECK(KC_SessionFind(ships, 2, text) == 1 && KC_SessionFind(ships, 2, "boss") == 0);
+    CHECK(KC_SessionFind(ships, 2, "") == -1 && KC_SessionFind(ships, 2, "nobody") == -1);
+    snprintf(ships[1].name, sizeof(ships[1].name), "Boss");
+    CHECK(KC_SessionFind(ships, 2, "Boss") == -1);
+    // The last results, whole lines
+    for (int i = 0; i < 100; i++) KC_SessionOrderDone(&ships[0], "done: hangar number %d", i);
+    CHECK(strncmp(ships[0].orders_done, "- done", 6) == 0 && strstr(ships[0].orders_done, "number 99\n") != NULL);
+
+    static KC_Session loaded[KC_MAX_SESSIONS];
+    int count = 0;
+    CHECK(KC_SessionsSave(ships, 2) && KC_SessionsLoad(loaded, &count) && count == 2 && loaded[0].commander && !loaded[1].commander);
+    for (int i = 0; i < 2; i++) { KC_SessionFree(&ships[i]); KC_SessionFree(&loaded[i]); }
+}
+
 static void TestAutoName(void)
 {
     char name[40], slug[32];
@@ -435,6 +506,7 @@ int main(void)
     TestAutoName();
     TestClaudePath();
     TestWorktree();
+    TestCommander();
     TestSync();
     // One never started closes nothing of others
     KC_Proc never = { 0 };
