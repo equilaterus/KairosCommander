@@ -300,6 +300,13 @@ static void TestDocking(void)
     TEST_Release(); Frame();
     TEST_Expect("dragging the edge widens the right column", APP.settings.side_width > before + 0.05f);
     TEST_Expect("the project is still docked", explorer->docked && explorer->dock_slot == KC_SLOT_FOLDER);
+    GUI_DockWindow(editor->id, KC_SLOT_AGENT_A);
+    KC_DeskResetLayout(); Frames(2);
+    TEST_Expect("Reset layout: the columns as at first", fabsf(APP.settings.side_width - KC_SIDE_WIDTH) < 0.01f
+        && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f && fabsf(APP.settings.orbit_height - KC_ORBIT_HEIGHT) < 0.01f);
+    TEST_Expect("and only the desk docked", !editor->docked && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID && explorer->dock_slot == KC_SLOT_FOLDER);
+    APP.settings.agents_split = 0.5f;   // Room in this small window again
+    KC_DeskSetupLayout(); Frame();
 
     // Without a window on screen the dock is not there: its edge neither
     // shows nor takes the click
@@ -347,6 +354,17 @@ static void StatusLine(KC_Session *session, const char *json)
     rename(temporary, path);
 }
 
+// Writes its tasks.md, as its Claude Code does
+static void WriteTasks(KC_Session *session, const char *text)
+{
+    char name[96], path[KC_PATH_MAX];
+    snprintf(name, sizeof(name), "sessions/%s/tasks.md", session->id);
+    KC_ConfigPath(name, path, sizeof(path));
+    FILE *file = fopen(path, "w");
+    fputs(text, file);
+    fclose(file);
+}
+
 static bool WaitFor(bool (*condition)(void), double seconds)
 {
     double end = RealTime() + seconds;
@@ -356,6 +374,8 @@ static bool WaitFor(bool (*condition)(void), double seconds)
 
 static bool ShipReady(void)    { return APP.session_count == 1 && APP.sessions[0].term >= 0; }
 static bool ShipWorking(void)  { return APP.sessions[0].state == EKC_Ship_Working && APP.sessions[0].task_count == 2; }
+static bool PlanKnown(void)    { return KC_PlanSource() != NULL; }
+static bool TasksReported(void) { return APP.sessions[0].task_count == 6; }
 static bool ShipAsks(void)     { return APP.sessions[0].state == EKC_Ship_Permission; }
 static bool ShipBuildDone(void)   { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Build); return t != NULL && !t->running; }
 static bool ShipRunStopped(void)  { KC_Terminal *t = KC_ShipCommandTerm(&APP.sessions[0], EKC_Cmd_Run); return t != NULL && !t->running; }
@@ -526,16 +546,20 @@ static void TestShips(void)
         "{\"content\":\"One\",\"status\":\"completed\",\"activeForm\":\"Doing one\"},"
         "{\"content\":\"Two\",\"status\":\"in_progress\",\"activeForm\":\"Doing two\"}]}}");
     TEST_Expect("its hook events give its state and tasks", WaitFor(ShipWorking, 3));
-    // Its context window, from Claude Code's status line: it moves right,
-    // toward the Earth (the limit), calmly
-    float before = SPACE.ships_view[0].position.x, lane = SPACE.ships_view[0].position.y;
-    StatusLine(session, "{\"context_window\":{\"context_window_size\":1000000,\"used_percentage\":50}}");
-    Frames(30);
-    float moved = SPACE.ships_view[0].position.x;
-    TEST_Expect("half its context used: it moves right, calmly", moved > before + 5 && moved < KC_ShipTarget(0).x - 5 && session->ctx_percent == 50);
-    Frames(600);
-    TEST_Expect("and gets halfway to the limit, in its lane", fabsf(SPACE.ships_view[0].position.x - KC_ShipTarget(0).x) < 2
-        && SPACE.ships_view[0].position.y == lane && KC_ShipTarget(0).x < KC_LimitX());
+    // What is left of its context window and of the plan, from Claude Code's
+    // status line
+    StatusLine(session, "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":76,\"resets_at\":4102444800},\"seven_day\":{\"used_percentage\":12,\"resets_at\":1000}},"
+        "\"context_window\":{\"context_window_size\":1000000,\"used_percentage\":50}}");
+    TEST_Expect("the plan's limits are known", WaitFor(PlanKnown, 3) && session->ctx_percent == 50);
+    TEST_Expect("what is left; a window that ended has all of it", KC_LimitLeft(&KC_PlanSource()->limit_hours) == 24
+        && KC_LimitLeft(&KC_PlanSource()->limit_week) == 100);
+    // Its tasks.md, live, instead of Claude Code's own list
+    WriteTasks(session, "[x] One\n[>] Two\n    [x] a\n    [ ] b\n[!] Three: no\n[ ] Four\n");
+    TEST_Expect("its tasks.md gives its progress", WaitFor(TasksReported, 3) && KC_SessionPercent(session) == 37);
+    Frames(2);
+    Rectangle panel = KC_LaneRect(0);
+    TEST_Expect("its panel: the ship at the left, as tall as the panel at most", SPACE.lane_of[0] == 0
+        && SPACE.ships_view[0].position.x < panel.x + panel.width / 4 && panel.height >= KC_LANE_LINES(2) - 2);
 
     // A click on the ship: its cockpit, its worktree the open project
     Rectangle ship = KC_SpaceShipRect(0);
@@ -758,11 +782,28 @@ static void TestShips(void)
     SPACE.orbit_tab = 1; Frames(2);
     TEST_Expect("the hangar tab: no orbit canvas", SPACE.orbit_rect.width == 0);
     SPACE.orbit_tab = 0;
-    KC_SpaceOpenCockpit(0); Frames(2);
+    SPACE.orbit_tab = 1; Frames(2);
+    bool floating = !GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal))->minimized;
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Terminal)); Frame();     // Over it
+    Click(SPACE.open_rect[0]); Frames(2);
+    TEST_Expect("Open in its row opens its cockpit", KC_SpaceCockpitShown(0));
+    if (floating) GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Terminal));
+    KC_SpaceOpenCockpit(0);
+    SPACE.orbit_tab = 0; Frames(2);
     TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
     Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
     TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
     KC_SpaceOpenCockpit(0); Frame();
+
+    // Its tasks, a row each; the subtasks of one, with a click on it
+    Rectangle tasks = SPACE.cockpits[0].tasks_rect;
+    float task_row  = APP.mono.ch + 2;
+    TEST_Expect("the cockpit has a row per task, no subtasks", tasks.height >= 3 * task_row && tasks.height <= 4 * task_row && SPACE.cockpits[0].tasks_open == 0);
+    int first = SPACE.cockpits[0].tasks_first;
+    Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, tasks.width, task_row }); Frame();
+    TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
+    WriteTasks(session, "[>] Another\n"); Frames(40);
+    TEST_Expect("another list: nobody asked for them", session->task_count == 1 && SPACE.cockpits[0].tasks_open == 0);
 
     // Escape in the cockpit in front puts it away, the session still running
     KC_SpaceOpenCockpit(0); Frame();

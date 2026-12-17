@@ -178,7 +178,8 @@ typedef struct {
     long            ctx_tokens, ctx_size;
     char            model[48];
     long            status_mtime;           // Milliseconds
-    KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week, at status_mtime
+    KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week
+    long            limits_at;              // When they were told, milliseconds
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -1032,6 +1033,7 @@ void KC_SessionApplyStatus(KC_Session *session, const char *json)
     const char *limits = KC_JsonGet(json, "rate_limits");
     KC_LimitRead(limits, "five_hour", &session->limit_hours);
     KC_LimitRead(limits, "seven_day", &session->limit_week);
+    if (limits != NULL) session->limits_at = session->status_mtime;
     const char *window = KC_JsonGet(json, "context_window");
     double size = 0, percent = 0, tokens = 0, part;
     if (window == NULL) return;

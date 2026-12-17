@@ -23,6 +23,7 @@ void    KC_DeskSetupLook(GUI_Setup *setup);
 void    KC_DeskSetupLayout(void);
 void    KC_DeskApplyLayout(void);
 void    KC_DeskDockAll(void);
+void    KC_DeskResetLayout(void);               // Its three columns at their first sizes, all docked
 void    KC_DeskCapture(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
@@ -320,7 +321,7 @@ static void KC_MenuOptions(void)
     if (KC_MenuItem(menu, 3, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 4, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
     bool sizing = KC_MenuTextSize(menu, 5);
-    if (KC_MenuItem(menu, 6, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 6, "Reset layout  (3 columns)"))                                      KC_DeskResetLayout();
     if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
     GUI_EndOverlay(menu, !sizing);
 }
@@ -574,6 +575,17 @@ void KC_DeskDockAll(void)
         if (slot >= 0) GUI_DockWindow(window->id, slot);
     }
     KC_AppStatus(false, "Desk: cockpits, orbit and project docked");
+}
+
+void KC_DeskResetLayout(void)
+{
+    APP.settings.side_width     = KC_SIDE_WIDTH;
+    APP.settings.orbit_height   = KC_ORBIT_HEIGHT;
+    APP.settings.agents_split   = KC_AGENTS_SPLIT;
+    KC_DeskSetupLayout();
+    KC_DeskDockAll();
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, "Layout: the three columns, as at first");
 }
 
 // The windows as the user left them: the columns' sizes into the settings,

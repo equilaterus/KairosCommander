@@ -31,17 +31,18 @@ drop it on a slot's target to dock it, drag the edges to resize the columns
 (kept in `settings.ini`); the editor, the terminal and the diff float over
 them.
 
-- **Orbit**: the Earth and a ship per agent session, in its own window. A session is Claude Code
+- **Orbit**: a panel per agent session, a ship, in its own window. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
-  the project, a name and an optional first prompt (several lines: Enter or **Launch** sends it, Shift+Enter is a new line). Each ship flies its own lane, in order, top
-  to bottom, and moves right toward the Earth as its context window fills
-  (Claude Code's own numbers, from its status line: `CTX 45%`); the dotted
-  **LIMIT** before the Earth is the window's end. With nothing reported yet it
-  waits at the start of its lane. The cockpit shows the tasks (TodoWrite /
-  Task tools) and `CTX 45%  450K/1000K`. A ship that waits for you
-  (a permission, the end of a turn) bobs in its lane. One click on a ship (or
-  `1`-`9`) opens its cockpit. Sessions are kept: a dormant ship resumes its own
+  the project, a name and an optional first prompt (several lines: Enter or **Launch** sends it, Shift+Enter is a new line).
+  A panel has the ship, its name, the **map of its tasks** in blocks, as a disk
+  tool's, with their percentage (solid: OK; yellow, with a moving head: in
+  progress; a red cross: failed; hollow: pending), its state and what it is on,
+  and its **gas**: what is left of its context window. All of it as its Claude
+  Code reports it; without news, nothing is made up. At the top, always, what is
+  left of your **plan**: the five hours and the week. A ship that waits for you
+  (a permission, the end of a turn) bobs. One click on a panel (or
+  `1`-`9`) opens its cockpit; the wheel moves them when they do not fit. Sessions are kept: a dormant ship resumes its own
   Claude Code conversation (`claude --resume <id>`) when you enter it.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
   column, or takes the place of the one in front less recently (that session
@@ -53,8 +54,9 @@ them.
   **Art** always the art; **Compact** always the controls. Its main monitor is
   **Claude Code's own screen**, the terminal it runs in: its colors, its
   markdown, its tools and its dialogs. Click it and write there; Escape is
-  Claude Code's while it has the keyboard. Over it are the ship's state, context
-  and tasks, under it the images. The **Screen** button changes it to the
+  Claude Code's while it has the keyboard. Over it are the ship's state, its
+  gas, the map of its tasks and a row for each, `3 [IN PROGRESS] its text` (OK, FAILED,
+  PENDING); a click on one with subtasks (`+ 2/4`) shows them. Under it, the images. The **Screen** button changes it to the
   conversation (**Chat**) and back; without Claude Code running, without room
   (48 columns) or over the art it is the conversation at first. A terminal shows
   in one place: the Terminal window says when a cockpit has it, and
@@ -75,11 +77,11 @@ them.
   running in the background. Up to 24 ships in
   orbit (`KC_MAX_ORBIT`); those in the hangar do not count.
 - **Orbit and Project**: the right column is part of the desk: no title bar,
-  they are not closed nor moved. The Orbit has two tabs: **Active** (the lanes:
-  the ships not in the hangar, the most recently active that fit) and
-  **Hangar** (every ship in a list: its state and context, **Open** its
-  cockpit, **Hangar** to put it away from the orbit, **Launch** to bring it
-  back; the session goes on either way).
+  they are not closed nor moved. The Orbit has two tabs: **Active** (the panels
+  of the ships not in the hangar) and **Hangar**: the plan in detail (used, left,
+  when each limit starts again, who told it and when), then every ship in a row
+  with its state, its tasks done, its gas and **Open**; its cockpit has
+  **Hangar** and **Launch**.
 - **Commander**: a ship that watches over the others. **Commander**,
   under the Orbit's tabs (or `C`), launches one on the selected ship's project and
   it reports on the fleet; then the button is **Talk to commander**: its cockpit,
@@ -112,7 +114,7 @@ them.
   opened before), **Options** (fullscreen: on
   by default and kept in `settings.ini`, music, the GUI font: ShareTech or
   Unifont, the text font: Unifont or pixel, the text size: 1x, 1.5x, 2x, 3x
-  or 4x with **-** and **+**, dock the desk again). **Build and restart** saves the open files,
+  or 4x with **-** and **+**, **Reset layout**: the three columns as at first). **Build and restart** saves the open files,
   syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
   compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
   executable in the same process; if the build fails the IDE goes on, with the
@@ -134,8 +136,13 @@ How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
 deleted by the IDE, and a status line command that writes its context window
-to `sessions/<id>/status.json` (in these sessions it replaces your own status
-line). Nothing is changed in your Claude Code configuration. `claude` is taken
+and the plan's limits to `sessions/<id>/status.json` (in these sessions it replaces your own status
+line). Every ship but a commander has to keep its task list in
+`sessions/<id>/tasks.md` (`[ ]`, `[>]`, `[x]`, `[!]`, subtasks indented): it is
+told to, reminded at each instruction, and a hook (`report.sh`) refuses its edits,
+and any tool from the eighth call, until the list of that instruction is written
+(three times at most: a ship that cannot write it still works). A ship already
+running has it from its next start. Nothing is changed in your Claude Code configuration. `claude` is taken
 from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
 Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 

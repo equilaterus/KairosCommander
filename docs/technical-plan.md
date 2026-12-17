@@ -125,12 +125,22 @@ read without blocking), its Claude Code session id (`--session-id` the first tim
 `--resume` after), and what Claude Code reports through hooks added with
 `--settings`: each hook writes its event's JSON to a file of its own (written to a
 temporary name, then renamed), the IDE reads them in order and deletes them.
-SessionStart, UserPromptSubmit, PreToolUse (activity, TodoWrite / TaskCreate /
-TaskUpdate task lists), PostToolUse, PermissionRequest and Notification (pending
+SessionStart, UserPromptSubmit, PreToolUse (activity, and TodoWrite / TaskCreate /
+TaskUpdate in the versions that have them), PostToolUse, PermissionRequest and Notification (pending
 authorizations), Stop (end of turn, Claude's last message) and SessionEnd. Git
 status and `git diff --numstat` run every three seconds the same way. The
 streaming JSON and ACP alternatives were not needed: the interactive CLI stays
 Claude Code's own, and the hooks give structured events.
+
+Progress is a file, `sessions/<id>/tasks.md`, because the task tools are not in
+every version of Claude Code. The system prompt asks for it (`KC_SESSION_REPORT`)
+and a second hook, `report.sh`, makes sure: UserPromptSubmit marks the turn and
+reminds, PreToolUse refuses (exit 2) edits, or any tool from the eighth call, while
+the file is older than the turn, three times at most; PostToolUse reminds every 40
+calls without a change. The end of a turn is never blocked: that would replace
+Claude's last message. Percentages are tasks done over tasks, one in progress
+adding its subtasks' part. The plan's limits come in the status line's
+`rate_limits`; they are the account's, so the newest one any ship told counts.
 
 Terminals belong to a project directory (`term_owner`): every session's Claude
 Code and commands keep running while another project, or none, is open; the
@@ -139,8 +149,7 @@ worktree as the project.
 
 `_ui_space.h` draws each view into its window's logical canvas (the window
 divided by a whole factor), shown with nearest-neighbor scaling; behind the
-ImKairos windows there is only the Voronoi wallpaper. Ships' positions
-(`KC_ShipView`) only follow the sessions' state: distance from done / total tasks,
-a holding loop when a session waits for the user, a slow breathing of the orbit
-when it works without a task list. The art and its pipeline are in
+ImKairos windows there is only the Voronoi wallpaper. The orbit is a panel per
+ship (`KC_LaneRect`), its tasks a map of blocks (`KC_TaskBlocks`, the cockpits'
+too). The art and its pipeline are in
 [art.md](art.md).

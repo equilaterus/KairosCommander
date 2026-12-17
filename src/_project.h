@@ -23,6 +23,10 @@
 #include <time.h>
 #include <unistd.h>
 
+// The desk's columns at first, and again with Options > Reset layout
+#define KC_SIDE_WIDTH       0.26f
+#define KC_ORBIT_HEIGHT     0.5f
+#define KC_AGENTS_SPLIT     0.389f
 #define KC_PATH_MAX         4096
 #define KC_MAX_RECENTS      16
 #define KC_MAX_OPEN_FILES   32
@@ -90,7 +94,7 @@ typedef struct {
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
     // The views
-    float           ship_speed;                 // How fast the ships drift: 1 the default, 0 still
+    float           ship_speed;                 // How fast a ship that waits bobs: 1 the default, 0 still
     int             cockpit_art;                // A cockpit's first view: 0 auto (the art when big enough), 1 art, 2 compact
     bool            whole_scale;                // The art only at whole factors (pixel-exact, with borders)
     // The desk's columns: two cockpits, then the orbit over the project
@@ -462,7 +466,7 @@ void KC_SettingsLoad(KC_Settings *settings)
     char path[KC_PATH_MAX];
     *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .maximized = true, .fullscreen = true, .keep_focus = true,
                                .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
-                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.389f,
+                               .ship_speed = 1, .side_width = KC_SIDE_WIDTH, .orbit_height = KC_ORBIT_HEIGHT, .agents_split = KC_AGENTS_SPLIT,
                                .deck_mode = false, .keyboard_opacity = 0.75f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
@@ -470,9 +474,9 @@ void KC_SettingsLoad(KC_Settings *settings)
     if (!(settings->font_scale >= 1 && settings->font_scale <= 4)) settings->font_scale = 1;
     if (!(settings->music_volume >= 0 && settings->music_volume <= 1)) settings->music_volume = 0.5f;
     if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
-    if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = 0.26f;
-    if (!(settings->orbit_height >= 0.1f && settings->orbit_height <= 0.9f))    settings->orbit_height = 0.5f;
-    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.389f;
+    if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = KC_SIDE_WIDTH;
+    if (!(settings->orbit_height >= 0.1f && settings->orbit_height <= 0.9f))    settings->orbit_height = KC_ORBIT_HEIGHT;
+    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = KC_AGENTS_SPLIT;
     if (!(settings->keyboard_opacity >= 0.3f && settings->keyboard_opacity <= 1)) settings->keyboard_opacity = 0.75f;
 }
 
@@ -490,7 +494,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
         "[sound]\nmusic = %s\nvolume = %.2f\n\n"
-        "# ship_speed: how fast the ships drift (1 default, 0 still, 4 four times faster)\n"
+        "# ship_speed: how fast a ship that waits for you bobs (1 default, 0 still)\n"
         "# cockpit_art: how a cockpit opens: auto (its art when the window is big enough,\n"
         "# ImKairos controls only when it is not), art or compact; its View button changes it\n"
         "# whole_scale: 1 draws the art only at whole factors (pixel-exact, with borders)\n"

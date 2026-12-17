@@ -16,6 +16,8 @@
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
 //   restart [N]              File > Build and restart, or ship N's version (synced and built first); the commands after it run in the new one
+//   layout                   Options > Reset layout
+//   tasks text               the selected ship's tasks.md (\n: a new line)
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
@@ -33,7 +35,7 @@
 //   input text               the selected cockpit's field (\n: a new line)
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
-//   status {json}            its status line's JSON (the context window)
+//   status {json}            its status line's JSON (the context window, the plan's limits)
 //   move x y                 the mouse, in screen pixels
 //   fullscreen               Options > Fullscreen
 //
@@ -126,6 +128,17 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);
     else if (strcmp(command, "stop") == 0)      KC_AppStop();
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
+    else if (strcmp(command, "layout") == 0)    KC_DeskResetLayout();
+    else if (strcmp(command, "tasks") == 0 && KC_AppSession() != NULL) {
+        char text[1024];
+        size_t at = 0;
+        for (const char *p = argument; *p && at + 1 < sizeof(text); p++) {
+            if (p[0] == '\\' && p[1] == 'n') { text[at++] = '\n'; p++; }
+            else text[at++] = *p;
+        }
+        text[at] = '\0';
+        KC_SessionApplyTasks(KC_AppSession(), text);
+    }
     else if (strcmp(command, "hangar") == 0)    KC_SpaceSetHangar(atoi(argument) - 1, true);
     else if (strcmp(command, "launch") == 0)    KC_SpaceSetHangar(atoi(argument) - 1, false);
     else if (strcmp(command, "input") == 0 && APP.session >= 0) {
