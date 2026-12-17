@@ -10,6 +10,7 @@
 // already there swaps), Shift moves without docking; dragging the edge
 // between two slots resizes them. The workspace keeps each window's slot,
 // its floating shape and the slots' sizes.
+#include <dlfcn.h>
 #include "_ui_space.h"
 
 // > INDEX
@@ -108,15 +109,132 @@ void KC_DeskToggleDeckMode(void)
     KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard" : "Steam Deck mode off");
 }
 
-// The whole monitor, or the window again; kept for the next time
-static void KC_DeskToggleFullscreen(void)
+// > FULLSCREEN
+#define KC_FOCUS_KEY_S      0.5     // Alt or Super this recently: the user changed the window
+#define KC_FOCUS_WAIT_S     0.3     // Between requests of the focus
+#define KC_FOCUS_TRIES      3
+
+static struct {
+    Rectangle   shape;              // The window before it
+    bool        maximized;
+    double      switch_time;        // Last time Alt or Super was down
+    double      ask_time;
+    int         asked;              // Requests since the focus was lost
+    bool        left;               // Lost by the user's hand: not taken back
+    bool        was_focused;
+    bool        started;            // The first time the window is not as the settings say yet
+} KC_FULL;
+
+// The window as it is out of fullscreen
+void KC_DeskWindowShape(Rectangle *shape, bool *maximized)
 {
-    if (!IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)) APP.settings.maximized = IsWindowMaximized();
-    ToggleBorderlessWindowed();
-    APP.settings.fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-    if (!APP.settings.fullscreen && APP.settings.maximized) MaximizeWindow();
-    KC_SettingsSave(&APP.settings);
+    if (IsWindowFullscreen()) {
+        *shape      = KC_FULL.shape;
+        *maximized  = KC_FULL.maximized;
+        return;
+    }
+    Vector2 position    = GetWindowPosition();
+    *shape      = (Rectangle){ position.x, position.y, (float)GetScreenWidth(), (float)GetScreenHeight() };
+    *maximized  = IsWindowMaximized();
 }
+
+void KC_DeskToggleFullscreen(void)
+{
+    APP.settings.fullscreen = !APP.settings.fullscreen;
+    KC_SettingsSave(&APP.settings);
+    if (APP.settings.fullscreen) KC_AppStatus(false, "Fullscreen: F11 leaves it");
+}
+
+void KC_DeskToggleKeepFocus(void)
+{
+    APP.settings.keep_focus = !APP.settings.keep_focus;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.keep_focus ? "Fullscreen keeps the focus when a window opens; Alt+Tab goes to it" : "Fullscreen lets new windows take the focus");
+}
+
+// Between frames: the window as the settings say. The window manager's real
+// fullscreen, over panels and title bars (raylib's borderless one is a normal
+// window without a frame), at the monitor's own resolution
+void KC_DeskFullscreen(void)
+{
+    bool started    = KC_FULL.started;
+    KC_FULL.started = true;
+    if (APP.settings.fullscreen == IsWindowFullscreen()) return;
+    if (APP.settings.fullscreen) {
+        KC_DeskWindowShape(&KC_FULL.shape, &KC_FULL.maximized);
+        int monitor = GetCurrentMonitor();
+        if (KC_FULL.maximized) RestoreWindow();
+        if (!started) KC_FULL.maximized = APP.settings.maximized;
+        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+        ToggleFullscreen();
+        APP.settings.fullscreen = IsWindowFullscreen();     // No monitor: stays a window
+    } else {
+        ToggleFullscreen();
+        SetWindowSize((int)KC_FULL.shape.width, (int)KC_FULL.shape.height);
+        SetWindowPosition((int)KC_FULL.shape.x, (int)KC_FULL.shape.y);
+        if (KC_FULL.maximized) MaximizeWindow();
+    }
+}
+
+// raylib's GLFW, not in raylib.h; weak: a raylib that hides them still links
+extern void *glfwGetX11Display(void) __attribute__((weak));
+extern unsigned long glfwGetX11Window(void *window) __attribute__((weak));
+
+// SetWindowFocused asks as a program, and KWin refuses it to one without the
+// focus. This asks as a taskbar does (_NET_ACTIVE_WINDOW, source 2), which is
+// obeyed. libX11 is the one GLFW has loaded
+static void KC_DeskTakeFocus(void)
+{
+    typedef struct { int type; unsigned long serial; int send_event; void *display; unsigned long window, message; int format; long data[5]; } Message;
+    union { Message message; long pad[24]; } event = { 0 };     // An XEvent
+    unsigned long (*root_window)(void *);
+    unsigned long (*intern_atom)(void *, const char *, int);
+    int (*send_event)(void *, unsigned long, int, long, void *);
+    int (*flush)(void *);
+    void *display = glfwGetX11Display != NULL && glfwGetX11Window != NULL ? glfwGetX11Display() : NULL;
+    void *library = display != NULL ? dlopen("libX11.so.6", RTLD_LAZY) : NULL;
+    if (library == NULL) { SetWindowFocused(); return; }
+    // C99 has no cast from dlsym's pointer to a function
+    *(void **)&root_window  = dlsym(library, "XDefaultRootWindow");
+    *(void **)&intern_atom  = dlsym(library, "XInternAtom");
+    *(void **)&send_event   = dlsym(library, "XSendEvent");
+    *(void **)&flush        = dlsym(library, "XFlush");
+    if (root_window != NULL && intern_atom != NULL && send_event != NULL && flush != NULL) {
+        event.message.type      = 33;       // ClientMessage
+        event.message.window    = glfwGetX11Window(GetWindowHandle());
+        event.message.message   = intern_atom(display, "_NET_ACTIVE_WINDOW", 0);
+        event.message.format    = 32;
+        event.message.data[0]   = 2;        // From a taskbar
+        send_event(display, root_window(display), 0, (1L << 19) | (1L << 20), &event);    // Substructure notify and redirect
+        flush(display);
+    }
+    dlclose(library);
+}
+
+// In fullscreen, a window that opens by itself does not keep the focus. After
+// Alt or Super (Alt+Tab) it was the user: nothing is taken back
+static void KC_DeskKeepFocus(void)
+{
+    double now = GetTime();
+    if (IsWindowFocused()) {
+        if (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) KC_FULL.switch_time = now;
+        if (KC_FULL.asked > 0) KC_AppStatus(false, "Another window opened: Alt+Tab goes to it");
+        KC_FULL.asked       = 0;
+        KC_FULL.was_focused = true;
+        return;
+    }
+    if (KC_FULL.was_focused) {
+        KC_FULL.was_focused = false;
+        KC_FULL.ask_time    = 0;
+        KC_FULL.left        = KC_FULL.switch_time > 0 && now - KC_FULL.switch_time < KC_FOCUS_KEY_S;
+    }
+    if (!APP.settings.keep_focus || !IsWindowFullscreen() || IsWindowMinimized() || KC_FULL.left) return;
+    if (KC_FULL.asked >= KC_FOCUS_TRIES || now - KC_FULL.ask_time < KC_FOCUS_WAIT_S) return;
+    KC_FULL.asked++;
+    KC_FULL.ask_time = now;
+    KC_DeskTakeFocus();
+}
+// < FULLSCREEN
 
 // Under the menu bar
 Rectangle KC_DeskLimits(void)
@@ -190,15 +308,15 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(7, KC_MENU_W);
-    bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-    if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     KC_DeskToggleFullscreen();
-    if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
-    if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
-    if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
-    bool sizing = KC_MenuTextSize(menu, 4);
-    if (KC_MenuItem(menu, 5, "Dock the desk again"))                                            KC_DeskDockAll();
-    if (KC_MenuItem(menu, 6, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    Rectangle menu = KC_MenuBegin(8, KC_MENU_W);
+    if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
+    if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
+    if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
+    if (KC_MenuItem(menu, 3, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
+    if (KC_MenuItem(menu, 4, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
+    bool sizing = KC_MenuTextSize(menu, 5);
+    if (KC_MenuItem(menu, 6, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
     GUI_EndOverlay(menu, !sizing);
 }
 
@@ -530,6 +648,8 @@ static void KC_DeskSplash(double elapsed)
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
+        KC_DeskFullscreen();
+        KC_DeskKeepFocus();
         KC_KeyboardBegin();
         KC_NewShipVoicePoll();
         KC_DeskShortcuts();
@@ -572,6 +692,7 @@ void KC_DeskShortcuts(void)
     else if (IsKeyPressed(KEY_F5))      KC_AppRunCommand(EKC_Cmd_Run);
     if (IsKeyPressed(KEY_F6))           KC_AppRunCommand(EKC_Cmd_Test);
     if (IsKeyPressed(KEY_F7))           KC_AppRunCommand(EKC_Cmd_Build);
+    if (IsKeyPressed(KEY_F11))          KC_DeskToggleFullscreen();
     if (ctrl && IsKeyPressed(KEY_GRAVE)) {
         if (in_terminal) APP.editor_focus_request = true;
         else { APP.term_focus_request = true; KC_AppShowWindow(EKC_Win_Terminal); }
