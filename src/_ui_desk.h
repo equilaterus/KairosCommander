@@ -85,13 +85,14 @@ void KC_DeskSetupLook(GUI_Setup *setup)
 }
 
 // The size of the text of the editor, the terminals, the explorer and the
-// cockpits: whole factors, 1x to 4x (Options, or Ctrl + and Ctrl -)
-static void KC_DeskSetScale(int scale)
+// cockpits, the next one or the one before (step -1): 1x, 1.5x, 2x, 3x, 4x
+// (Options, or Ctrl + and Ctrl -)
+static void KC_DeskStepScale(int step)
 {
-    KC_MonoSetScale(&APP.mono, scale);
+    KC_MonoSetScale(&APP.mono, KC_MonoNextScale(APP.mono.scale, step));
     APP.settings.font_scale = APP.mono.scale;
     KC_SettingsSave(&APP.settings);
-    KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
+    KC_AppStatus(false, "Text size %gx", APP.mono.scale);
 }
 
 // The windows' chrome in ShareTech or in Unifont (ImKairos's default font)
@@ -281,9 +282,9 @@ static bool KC_MenuTextSize(Rectangle menu, int row)
     Rectangle less      = { label.x + label.width, rect.y, KC_MENU_STEP_W, rect.height };
     Rectangle more      = { less.x + less.width, rect.y, KC_MENU_STEP_W, rect.height };
     DrawRectangleRec(label, GUI_GetThemeColors(GUI_OverlayColors()).bg_color_1);     // GUI_Text has no background
-    GUI_Text(GUI_MakeBoxColor(label, GUI_OverlayColors()), TextFormat("Text size: %dx  (Ctrl +/-)", APP.mono.scale));
-    if (GUI_Button(GUI_MakeBoxColor(less, GUI_OverlayColors()), "-", NULL)) KC_DeskSetScale(APP.mono.scale - 1);
-    if (GUI_Button(GUI_MakeBoxColor(more, GUI_OverlayColors()), "+", NULL)) KC_DeskSetScale(APP.mono.scale + 1);
+    GUI_Text(GUI_MakeBoxColor(label, GUI_OverlayColors()), TextFormat("Text size: %gx  (Ctrl +/-)", APP.mono.scale));
+    if (GUI_Button(GUI_MakeBoxColor(less, GUI_OverlayColors()), "-", NULL)) KC_DeskStepScale(-1);
+    if (GUI_Button(GUI_MakeBoxColor(more, GUI_OverlayColors()), "+", NULL)) KC_DeskStepScale(1);
     return CheckCollisionPointRec(GetMousePosition(), rect);
 }
 
@@ -720,8 +721,8 @@ void KC_DeskShortcuts(void)
         KC_AppSelectDoc((APP.doc_selected + (shift ? APP.doc_count - 1 : 1)) % APP.doc_count);
         APP.editor_focus_request = true;
     }
-    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))        KC_DeskSetScale(APP.mono.scale + 1);
-    if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT))   KC_DeskSetScale(APP.mono.scale - 1);
+    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))        KC_DeskStepScale(1);
+    if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT))   KC_DeskStepScale(-1);
 }
 // < SHORTCUTS
 #endif

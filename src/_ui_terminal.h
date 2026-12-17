@@ -267,7 +267,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
                 if ((cell.attr & KC_TERM_BOLD) && (cell.attr & KC_TERM_DEFAULT_FG)) fg = WHITE;
                 KC_MonoGlyph(&APP.mono, (int)cell.ch, screen.x + col * cw, y, fg);
                 if (cell.attr & KC_TERM_UNDERLINE)
-                    DrawRectangleRec((Rectangle){ screen.x + col * cw, y + ch - APP.mono.scale, cw, (float)APP.mono.scale }, fg);
+                    DrawRectangleRec((Rectangle){ screen.x + col * cw, y + ch - APP.mono.scale, cw, APP.mono.scale }, fg);
             }
         }
         // Cursor: a block with the focus, an outline without

@@ -62,7 +62,7 @@ static void KC_EditorArea(int index, Rectangle area)
     snprintf(doc->find, sizeof(doc->find), "%s", APP.find_text);
     doc->find_case      = APP.find_case;
     doc->show_matches   = APP.find_open;
-    doc->zoom           = (float)APP.mono.scale;
+    doc->zoom           = APP.mono.scale;
     APP.shape_text      = area;
 
     if (APP.editor_focus_request) {

@@ -84,7 +84,7 @@ typedef struct {
     bool            maximized;
     bool            fullscreen;                 // The rest is for when it is off
     bool            keep_focus;                 // In fullscreen, taken back from a window that opens
-    int             font_scale;                 // Editor and terminal text: 1x, 2x...
+    float           font_scale;                 // Editor and terminal text: 1x, 1.5x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
     bool            gui_unifont;                // The windows' chrome in Unifont, not ShareTech
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
@@ -434,7 +434,7 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         if (strcmp(key, "fullscreen") == 0) settings->fullscreen = atoi(value) != 0;
         if (strcmp(key, "keep_focus") == 0) settings->keep_focus = atoi(value) != 0;
     } else if (strcmp(section, "text") == 0 && strcmp(key, "scale") == 0) {
-        settings->font_scale = atoi(value);
+        settings->font_scale = (float)atof(value);
     } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
         settings->pixel_font = strcmp(value, "pixel") == 0;
     } else if (strcmp(section, "text") == 0 && strcmp(key, "gui_font") == 0) {
@@ -467,7 +467,7 @@ void KC_SettingsLoad(KC_Settings *settings)
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
-    if (settings->font_scale < 1 || settings->font_scale > 4) settings->font_scale = 1;
+    if (!(settings->font_scale >= 1 && settings->font_scale <= 4)) settings->font_scale = 1;
     if (!(settings->music_volume >= 0 && settings->music_volume <= 1)) settings->music_volume = 0.5f;
     if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
     if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = 0.26f;
@@ -483,10 +483,10 @@ bool KC_SettingsSave(const KC_Settings *settings)
     snprintf(text, sizeof(text),
         "# keep_focus: 1 takes the focus back from windows that open over the fullscreen (not after Alt+Tab)\n"
         "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\nfullscreen = %d\nkeep_focus = %d\n\n"
-        "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
+        "# Editor and terminal text: 1 = 16 px cells, 1.5 = 24 px, 2 = 32 px, 3, 4\n"
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
         "# gui_font: sharetech or unifont, the windows' titles, buttons and menus\n"
-        "[text]\nscale = %d\nfont = %s\ngui_font = %s\n\n"
+        "[text]\nscale = %g\nfont = %s\ngui_font = %s\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
         "[sound]\nmusic = %s\nvolume = %.2f\n\n"

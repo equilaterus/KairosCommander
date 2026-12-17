@@ -4,7 +4,8 @@
 // Unifont, the GUI's own font, loaded with the symbols terminal programs use
 // (or, by choice, raylib's pixel font for ASCII and Latin-1, Unifont for the rest)
 // (box drawing, blocks, arrows, braille spinners, dingbats) and drawn at whole
-// scales so it stays sharp.
+// scales so it stays sharp; 1.5x has its own 24 px glyphs, their edges smooth,
+// as pixels repeated unevenly would make the strokes uneven.
 //
 // raylib looks glyphs up one by one through the whole font; KC_Mono keeps an
 // index per codepoint instead, so a full terminal screen costs nothing.
@@ -38,9 +39,10 @@
 #define KC_LOOK_TITLE_GOLD  EGUI_ThemeColor_KairosOrange    // A commander's cockpit
 
 // > INDEX
-bool    KC_MonoLoad(KC_Mono *mono, int scale);
+bool    KC_MonoLoad(KC_Mono *mono, float scale);
 void    KC_MonoUnload(KC_Mono *mono);
-void    KC_MonoSetScale(KC_Mono *mono, int scale);
+void    KC_MonoSetScale(KC_Mono *mono, float scale);
+float   KC_MonoNextScale(float scale, int step);
 void    KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint);
 float   KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint);
 int     KC_MonoWidth(int codepoint);
@@ -71,7 +73,8 @@ void KC_WindowSurface(const GUI_Window *window)
     if (window->colors == KC_LOOK_TITLE_DARK)   GUI_SetThemeColors(EGUI_ThemeColor_Abstractica);
 }
 
-bool KC_MonoLoad(KC_Mono *mono, int scale)
+// Unifont with every character of the IDE's text, `size` px high
+static Font KC_MonoLoadFont(int size)
 {
     static const int ranges[][2] = {
         { 0x0020, 0x007E }, { 0x00A0, 0x024F }, { 0x0370, 0x03FF }, { 0x0400, 0x04FF },
@@ -83,14 +86,20 @@ bool KC_MonoLoad(KC_Mono *mono, int scale)
     int count = 0;
     for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) count += ranges[i][1] - ranges[i][0] + 1;
     int *codepoints = malloc((size_t)count * sizeof(int));
-    if (codepoints == NULL) return false;
+    if (codepoints == NULL) return (Font){ 0 };
     int n = 0;
     for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++)
         for (int c = ranges[i][0]; c <= ranges[i][1]; c++) codepoints[n++] = c;
-    mono->font = LoadFontEx(KC_MONO_PATH, KC_MONO_SIZE, codepoints, count);
+    Font font = LoadFontEx(KC_MONO_PATH, size, codepoints, count);
     free(codepoints);
+    if (IsFontValid(font)) SetTextureFilter(font.texture, TEXTURE_FILTER_POINT);
+    return font;
+}
+
+bool KC_MonoLoad(KC_Mono *mono, float scale)
+{
+    mono->font = KC_MonoLoadFont(KC_MONO_SIZE);
     if (!IsFontValid(mono->font)) return false;
-    SetTextureFilter(mono->font.texture, TEXTURE_FILTER_POINT);
     mono->glyph = malloc(0x10000 * sizeof(int16_t));
     if (mono->glyph == NULL) return false;
     for (int i = 0; i < 0x10000; i++) mono->glyph[i] = -1;
@@ -107,15 +116,30 @@ bool KC_MonoLoad(KC_Mono *mono, int scale)
 void KC_MonoUnload(KC_Mono *mono)
 {
     UnloadFont(mono->font);
+    if (IsFontValid(mono->font_half)) UnloadFont(mono->font_half);
     free(mono->glyph);
     memset(mono, 0, sizeof(*mono));
 }
 
-void KC_MonoSetScale(KC_Mono *mono, int scale)
+static const float KC_MONO_SCALES[] = { 1, 1.5f, 2, 3, 4 };
+#define KC_MONO_SCALE_COUNT ((int)(sizeof(KC_MONO_SCALES) / sizeof(KC_MONO_SCALES[0])))
+
+// The size `step` places after `scale` (or before: -1), the nearest with 0
+float KC_MonoNextScale(float scale, int step)
 {
-    mono->scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
-    mono->cw    = (float)(KC_MONO_SIZE / 2 * mono->scale);
-    mono->ch    = (float)(KC_MONO_SIZE * mono->scale);
+    int at = 0;
+    for (int i = 1; i < KC_MONO_SCALE_COUNT; i++)
+        if (fabsf(KC_MONO_SCALES[i] - scale) < fabsf(KC_MONO_SCALES[at] - scale)) at = i;
+    at += step;
+    return KC_MONO_SCALES[at < 0 ? 0 : at >= KC_MONO_SCALE_COUNT ? KC_MONO_SCALE_COUNT - 1 : at];
+}
+
+void KC_MonoSetScale(KC_Mono *mono, float scale)
+{
+    mono->scale = KC_MonoNextScale(scale, 0);
+    mono->cw    = KC_MONO_SIZE / 2 * mono->scale;
+    mono->ch    = KC_MONO_SIZE * mono->scale;
+    if (mono->scale == 1.5f && !IsFontValid(mono->font_half)) mono->font_half = KC_MonoLoadFont(KC_MONO_SIZE * 3 / 2);
 }
 
 // Cells a codepoint takes: Unifont draws East Asian wide characters 16 px wide
@@ -135,7 +159,7 @@ static bool KC_MonoPixelGlyph(const KC_Mono *mono, int codepoint, float x, float
     Font font = GetFontDefault();
     int index = GetGlyphIndex(font, codepoint);
     if (font.glyphs[index].value != codepoint) return false;
-    float scale = (float)mono->scale;
+    float scale = mono->scale;
     Rectangle source = font.recs[index];
     float left = floorf((mono->cw - source.width * scale) / 2 / scale) * scale;
     Rectangle dest = { x + left, y + 3 * scale + font.glyphs[index].offsetY * scale, source.width * scale, source.height * scale };
@@ -149,8 +173,9 @@ void KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color ti
     if (mono->pixel && KC_MonoPixelGlyph(mono, codepoint, x, y, tint)) return;
     int index = codepoint < 0x10000 ? mono->glyph[codepoint] : -1;
     if (index < 0) index = mono->fallback;
-    const Font *font    = &mono->font;
-    float scale         = (float)mono->scale;
+    bool half           = mono->scale == 1.5f && IsFontValid(mono->font_half);
+    const Font *font    = half ? &mono->font_half : &mono->font;     // The same characters, in the same order
+    float scale         = half ? 1 : mono->scale;
     float pad           = (float)font->glyphPadding;
     Rectangle rec       = font->recs[index];
     Rectangle source    = { rec.x - pad, rec.y - pad, rec.width + 2 * pad, rec.height + 2 * pad };

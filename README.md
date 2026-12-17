@@ -111,8 +111,8 @@ them.
   window and the editor, Build and restart, Exit), **Recent** (the projects
   opened before), **Options** (fullscreen: on
   by default and kept in `settings.ini`, music, the GUI font: ShareTech or
-  Unifont, the text font: Unifont or pixel, the text size: 1x to 4x with **-**
-  and **+**, dock the desk again). **Build and restart** saves the open files,
+  Unifont, the text font: Unifont or pixel, the text size: 1x, 1.5x, 2x, 3x
+  or 4x with **-** and **+**, dock the desk again). **Build and restart** saves the open files,
   syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
   compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
   executable in the same process; if the build fails the IDE goes on, with the
