@@ -1270,6 +1270,23 @@ static const char *KC_AppTellShip(KC_Session *session, const char *text)
     return session->state == EKC_Ship_Dormant ? "its Claude Code does not start; the instruction is kept" : NULL;
 }
 
+// Option wake_after_limit: a ship whose turn the plan's limit stopped (its
+// StopFailure) is told to go on once the limit resets, a little after the
+// time its status line gave; not one in the hangar
+#define KC_LIMIT_WAKE_S     60
+#define KC_LIMIT_WAKE_TEXT  "The plan's limit has reset: go on with your task where it stopped."
+static void KC_AppWakeAfterLimit(KC_Session *session)
+{
+    if (!APP.settings.wake_after_limit || session->limit_stop <= 0 || session->hangar) return;
+    if (session->state != EKC_Ship_Waiting && session->state != EKC_Ship_Dormant) return;
+    long wake = KC_SessionLimitWake(session, KC_SessionPlan(APP.sessions, APP.session_count));
+    if (wake <= 0 || (long)time(NULL) < wake + KC_LIMIT_WAKE_S) return;
+    if (KC_AppTellShip(session, KC_LIMIT_WAKE_TEXT) != NULL) return;     // Tried again later
+    session->limit_stop = 0;
+    session->dirty      = true;
+    KC_AppStatus(false, "%s: the plan's limit reset, it goes on", session->name);
+}
+
 // A commander's orders, `hangar <ship>`, `launch <ship>` or `tell <id> <text>`
 // a line each; what became of them goes to its fleet.md
 static void KC_AppPollCommander(int index, double now)
@@ -1385,6 +1402,7 @@ static void KC_AppPollSessions(double now)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
         if (session->commander) KC_AppPollCommander(i, now);
+        KC_AppWakeAfterLimit(session);
         dirty |= session->dirty;
     }
     if (dirty && now >= APP.next_sessions_save) {

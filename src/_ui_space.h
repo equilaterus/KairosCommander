@@ -743,13 +743,7 @@ static void KC_LeftBar(Rectangle bar, float left, float unit)
 // What is left of the account's plan: the last one a ship's Claude Code told
 static const KC_Session *KC_PlanSource(void)
 {
-    const KC_Session *best = NULL;
-    for (int i = 0; i < APP.session_count; i++) {
-        const KC_Session *session = &APP.sessions[i];
-        if (!session->limit_hours.known && !session->limit_week.known) continue;
-        if (best == NULL || session->limits_at > best->limits_at) best = session;
-    }
-    return best;
+    return KC_SessionPlan(APP.sessions, APP.session_count);
 }
 
 // Its window ended after it was told: what was used is of the last one

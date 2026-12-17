@@ -1217,6 +1217,50 @@ static bool ClaudeRepeats(void)
     return first != NULL && strstr(first + 1, "Arregla el menú.") != NULL;
 }
 
+// Options > Wake ships when the limit resets: a ship whose turn the plan's
+// limit stopped is told to go on once its status line says it reset
+static bool LimitStopped(void) { return APP.sessions[0].limit_stop > 0; }
+static bool LimitWoken(void)   { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
+static void TestWakeAfterLimit(void)
+{
+    KC_Session *session = &APP.sessions[0];
+    KC_SessionOutboxClear(session);
+    session->hangar = false;
+    APP.settings.wake_after_limit = false;
+    HookEvent(session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\",\"last_assistant_message\":\"API Error: Rate limit reached\"}");
+    TEST_Expect("StopFailure rate_limit: stopped at the limit", WaitFor(LimitStopped, 3) && session->state == EKC_Ship_Waiting);
+    // As if it had stopped an hour ago, and the five hours reset two minutes ago
+    long now = (long)time(NULL);
+    session->limit_stop = now - 3600;
+    char json[256];
+    snprintf(json, sizeof(json), "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":100,\"resets_at\":%ld},"
+        "\"seven_day\":{\"used_percentage\":40,\"resets_at\":%ld}}}", now - 120, now + 86400);
+    StatusLine(session, json);
+    FramesFor(0.6);
+    TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    TEST_IN.mouse = item; Frame();
+    TEST_Click(item); Frame();
+    TEST_Release(); Frame();
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options turns it on, kept in settings.ini", APP.settings.wake_after_limit && kept.wake_after_limit);
+    TEST_Expect("on: the reset wakes it", WaitFor(LimitWoken, 3));
+    TEST_ExpectString("to go on with its task", session->outbox, KC_LIMIT_WAKE_TEXT);
+    TEST_Expect("once", session->limit_stop == 0);
+    // A reset not told yet: nothing
+    KC_SessionOutboxClear(session);
+    session->limit_stop = now + 10;
+    FramesFor(0.3);
+    TEST_Expect("not before a reset after its stop", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
+    session->limit_stop = 0;
+    APP.settings.wake_after_limit = false;
+    KC_SettingsSave(&APP.settings);
+}
+
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
@@ -1704,6 +1748,7 @@ int main(void)
     TestTalk();
     TestNewShipEnter();
     TestRename();
+    TestWakeAfterLimit();
     TestRules();
 
     KC_AppCloseProject();
