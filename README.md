@@ -46,7 +46,8 @@ them.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
   column, or takes the place of the one in front less recently (that session
   goes on); maximize one for the full view. In a column it is compact: the
-  buttons in two rows, the worktree and the systems under the conversation.
+  buttons in two rows, the ship's progress under the conversation, big: its
+  percentage, its tasks OK (and failed), their blocks and the tasks themselves.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;

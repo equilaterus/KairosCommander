@@ -977,6 +977,12 @@ static void TestShips(void)
     int first = SPACE.cockpits[0].tasks_first;
     Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, tasks.width, task_row }); Frame();
     TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
+    // Under the conversation, no worktree nor systems: its progress, big
+    KC_Cockpit *seen = &SPACE.cockpits[0];
+    TEST_Expect("its progress: the tasks OK of all of them", seen->progress_rect.width > 0 && seen->progress_done == 1 && seen->progress_total == 4);
+    TEST_Expect("big: its percentage twice the text or more", seen->progress_scale >= 2);
+    TEST_Expect("beside the conversation, in the cockpit", !CheckCollisionRecs(seen->progress_rect, seen->tasks_rect)
+        && CheckCollisionRecs(seen->progress_rect, GUI_GetWindow(KC_SHIP_WIN_ID(0))->workspace));
     WriteTasks(session, "[>] Another\n"); Frames(40);
     TEST_Expect("another list: nobody asked for them", session->task_count == 1 && SPACE.cockpits[0].tasks_open == 0);
 
