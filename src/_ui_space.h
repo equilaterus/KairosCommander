@@ -40,6 +40,7 @@
 #define KC_SPACE_W          640     // Logical resolution of the art
 #define KC_SPACE_H          480
 #define KC_SPACE_DIR        "assets/space"
+#define KC_MUSIC_HALF_S     0.25    // Seconds of music decoded ahead, twice: frames this slow do not stop it
 #define KC_MUSIC_DIR        "assets/music"
 #define KC_MUSIC_DEFAULT    BROKY_AI_ROOT "/mus/DriftOverD.mp3"
 #define KC_SHIP_CELL        48
@@ -973,7 +974,12 @@ void KC_MusicStart(void)
     InitAudioDevice();
     SPACE.audio = IsAudioDeviceReady();
     if (!SPACE.audio) return;
+    // raylib's stream is two halves of 1/30 s: a frame at the idle 30 FPS
+    // empties one, and any slower frame (a file, a layout) left it silent: the
+    // crackle. Two of KC_MUSIC_HALF_S are filled a frame at a time ahead
+    SetAudioStreamBufferSizeDefault((int)(44100 * KC_MUSIC_HALF_S));
     SPACE.music = LoadMusicStream(path);
+    SetAudioStreamBufferSizeDefault(0);
     if (!IsMusicValid(SPACE.music)) {
         KC_AppStatus(true, "Cannot play %s", KC_Basename(path));
         return;
