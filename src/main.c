@@ -4,12 +4,14 @@
 // its implementation. Modules, from the bottom up:
 //
 //   _project.h _explorer.h _terminal.h                         no drawing, tested in tst/
+//   _check.h                                                    the project against the others (tested)
 //   _app.h                                                      state and actions
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
 //   _session.h                                                  agent sessions: hooks, worktrees (tested)
 //   _git.h                                                      branch, commits and diffs (tested)
 //   _sync.h                                                     a checkout synced before a restart (tested)
 //   _ui_diff.h _ui_space.h                                      the Git tab and the Diff window; Orbital and Cockpit views
+//   _ui_check.h                                                 the Instructions window
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts

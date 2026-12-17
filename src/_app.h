@@ -38,6 +38,7 @@
 #define KC_SLOT_ORBIT       2
 #define KC_SLOT_FOLDER      3
 #define KC_RENAME_ID        17              // A ship's new name
+#define KC_RULES_ID         18              // What agents are told, and the project checked (_ui_check.h)
 #define KC_SAVE_SESSIONS_S  2.0
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0

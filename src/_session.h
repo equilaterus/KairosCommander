@@ -43,6 +43,7 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include "_project.h"
+#include "_check.h"
 
 #define KC_MAX_ORBIT        24          // Ships out of the hangar
 #define KC_MAX_SESSIONS     200         // Kept in all: those in the hangar do not count against the orbit's
@@ -1459,7 +1460,14 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
         mkdir(orders, 0700);
         at += KC_CommanderSystem(status, system, size - at) + 1;
     } else {
-        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_RULES "\n\n" KC_SESSION_REPORT, status, system, size - at) + 1;
+        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_RULES "\n\n" KC_SESSION_REPORT, status, system, size - at);
+        // A project without its own instructions: the base ones
+        char path[KC_PATH_MAX];
+        char *base = !KC_AgentsPath(session->dir, path, sizeof(path)) && KC_BasePath(path, sizeof(path), NULL) ? KC_ReadText(path, KC_BASE_MAX) : NULL;
+        if (base != NULL && at < size)
+            at += (size_t)snprintf(store + at, size - at, "\n\nThis project has no AGENTS.md. The user's base instructions for their projects, until it has one:\n\n%s", base);
+        free(base);
+        at++;
     }
     if (at >= size) return 0;
     char *claude = store + at;

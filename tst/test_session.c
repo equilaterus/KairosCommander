@@ -282,6 +282,14 @@ static void TestWorktree(void)
     CHECK(argc == 11 && strcmp(argv[5], "--session-id") == 0 && strcmp(argv[6], session.id) == 0);
     CHECK(strcmp(argv[7], "--append-system-prompt") == 0 && strstr(argv[8], "image") != NULL && strstr(argv[8], "read the AGENTS.md") != NULL);
     CHECK(strcmp(argv[10], "Make it parse") == 0);
+    // Without an AGENTS.md it has the base instructions; with one, only that
+    CHECK(strstr(argv[8], "This project has no AGENTS.md") != NULL && strstr(argv[8], "Never push to `main`") != NULL);
+    static char other[16384];
+    char *other_argv[16];
+    snprintf(command, sizeof(command), "%s/AGENTS.md", session.dir);
+    CHECK(KC_WriteFileAtomic(command, "make\n") && KC_SessionClaudeArgs(&session, other, sizeof(other), other_argv, 16) == argc);
+    CHECK(strstr(other_argv[8], "This project has no AGENTS.md") == NULL && strcmp(other_argv[10], "Make it parse") == 0);
+    unlink(command);
     const char *hook = strstr(argv[2], "\"command\":\"");
     CHECK(hook != NULL);
     char hook_command[4096];

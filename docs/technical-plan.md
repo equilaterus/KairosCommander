@@ -100,6 +100,17 @@ file against `/dev/null`), up to 8 MB, parsed once into files and lines that
 point into git's output. `_ui_diff.h` wraps and draws only the rows in sight, with
 ImKairos's `GUI_HighlightLine`.
 
+## Checks of a project
+
+`_check.h` (no drawing, `tst/test_check.c`) reads the sources under `src/`, `tst/`
+and `tests/`, takes out their comments, and follows the `#include`s from
+`src/main.c` (and any other file of `src/` with a `main`): a `.c` it does not reach is
+compiled apart, so it is not a unity build. The tests are judged by the calls in
+their sources (`InitWindow`, `InitAudioDevice`, `sleep`) and by their script.
+AGENTS.md is searched for words, in English and in Spanish: judging what it says is
+a ship's work, launched by the user. `KC_SessionClaudeArgs` adds the base
+instructions to a ship whose worktree has no AGENTS.md nor CLAUDE.md.
+
 ## Storage
 
 Outside the project, in `$XDG_CONFIG_HOME/kairos-commander`: `settings.ini`,

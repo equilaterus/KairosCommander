@@ -26,7 +26,9 @@
 //   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   integrate on|off         the selected ship's Integrate
-//   menu file|recent|options a menu of the menu bar, open
+//   menu file|recent|options|project a menu of the menu bar, open
+//   project dir              File > Change project, with that one
+//   rules agents|structure|tests|base|commander [y]   the Instructions window; y: scrolled, in pixels
 //   image N                  the selected ship's N-th image, in the image window
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
 //   git [N]                  the Project window's Git tab; N: its N-th commit in the Diff window, 0 what is not committed
@@ -158,7 +160,14 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "recent") == 0 ? &KC_MenuRecentOwner
-                       : strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner : &KC_MenuFileOwner;
+                       : strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner
+                       : strcmp(argument, "project") == 0 ? &KC_MenuProjectOwner : &KC_MenuFileOwner;
+    }
+    else if (strcmp(command, "project") == 0)   KC_DeskShowProject(argument);
+    else if (strcmp(command, "rules") == 0) {
+        static const char *names[EKC_Rules_Count] = { "agents", "structure", "tests", "base", "commander" };
+        for (int i = 0; i < EKC_Rules_Count; i++)
+            if (strncmp(argument, names[i], strlen(names[i])) == 0) { KC_RulesOpen((EKC_Rules)i); KC_RULES.scroll = (float)atof(argument + strlen(names[i])); }
     }
     else if (strcmp(command, "float") == 0) {
         for (int i = 0; i < EKC_Win_Count; i++)

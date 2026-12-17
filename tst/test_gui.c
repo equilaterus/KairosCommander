@@ -1529,6 +1529,59 @@ static void TestTerminalColors(void)
     TEST_Expect("the terminal's text is the editor's", ColorIsEqual(KC_COLOR_TERM_FG, editor.tx_color_0));
 }
 
+// The menu bar's Project: the instructions and the checks of the open project
+static void TestRules(void)
+{
+    KC_DeskShowProject(project); Frames(3);
+    SPACE.new_prompt[0] = '\0';
+    Vector2 menu = { 3 * 96 + 48, KC_MENU_H / 2.0f }, item = { 3 * 96 + 60, KC_MENU_H + KC_ROW_H * 0.5f };
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = i == 0 ? menu : item; Frame();
+        TEST_Click(TEST_IN.mouse); Frame();
+        TEST_Release(); Frame();
+    }
+    GUI_Window *window = GUI_GetWindow(KC_RULES_ID);
+    TEST_Expect("Project > AGENTS.md opens the instructions", window != NULL && !window->minimized && KC_RULES.tab == EKC_Rules_Agents);
+    TEST_Expect("the project has none yet", !KC_RULES.there && KC_RULES.text == NULL && KC_CheckCount(&KC_RULES.check, EKC_CheckGroup_Agents, EKC_Check_Missing) == 1);
+    char text[4096];
+    int docs = APP.doc_count;
+    TEST_IN.mouse = Center(KC_RULES.act); Frame();
+    TEST_Click(TEST_IN.mouse); Frame();
+    TEST_Release(); Frame();
+    ReadFile("AGENTS.md", text, sizeof(text));
+    TEST_Expect("Create from Base writes it and opens it in the editor", strstr(text, "## Build and run") != NULL
+        && APP.doc_count == docs + 1 && strstr(APP.docs[APP.doc_selected].path, "/project/AGENTS.md") != NULL);
+    TEST_Expect("and it is checked", KC_RULES.there && KC_RULES.text != NULL && KC_CheckCount(&KC_RULES.check, EKC_CheckGroup_Agents, EKC_Check_Ok) > 5);
+
+    // For a ship: New ship with the prompt written, nothing launched; a prompt of the user's stays
+    int ships = APP.session_count;
+    KC_RulesOpen(EKC_Rules_Tests); Frames(2);
+    for (int i = 0; i < 2; i++) {
+        if (i == 1) snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "mine");
+        GUI_RaiseWindow(KC_RULES_ID); GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
+        TEST_IN.mouse = Center(KC_RULES.ship); Frame();
+        TEST_Click(TEST_IN.mouse); Frame();
+        TEST_Release(); Frame();
+        window = GUI_GetWindow(KC_NEW_SHIP_ID);
+        TEST_Expect("Fix with a ship opens New ship", window != NULL && !window->minimized && APP.session_count == ships);
+        if (i == 0) TEST_Expect("with what was found", strstr(SPACE.new_prompt, "- Tests: None found") != NULL && strcmp(SPACE.new_repo, project) == 0);
+        else        TEST_ExpectString("a prompt not launched stays", SPACE.new_prompt, "mine");
+    }
+    SPACE.new_prompt[0] = SPACE.new_name[0] = '\0';
+    GUI_MinimizeWindow(KC_NEW_SHIP_ID);
+
+    KC_RulesOpen(EKC_Rules_Commander); Frames(2);
+    TEST_Expect("the commander's protocol, without a button to change it", KC_RULES.text != NULL && strstr(KC_RULES.text, "COMMANDER") != NULL
+        && KC_RULES.act.width == 0 && KC_RULES.ship.width == 0);
+    KC_RulesOpen(EKC_Rules_Base); Frames(2);
+    TEST_Expect("the base instructions, the IDE's", KC_RULES.text != NULL && !KC_RULES.own && KC_RULES.act.width > 0);
+    TEST_IN.mouse = Center(KC_RULES.act); Frame();
+    TEST_Click(TEST_IN.mouse); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("Edit opens the user's copy", KC_RULES.own && strstr(APP.docs[APP.doc_selected].path, "/kairos-commander/project.md") != NULL);
+    GUI_MinimizeWindow(KC_RULES_ID); Frame();
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-gui-XXXXXX");
@@ -1594,6 +1647,7 @@ int main(void)
     TestTalk();
     TestNewShipEnter();
     TestRename();
+    TestRules();
 
     KC_AppCloseProject();
     KC_AppCloseAllTerminals();

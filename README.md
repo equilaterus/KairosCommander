@@ -143,6 +143,21 @@ them.
   open again. A version of the IDE from before this cannot take them: it asks
   before cutting a ship in the middle of a turn, and tells it to go on once
   back. The same if the new version falls before it is up.
+- **Project** (menu bar) opens the **Instructions** window: what agents are told,
+  and whether the project in the Project window is ready for them. What is missing
+  comes first, then what is to look at, then what is OK.
+  **AGENTS.md**: the project's own (or its CLAUDE.md), and whether it says how to
+  build, test, commit, integrate and where things go; **Edit** opens it in the editor,
+  **Create from Base** writes one where there is none. **Structure**: the usual
+  folders, `src/main.c` as the one translation unit, modules as ImKairos's,
+  the scripts in `run/`. **Tests**: one command, small C programs, that open no window
+  on the desktop nor other programs, make no sound and do not sleep. It only
+  reads text (words and names: a hint, not a verdict) and runs nothing; **Review** or
+  **Fix with a ship** opens New ship with the prompt and what was found written, for you to
+  launch. **Base**: the instructions of a ship whose project has no AGENTS.md,
+  also what a new one starts from ([`assets/project.md`](assets/project.md));
+  **Edit** makes your copy, `project.md` in the configuration directory (delete it
+  to go back). **Commander**: its protocol, only to read.
 - **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
   itself) tries that ship's version **without merging it to `dev`**: it merges
   `dev` (the main checkout's branch) and its upstream into the ship's branch,
@@ -236,7 +251,7 @@ clean = make clean
 
 What the IDE remembers lives in `~/.config/kairos-commander/` (or
 `$XDG_CONFIG_HOME`): `settings.ini`, `history.ini`, `sessions.ini` (the ships),
-`sessions/` (hook events not read yet), `worktrees/` (the ships' worktrees, never
+`project.md` (your base instructions, if you edited them), `sessions/` (hook events not read yet), `worktrees/` (the ships' worktrees, never
 deleted by the IDE), `workspaces/` (open files, layout, expanded directories per
 project) and `unsaved/`. An optional
 `gui.ini` there changes ImKairos's settings (shadows, borders, scroll speed,
