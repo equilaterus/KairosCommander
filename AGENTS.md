@@ -44,6 +44,9 @@ KC_SCRIPT='wait 2; shot /tmp/a.png; quit' sh run/run-linux.sh <project>    # the
   condition and a time limit, never a fixed sleep. A new raylib function the
   tests replace goes in the `--wrap` list of `run/test-linux.sh`. The builds
   run in parallel; do not add steps that serialize them.
+- Dictation (whisper.cpp) is installed once, apart from the project, in
+  `~/.local/share/kairos-commander/voice`: never build it in a worktree; the tests
+  use stand-ins (`KC_VOICE`). `run/build-voice.sh` does nothing when it is there.
 - `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
   screenshots and workflow checks. It starts itself in a headless gamescope.
 - Tests and scripted runs never open a window on the desktop: it takes the

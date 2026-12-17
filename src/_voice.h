@@ -3,7 +3,9 @@
 // Dictation into a text field: PipeWire's pw-record takes the microphone, then
 // whisper.cpp writes what was said, on this computer (nothing is sent
 // anywhere). Both run as KC_Proc, never blocking a frame. run/build-voice.sh
-// installs whisper.cpp and its model in bin/voice; KC_VOICE is another
+// installs whisper.cpp and its model once, apart from the project and shared by
+// every checkout and ship: ~/.local/share/kairos-commander/voice (XDG_DATA_HOME).
+// KC_VOICE is another
 // directory with them (the tests' stand-ins, with a `record` in place of
 // pw-record).
 #include "_session.h"
@@ -49,8 +51,10 @@ bool    KC_VoicePoll(KC_Voice *voice, double now);      // True once when it end
 #ifdef IMPLEMENT_ALL
 static void KC_VoicePath(const char *name, char *out, size_t size)
 {
-    const char *directory = getenv("KC_VOICE");
-    snprintf(out, size, "%s/%s", directory != NULL && directory[0] ? directory : "bin/voice", name);
+    const char *directory = getenv("KC_VOICE"), *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    if (directory != NULL && directory[0])  snprintf(out, size, "%s/%s", directory, name);
+    else if (data != NULL && data[0] == '/') snprintf(out, size, "%s/kairos-commander/voice/%s", data, name);
+    else                                    snprintf(out, size, "%s/.local/share/kairos-commander/voice/%s", home != NULL ? home : "", name);
 }
 
 bool KC_VoiceInstalled(void)
