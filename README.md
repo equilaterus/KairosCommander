@@ -24,7 +24,7 @@ Without an argument it reopens the last project, or shows the launcher.
 ## Using it
 
 Kairos Commander looks like a 1993 PC space simulator, over
-ImKairos's Voronoi wallpaper; the desk has three columns: two ship cockpits side by side, and
+a dark Voronoi wallpaper; the desk has three columns: two ship cockpits side by side, and
 at the right the **Orbit** over the **Project** (the files of the focused
 ship's worktree). Every one is an ImKairos window: drag a title to undock it,
 drop it on a slot's target to dock it, drag the edges to resize the columns
@@ -118,9 +118,11 @@ them.
   syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
   compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
   executable in the same process; if the build fails the IDE goes on, with the
-  first error at the top and all of them in `bin/restart-build.log`. After it
-  the ships that were running resume their conversations, their cockpits open
-  again. What they or the terminals were doing is cut.
+  first error at the top and all of them in `bin/restart-build.log`. The ships and the terminals **go on meanwhile**: their
+  processes are the same ones after it, with their screens, and their cockpits
+  open again. A version of the IDE from before this cannot take them: it asks
+  before cutting a ship in the middle of a turn, and tells it to go on once
+  back. The same if the new version falls before it is up.
 - **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
   itself) tries that ship's version **without merging it to `dev`**: it merges
   `dev` (the main checkout's branch) and its upstream into the ship's branch,

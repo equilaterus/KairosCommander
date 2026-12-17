@@ -73,6 +73,8 @@ typedef enum {
     EKC_Restart_Conflicts,      // Not merged: what and where in restart_ref, restart_detail
     EKC_Restart_Blocked,        // git refused to merge (uncommitted changes in the way...)
     EKC_Restart_Failed,
+    EKC_Restart_Cuts,           // The other version cannot take the running ships: the user decides
+    EKC_Restart_Waits,          // Built; a ship's worktree is being made
 } EKC_Restart;
 
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
@@ -169,7 +171,7 @@ typedef struct {
     bool            status_error;
     double          status_time;
     Texture2D       splash;
-    Texture2D       wallpaper;      // ImKairos's Voronoi, under the windows
+    Texture2D       wallpaper;      // _wallpaper.h's Voronoi, under the windows
     double          started;
     double          last_activity;
     bool            opening_project;
@@ -184,7 +186,10 @@ typedef struct {
     char            restart_root[KC_PATH_MAX], restart_branch[96];
     char            restart_base[96];       // The main checkout's branch, merged into the ship's
     char            restart_ref[96];        // What was being merged
-    char            restart_detail[900];    // The files in conflict, or the error
+    char            restart_detail[900];    // The files in conflict, the error, or the ships it would cut
+    char            restart_executable[KC_PATH_MAX];
+    bool            restart_accepted;       // The user said yes to cutting them
+    bool            handover_read;          // Its file is to be deleted (KC_AppHandoverDone)
 } KC_App;
 
 static KC_App APP;
@@ -235,6 +240,13 @@ void    KC_AppRestartShip(int index);
 void    KC_AppRestartAsk(int index);        // The Restart window for it, anew
 bool    KC_AppShipRestarts(int index);      // Its worktree is one of Kairos Commander
 bool    KC_AppRestartSend(void);            // What stopped the sync, to a new ship
+void    KC_AppRestartAnyway(void);          // After EKC_Restart_Cuts
+// Across the restart the processes of the terminals go on (_app.h, HANDOVER):
+// what the next executable needs to take them, written; false when it cannot
+bool    KC_AppHandOver(void);
+int     KC_AppTakeOver(void);               // How many terminals it took
+void    KC_AppHandoverDone(void);           // The IDE is up: its file goes away
+void    KC_AppInterrupted(void);            // They will be closed: the turns cut go on after
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 bool    KC_AppTerminalFocused(void);    // Any terminal's screen has the keyboard
@@ -283,6 +295,9 @@ void KC_AppInit(void)
     // Now: once a build replaces it, its link says "(deleted)"
     ssize_t length = readlink("/proc/self/exe", APP.executable, sizeof(APP.executable) - 1);
     APP.executable[length > 0 ? length : 0] = '\0';
+    // Already so when a restart came back to this one (KC_RestartNow)
+    char *deleted = strstr(APP.executable, " (deleted)");
+    if (deleted != NULL) *deleted = '\0';
     KC_AppVersion();
     APP.restart_ship    = -1;
     APP.doc_selected    = -1;
@@ -327,6 +342,36 @@ static void KC_AppVersion(void)
     if (!KC_SyncBranch(home, APP.version_home, sizeof(APP.version_home))) snprintf(APP.version_home, sizeof(APP.version_home), "main checkout");
 }
 
+// An executable that takes the running terminals has this text in it. The
+// number changes when what it cannot read without changes: the lines of
+// KC_AppHandOver and the values of EKC_Ship, EKC_Outbox, EKC_Cmd in them
+static const char KC_HANDOVER[] = "KC-HANDOVER 1";
+
+static bool KC_AppTakesOver(const char *executable)
+{
+    static char block[1 << 16];
+    size_t kept = 0, got, length = sizeof(KC_HANDOVER);       // Its end too: 1 is not 10
+    bool found = false;
+    FILE *file = fopen(executable, "rb");
+    if (file == NULL) return false;
+    while (!found && (got = fread(block + kept, 1, sizeof(block) - kept, file)) > 0) {
+        size_t total = kept + got;
+        for (const char *p = block; !found && (p = memchr(p, 'K', (size_t)(block + total - p))) != NULL; p++)
+            found = (size_t)(block + total - p) >= length && memcmp(p, KC_HANDOVER, length) == 0;
+        kept = total < length ? total : length;
+        memmove(block, block + total - kept, kept);
+    }
+    fclose(file);
+    return found;
+}
+
+// In the middle of a turn
+static bool KC_AppShipBusy(const KC_Session *session)
+{
+    return session->term >= 0 && APP.terms[session->term].running
+        && (session->state == EKC_Ship_Working || session->state == EKC_Ship_Permission);
+}
+
 // Not without an executable: the IDE goes on
 static void KC_AppRestartNow(const char *executable)
 {
@@ -336,8 +381,33 @@ static void KC_AppRestartNow(const char *executable)
         snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%s", APP.status);
         return;
     }
+    if (executable != APP.restart_executable) snprintf(APP.restart_executable, sizeof(APP.restart_executable), "%s", executable);
+    // git worktree add is not left half done
+    for (int i = 0; i < APP.session_count; i++)
+        if (APP.sessions[i].setup.running) { APP.restart_step = EKC_Restart_Waits; return; }
+    APP.restart_detail[0] = '\0';
+    for (int i = 0; i < APP.session_count && !APP.restart_accepted; i++) {
+        size_t at = strlen(APP.restart_detail);
+        if (KC_AppShipBusy(&APP.sessions[i]))
+            snprintf(APP.restart_detail + at, sizeof(APP.restart_detail) - at, "%s\n", APP.sessions[i].name);
+    }
+    if (APP.restart_detail[0] != '\0' && !KC_AppTakesOver(executable)) {
+        APP.restart_step = EKC_Restart_Cuts;
+        KC_AppStatus(true, "Not restarted: that version would cut the ships at work");
+        KC_DeskOpenRestart();
+        return;
+    }
     if (executable != APP.executable) snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    APP.restart_accepted = false;
+    APP.restart_step = EKC_Restart_None;
     APP.restart = APP.quit = true;
+}
+
+void KC_AppRestartAnyway(void)
+{
+    if (APP.restart_step != EKC_Restart_Cuts) return;
+    APP.restart_accepted = true;
+    KC_AppRestartNow(APP.restart_executable);
 }
 
 static void KC_AppRestartFailed(const char *detail)
@@ -354,6 +424,7 @@ static void KC_AppRestartFrom(const char *root, int ship)
     snprintf(APP.restart_root, sizeof(APP.restart_root), "%s", root);
     if (!KC_SyncBranch(root, APP.restart_branch, sizeof(APP.restart_branch))) snprintf(APP.restart_branch, sizeof(APP.restart_branch), "HEAD");
     APP.restart_ship        = ship;
+    APP.restart_accepted    = false;
     APP.restart_detail[0]   = '\0';
     APP.restart_ref[0]      = '\0';
     KC_AppSaveAll();
@@ -366,6 +437,7 @@ void KC_AppRestart(void)
 {
     char root[KC_PATH_MAX], home[KC_PATH_MAX];
     if (APP.rebuild.running) return;
+    APP.restart_accepted = false;
     if (!KC_AppCheckout(root, sizeof(root))) {
         KC_AppRestartNow(APP.executable);
         return;
@@ -454,13 +526,17 @@ static void KC_AppSynced(void)
     }
     snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%.*s", (int)first, out);
     KC_ProcFree(&APP.rebuild);
-    char *argv[] = { "/bin/sh", "run/build-linux.sh", NULL };
+    // Built, and with every library it needs: the loader says it without running
+    // it. Once started it cannot come back
+    char *argv[] = { "/bin/sh", "-c", "sh run/build-linux.sh || exit 1; missing=$(LD_TRACE_LOADED_OBJECTS=1 ." KC_BUILT " 2>&1 | grep -E '=> not found|version .* not found')"
+        "; [ -z \"$missing\" ] || { echo \"error: it does not start: $missing\"; exit 1; }", NULL };
     if (KC_ProcStart(&APP.rebuild, APP.restart_root, argv)) APP.restart_step = EKC_Restart_Build;
     else KC_AppRestartFailed("the build does not start");
 }
 
 static void KC_AppPollRestart(void)
 {
+    if (APP.restart_step == EKC_Restart_Waits) KC_AppRestartNow(APP.restart_executable);
     if (!APP.rebuild.running) return;
     bool syncing = APP.restart_step == EKC_Restart_Sync;
     if (KC_ProcPoll(&APP.rebuild)) {
@@ -1171,6 +1247,172 @@ static void KC_AppPollSessions(double now)
     }
 }
 // < SESSIONS
+
+// > HANDOVER
+// A restart starts another executable in this same process: the terminals'
+// processes stay its children and their PTYs stay open, so Claude Code does not
+// notice. What the next one needs goes in the `handover` file of the
+// configuration: the ships first, then the terminals. The file outlives both:
+// when the next one does not get to run, the one after it finds which turns
+// were cut, and they go on.
+static bool KC_AppHandoverPath(char *out, size_t size)
+{
+    return KC_ConfigPath("handover", out, size);
+}
+
+bool KC_AppHandOver(void)
+{
+    char path[KC_PATH_MAX], temporary[KC_PATH_MAX + 8];
+    if (!KC_AppTakesOver(APP.executable) || !KC_AppHandoverPath(path, sizeof(path))) return false;
+    snprintf(temporary, sizeof(temporary), "%s.new", path);
+    int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *file = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (file == NULL) { if (fd >= 0) close(fd); return false; }
+    double now = GetTime();
+    bool ok = true;
+    fprintf(file, "%s %d\n", KC_HANDOVER, (int)getpid());
+    for (int i = 0; i < APP.session_count; i++) {
+        const KC_Session *session = &APP.sessions[i];
+        if (session->term < 0) continue;
+        fprintf(file, "ship %s %d %d %d %d %d %.3f %.3f %.3f\n", session->id, session->term, (int)session->state, session->claude_ready,
+            (int)session->outbox_state, session->outbox_enters, now - session->claude_since, now - session->outbox_time,
+            session->last_event > 0 ? now - session->last_event : -1.0);
+        fprintf(file, "activity %.*s\npermission %.*s\n", (int)strcspn(session->activity, "\n"), session->activity,
+            (int)strcspn(session->permission, "\n"), session->permission);
+    }
+    for (int i = 0; i < KC_MAX_TERMS && ok; i++) {
+        if (!APP.term_used[i]) continue;
+        double end = APP.term_ended[i] > 0 ? APP.term_ended[i] : now;
+        fprintf(file, "slot %d %llu %d %u %d %.3f\n", i, (unsigned long long)APP.term_owner[i], APP.term_command[i], APP.term_seq[i],
+            APP.term_ended[i] > 0, end - APP.term_started[i]);
+        ok = KC_TermSave(&APP.terms[i], file);
+    }
+    fputs("handover end\n", file);
+    ok = !ferror(file) && ok;
+    ok = fclose(file) == 0 && ok;
+    ok = ok && rename(temporary, path) == 0;
+    if (!ok) unlink(temporary);
+    return ok;
+}
+
+void KC_AppInterrupted(void)
+{
+    for (int i = 0; i < APP.session_count; i++)
+        if (KC_AppShipBusy(&APP.sessions[i])) KC_SessionOutboxPut(&APP.sessions[i], KC_SESSION_GO_ON);
+}
+
+typedef struct {
+    char            id[sizeof(((KC_Session *)0)->id)];
+    char            activity[160], permission[200];
+    int             term, state, ready, outbox, enters;
+    double          since, outbox_time, event;
+} KC_HandoverShip;
+
+// The ships of the file, up to the terminals; how many
+static int KC_AppHandoverShips(FILE *file, KC_HandoverShip *ships, char *line, int size)
+{
+    int count = 0;
+    while (fgets(line, size, file) != NULL && strncmp(line, "slot ", 5) != 0 && strncmp(line, "handover ", 9) != 0) {
+        line[strcspn(line, "\n")] = '\0';
+        KC_HandoverShip ship = { 0 };
+        if (count < KC_MAX_SESSIONS && sscanf(line, "ship %39s %d %d %d %d %d %lf %lf %lf", ship.id, &ship.term, &ship.state, &ship.ready,
+                &ship.outbox, &ship.enters, &ship.since, &ship.outbox_time, &ship.event) == 9) ships[count++] = ship;
+        else if (count > 0 && strncmp(line, "activity ", 9) == 0)
+            snprintf(ships[count - 1].activity, sizeof(ships[0].activity), "%s", line + 9);
+        else if (count > 0 && strncmp(line, "permission ", 11) == 0)
+            snprintf(ships[count - 1].permission, sizeof(ships[0].permission), "%s", line + 11);
+    }
+    return count;
+}
+
+// `line` is the first "slot"; false if anything is not as it says
+static bool KC_AppHandoverTerms(FILE *file, char *line, int size)
+{
+    do {
+        int slot, command, ended;
+        unsigned sequence;
+        unsigned long long owner;
+        double seconds;
+        if (strcmp(line, "handover end\n") == 0) return true;
+        if (sscanf(line, "slot %d %llu %d %u %d %lf", &slot, &owner, &command, &sequence, &ended, &seconds) != 6
+            || slot < 0 || slot >= KC_MAX_TERMS || APP.term_used[slot] || command < -1 || command >= EKC_Cmd_Count) return false;
+        if (!KC_TermRestore(&APP.terms[slot], file)) return false;
+        double now = GetTime();
+        if (APP.terms[slot].stop_time > 0) APP.terms[slot].stop_time = now > 0 ? now : 1e-6;
+        APP.term_used[slot]     = true;
+        APP.term_owner[slot]    = owner;
+        APP.term_command[slot]  = command;
+        APP.term_seq[slot]      = sequence;
+        APP.term_started[slot]  = now - seconds;
+        APP.term_ended[slot]    = ended ? (now > 0 ? now : 1e-6) : 0;
+        APP.term_view[slot]     = 0;
+        APP.term_sb_seen[slot]  = APP.terms[slot].sb_count;
+        if (sequence > APP.term_next_seq) APP.term_next_seq = sequence;
+    } while (fgets(line, size, file) != NULL);
+    return false;
+}
+
+int KC_AppTakeOver(void)
+{
+    static KC_HandoverShip ships[KC_MAX_SESSIONS];
+    char path[KC_PATH_MAX], line[512];
+    int version = 0, pid = 0, taken = 0;
+    if (!KC_AppHandoverPath(path, sizeof(path))) return 0;
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return 0;
+    bool ours = fgets(line, sizeof(line), file) != NULL && sscanf(line, "KC-HANDOVER %d %d", &version, &pid) == 2 && pid == (int)getpid();
+    if (pid > 1 && !ours && kill(pid, 0) == 0) { fclose(file); return 0; }     // Another IDE's, restarting now
+    APP.handover_read = true;
+    int count = KC_AppHandoverShips(file, ships, line, sizeof(line));
+    char expected[32];
+    snprintf(expected, sizeof(expected), "KC-HANDOVER %d", version);
+    bool ok = ours && strcmp(expected, KC_HANDOVER) == 0 && KC_AppHandoverTerms(file, line, sizeof(line));
+    fclose(file);
+    if (!ok) {
+        KC_AppCloseAllTerminals();
+        // The PTYs nobody reads now: their processes get a hangup
+        for (int fd = 3; ours && fd < 4096; fd++)
+            if (KC_TermIsMaster(fd)) close(fd);
+    }
+    double now = GetTime();
+    for (int i = 0; i < count; i++) {
+        int index = KC_SessionFind(APP.sessions, APP.session_count, ships[i].id);
+        if (index < 0) continue;
+        KC_Session *session     = &APP.sessions[index];
+        const KC_HandoverShip *ship = &ships[i];
+        if (!ok) {
+            // Cut in the middle of a turn: it goes on from its conversation
+            if (ship->state != EKC_Ship_Working && ship->state != EKC_Ship_Permission) continue;
+            KC_SessionOutboxPut(session, KC_SESSION_GO_ON);
+            KC_AppStartClaude(session);
+            continue;
+        }
+        if (ship->term < 0 || ship->term >= KC_MAX_TERMS || !APP.term_used[ship->term] || ship->state < 0 || ship->state >= EKC_Ship_Count) continue;
+        session->term           = ship->term;
+        session->state          = (EKC_Ship)ship->state;
+        session->claude_ready   = ship->ready != 0;
+        session->claude_since   = now - ship->since;
+        session->last_event     = ship->event >= 0 ? now - ship->event : 0;
+        snprintf(session->activity, sizeof(session->activity), "%s", ship->activity);
+        snprintf(session->permission, sizeof(session->permission), "%s", ship->permission);
+        if (session->outbox[0] != '\0' && ship->outbox > EKC_Outbox_Empty && ship->outbox <= EKC_Outbox_Failed) {
+            session->outbox_state   = (EKC_Outbox)ship->outbox;
+            session->outbox_enters  = ship->enters;
+            session->outbox_time    = now - ship->outbox_time;
+        }
+    }
+    for (int i = 0; i < KC_MAX_TERMS; i++) taken += ok && APP.term_used[i] && APP.terms[i].running;
+    KC_AppListTerminals();
+    return taken;
+}
+
+void KC_AppHandoverDone(void)
+{
+    char path[KC_PATH_MAX];
+    if (APP.handover_read && KC_AppHandoverPath(path, sizeof(path))) unlink(path);
+    APP.handover_read = false;
+}
+// < HANDOVER
 
 // > POLL
 void KC_AppDiskChange(int index, EGUI_DocDisk disk)
