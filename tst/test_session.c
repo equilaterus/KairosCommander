@@ -367,7 +367,7 @@ static void TestWorktree(void)
     CHECK(file != NULL);
     if (file == NULL) return;
     #define ANSWER "{\"message\":{\"id\":\"%s\",\"content\":[{\"text\":\"the \\\"usage\\\" }\"}],\"usage\":{\"input_tokens\":2," \
-        "\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":5000,\"output_tokens\":30}},\"type\":\"assistant\"}"
+        "\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":5000,\"output_tokens\":30}},\"type\":\"assistant\",\"timestamp\":\"2026-12-17T14:55:30.265Z\"}"
     fprintf(file, "{\"type\":\"user\",\"message\":{\"usage\":{\"output_tokens\":9}}}\n" ANSWER "\n" ANSWER "\n{\"type\":\"user\",\"x\":\"", "a", "a");
     for (int i = 0; i < KC_USAGE_CHUNK; i++) fputc('x', file);
     fprintf(file, "\"}\n" ANSWER, "b");
@@ -420,6 +420,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].hangar && !loaded[0].integrate);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
+    CHECK(loaded[0].usage.answered == 1797519330);
     CHECK(loaded[0].usage.out == 120 && loaded[0].usage.cached == 20000 && loaded[0].agent_count == 2 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
     // Told the same again after a restart of the IDE: not a run more
     KC_SessionApplyStatus(&loaded[0], "{\"cost\":{\"total_cost_usd\":0.1234567}}");
@@ -522,6 +523,20 @@ static void TestCommander(void)
     snprintf(ships[1].name, sizeof(ships[1].name), "Commander button");
     snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commander button does not open");
     CHECK(!KC_SessionCalledCommander(&ships[1]));
+    // Time for another: its context grown, or half that when its cache is gone
+    KC_Session *worn = &ships[0];
+    snprintf(worn->dir, sizeof(worn->dir), "/tmp");
+    worn->state = EKC_Ship_Waiting; worn->ctx_known = true; worn->ctx_tokens = 60000; worn->usage.answered = 1000000;
+    KC_ProcFree(&worn->setup);
+    KC_SessionOutboxClear(worn);
+    for (int i = 0; i < 2; i++) KC_SessionApplyEvent(worn, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"status\"}");
+    worn->state = EKC_Ship_Waiting;
+    CHECK(!KC_SessionWorn(worn, 100000, 50000, 1000000 + KC_CACHE_S));
+    CHECK(KC_SessionWorn(worn, 100000, 50000, 1000001 + KC_CACHE_S));
+    CHECK(!KC_SessionWorn(worn, 100000, 0, 9000000) && !KC_SessionWorn(worn, 0, 50000, 9000000) && !KC_SessionWorn(worn, 100000, 70000, 9000000));
+    CHECK(KC_SessionWorn(worn, 60000, 50000, 1000001));
+    worn->usage.answered = 0;
+    CHECK(!KC_SessionWorn(worn, 100000, 50000, 9000000));
     for (int i = 0; i < 2; i++) { KC_SessionFree(&ships[i]); KC_SessionFree(&loaded[i]); }
 }
 

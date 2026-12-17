@@ -1136,7 +1136,7 @@ bool KC_AppRelieveCommander(int index, const char *text)
     // A command of Claude Code's (/compact) is for the one there is
     if (index < 0 || index != KC_AppCommander() || text[0] == '\0' || text[0] == '/'
         || APP.session_count == KC_MAX_SESSIONS || strlen(text) >= sizeof(APP.sessions[0].prompt)
-        || !KC_SessionWorn(&APP.sessions[index], APP.settings.renew_at * 1000L)) return false;
+        || !KC_SessionWorn(&APP.sessions[index], APP.settings.renew_at * 1000L, APP.settings.renew_cold_at * 1000L, (long)time(NULL))) return false;
     KC_Session *old = &APP.sessions[index], *session = &APP.sessions[APP.session_count];
     // The same name, with the next number
     char base[sizeof(old->name)], name[sizeof(old->name)];

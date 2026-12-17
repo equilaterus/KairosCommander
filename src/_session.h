@@ -54,6 +54,7 @@
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
 #define KC_SESSION_ASLEEP   20          // Times less often, both, in the hangar without Claude Code
 #define KC_USAGE_CHUNK      262144      // Of a transcript, read at a time
+#define KC_CACHE_S          3600        // Claude Code's context is cached this long: later all of it is paid again
 #define KC_USAGE_ID         64
 #define KC_USAGE_NAME       160         // Of a subagent's transcript
 #define KC_USAGE_LINE       67108864    // A longer line of it is not read
@@ -148,6 +149,7 @@ typedef struct {
     char            last[KC_USAGE_ID];      // The last answer counted: each of its blocks is a line that repeats it
     long            fresh, cached, out;     // Tokens in, new or from the cache, and out
     double          cost_before, cost;      // Dollars: of its runs before, if the count began again, and of this one
+    long            answered;       // When its last answer came (not a subagent's), Unix time; 0 not known
 } KC_Usage;
 
 typedef struct {
@@ -265,8 +267,10 @@ bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, c
 // A commander in the place of another, in its same directory: it starts with
 // `prompt` and an empty context, the end of the old conversation in previous.md
 bool    KC_SessionRelieve(KC_Session *session, const KC_Session *old, const char *name, const char *prompt);
-// Its context has grown to `tokens` and it is doing nothing: time for another
-bool    KC_SessionWorn(const KC_Session *session, long tokens);
+// It is doing nothing and its context has grown to `tokens`, or to `cold` when
+// its last answer is older than KC_CACHE_S: time for another. 0 is never;
+// without `tokens`, neither
+bool    KC_SessionWorn(const KC_Session *session, long tokens, long cold, long now);
 void    KC_SessionPoll(KC_Session *session, double now);
 void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
@@ -1208,6 +1212,13 @@ static void KC_UsageLine(KC_Usage *usage, char last[KC_USAGE_ID], const char *li
     const char *tokens  = message != NULL ? KC_JsonGet(message, "usage") : NULL;
     if (tokens == NULL || !KC_JsonField(message, "id", text, sizeof(text)) || strcmp(text, last) == 0) return;
     snprintf(last, KC_USAGE_ID, "%s", text);
+    struct tm when = { 0 };
+    if (last == usage->last && KC_JsonField(line, "timestamp", text, sizeof(text))      // 2026-12-17T14:55:30.265Z
+        && sscanf(text, "%d-%d-%dT%d:%d:%d", &when.tm_year, &when.tm_mon, &when.tm_mday, &when.tm_hour, &when.tm_min, &when.tm_sec) == 6) {
+        when.tm_year -= 1900;
+        when.tm_mon  -= 1;
+        usage->answered = (long)timegm(&when);
+    }
     double value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "input_tokens"), &value))                  usage->fresh  += (long)value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "cache_creation_input_tokens"), &value))   usage->fresh  += (long)value;
@@ -1790,8 +1801,9 @@ void KC_SessionOrderDone(KC_Session *commander, const char *format, ...)
     commander->next_fleet = 0;
 }
 
-bool KC_SessionWorn(const KC_Session *session, long tokens)
+bool KC_SessionWorn(const KC_Session *session, long tokens, long cold, long now)
 {
+    if (tokens > 0 && cold > 0 && cold < tokens && session->usage.answered > 0 && now - session->usage.answered > KC_CACHE_S) tokens = cold;
     // Two instructions at least: one whose context starts that big is not relieved at each
     int told = 0;
     for (int m = 0; m < session->message_count; m++) told += session->messages[m].from_user;
@@ -1947,6 +1959,8 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         KC_Usage usage = { 0 };
         if (sscanf(text, "%ld|%ld|%ld|%ld|%lf|%lf|%63s", &usage.offset, &usage.fresh, &usage.cached, &usage.out,
                 &usage.cost_before, &usage.cost, usage.last) >= 6) session->usage = usage;
+    } else if (strcmp(key, "answered") == 0) {
+        session->usage.answered = atol(text);      // After usage
     } else if (strcmp(key, "subagent") == 0) {
         // offset|the last answer (- without one)|file
         long offset;
@@ -2017,6 +2031,7 @@ bool KC_SessionsSave(const KC_Session *list, int count)
         if (usage->offset > 0 || KC_SessionCost(session) > 0)
             KC_TextAdd(&out, "usage = %ld|%ld|%ld|%ld|%.17g|%.17g|%s\n", usage->offset, usage->fresh, usage->cached, usage->out,
                 usage->cost_before, usage->cost, usage->last);
+        if (usage->answered > 0) KC_TextAdd(&out, "answered = %ld\n", usage->answered);
         for (int a = 0; a < session->agent_count; a++) {
             const KC_UsageAgentFile *agent = &session->agents[a];
             KC_TextAdd(&out, "subagent = %ld|%s|%s\n", agent->offset, agent->last[0] ? agent->last : "-", agent->name);
