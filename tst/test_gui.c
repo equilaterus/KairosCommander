@@ -988,6 +988,21 @@ static void TestContrast(void)
     }
 }
 
+// The terminal has the file editor's colors (_terminal.h does not see ImKairos)
+static void TestTerminalColors(void)
+{
+    static const struct { EGUI_Syntax syntax; int ansi; } used[] = {
+        { EGUI_Syntax_String, 1 }, { EGUI_Syntax_Comment, 2 }, { EGUI_Syntax_Function, 3 }, { EGUI_Syntax_Keyword, 4 },
+        { EGUI_Syntax_Key, 6 }, { EGUI_Syntax_Text, 7 }, { EGUI_Syntax_Number, 10 }, { EGUI_Syntax_Keyword, 12 },
+    };
+    GUI_ThemeColors editor = GUI_GetThemeColors(EGUI_ThemeColor_KairosEditor);
+    for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++)
+        TEST_Expect(TextFormat("ANSI color %d is the editor's", used[i].ansi),
+            ColorIsEqual(KC_TermColor(KC_TERM_PALETTE[used[i].ansi]), GUI_SyntaxColor(used[i].syntax, editor.tx_color_0)));
+    TEST_Expect("the terminal's background is the editor's", ColorIsEqual(KC_COLOR_TERM_BG, editor.bg_color_1));
+    TEST_Expect("the terminal's text is the editor's", ColorIsEqual(KC_COLOR_TERM_FG, editor.tx_color_0));
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-gui-XXXXXX");
@@ -1036,6 +1051,7 @@ int main(void)
     Frames(3);
 
     TestContrast();
+    TestTerminalColors();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();

@@ -47,7 +47,9 @@ libvterm 0.3.3: cursor addressing, alternate screen, 256 and true colors,
 scrollback with reflow, mouse modes, bracketed paste. Reads and writes never
 block: output is read with a per-frame budget, input waits in an outbox until the
 PTY takes it. Stop sends SIGTERM to the process group, then SIGKILL after two
-seconds, so children (a game started by `make run`) go too. libvterm is vendored
+seconds, so children (a game started by `make run`) go too. The 16 ANSI colors
+are the file editor's syntax colors, and so is the Monokai text of Claude Code's
+diffs (exact true colors, replaced as cells are read). libvterm is vendored
 because its development package is not installed by default; it is about 6,000
 lines of C99 and builds in a second.
 
