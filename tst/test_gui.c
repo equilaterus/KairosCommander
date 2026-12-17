@@ -378,6 +378,70 @@ static bool ClaudeShows(const char *text, double seconds)
     return false;
 }
 
+static void RestartEnds(void)
+{
+    for (double until = RealTime() + 10; APP.rebuild.running && RealTime() < until;) Frame();
+    Frame();
+}
+
+static void Click(Rectangle button)
+{
+    TEST_IN.mouse = Center(button); Frame();
+    TEST_Click(Center(button)); Frame();
+    TEST_Release(); Frame();
+}
+
+// A ship's version of the IDE: RESTART syncs its worktree with the project's
+// branch, builds it and starts it; conflicts go to a new ship with one click
+static void TestShipRestart(const char *repo)
+{
+    KC_Session *session = &APP.sessions[0];
+    char command[4096], built[KC_PATH_MAX + 64];
+    TEST_Expect("a ship of another project has no Restart", !KC_AppShipRestarts(0) && KC_SpaceButtonRect(0, EKC_Button_Restart).width == 0);
+    snprintf(command, sizeof(command), "cd '%s' && mkdir -p run src && : > src/_ui_desk.h && printf '/bin/\\n*.png\\n' > .gitignore && "
+        "echo 'mkdir -p bin/dbg-linux && cp main.c bin/dbg-linux/kairos-commander && chmod +x bin/dbg-linux/kairos-commander' > run/build-linux.sh && "
+        "git add -A && git commit -qm build && cd '%s' && git merge -q $(git -C '%s' symbolic-ref --short HEAD) && "
+        "echo ship > ship.txt && git add ship.txt && git commit -qm ship && cd '%s' && echo more > more.txt && git add -A && git commit -qm more",
+        repo, session->dir, repo, repo);
+    TEST_Expect("a project that builds the IDE, ahead of its ship", system(command) == 0);
+    KC_SpaceOpenCockpit(0); Frames(2);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Restart));
+    GUI_Window *window = GUI_GetWindow(KC_RESTART_ID);
+    TEST_Expect("RESTART asks first", window != NULL && !window->minimized && !APP.rebuild.running && !APP.quit && KC_RESTART_GO.width > 0);
+    Click(KC_RESTART_GO);
+    RestartEnds();
+    snprintf(built, sizeof(built), "%s/bin/dbg-linux/kairos-commander", session->dir);
+    TEST_Expect("it quits to start the ship's version", APP.quit && APP.restart && strcmp(APP.executable, built) == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -f more.txt -a -f ship.txt && test ! -e '%s/ship.txt'", session->dir, repo);
+    TEST_Expect("synced: the project's work in the ship, not the other way", system(command) == 0);
+    APP.quit = APP.restart = false;
+    KC_AppVersion();
+    TEST_ExpectString("it knows the version it is", APP.version, session->branch);
+    KC_AppRestart();
+    TEST_ExpectString("File > Build and restart goes back to the project's", APP.restart_root, repo);
+    RestartEnds();
+    TEST_Expect("and starts it", APP.quit && strncmp(APP.executable, repo, strlen(repo)) == 0);
+    APP.quit = APP.restart = false;
+    KC_AppVersion();
+    TEST_Expect("which is nobody's version", APP.version[0] == '\0');
+
+    snprintf(command, sizeof(command), "cd '%s' && echo one > main.c && git commit -qam one && cd '%s' && echo two > main.c && git commit -qam two", repo, session->dir);
+    TEST_Expect("the ship and the project change the same line", system(command) == 0);
+    KC_AppRestartAsk(0); Frames(2);
+    Click(KC_RESTART_GO);
+    RestartEnds();
+    TEST_Expect("conflicts: no restart, they are told", !APP.quit && APP.restart_step == EKC_Restart_Conflicts && APP.status_error
+        && strcmp(APP.restart_detail, "main.c\n") == 0 && KC_RESTART_SEND.width > 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -z \"$(git status --porcelain -uno)\" && test \"$(cat main.c)\" = two", session->dir);
+    TEST_Expect("the ship's worktree as it was", system(command) == 0);
+    Click(KC_RESTART_SEND);
+    TEST_Expect("one click: a new ship with them", APP.session_count == 2 && strstr(APP.sessions[1].prompt, "main.c") != NULL
+        && strstr(APP.sessions[1].prompt, session->branch) != NULL && strcmp(APP.sessions[1].repo, repo) == 0);
+    TEST_Expect("its cockpit opens, the window goes", KC_SpaceCockpitShown(1) && GUI_GetWindow(KC_RESTART_ID)->minimized);
+    for (double until = RealTime() + 10; APP.sessions[1].term < 0 && RealTime() < until;) Frame();
+    TEST_Expect("and its Claude Code starts", APP.sessions[1].term >= 0);
+}
+
 // A ship: a session in its own worktree, its state from hook events, its
 // cockpit's monitor and buttons, and back to orbit with it still running
 static void TestShips(void)
@@ -470,7 +534,7 @@ static void TestShips(void)
 
     // Options > Text size: - and + leave the menu open, the size is kept
     Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
-    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 4.5f };
+    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
     Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
@@ -632,14 +696,20 @@ static void TestShips(void)
     // no title bar and cannot be closed
     TEST_Expect("the orbit and the project are fixed", GUI_GetWindow(KC_ORBIT_ID)->no_title && GUI_GetWindow(KC_ORBIT_ID)->no_close
         && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_title && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_close);
-    KC_SpaceSetHangar(0, true); Frame();
+    // The floating windows are over the docked cockpit: out of the mouse's way
+    GUI_MinimizeWindow(KC_DIFF_ID);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
+    KC_SpaceOpenCockpit(0); Frames(2);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frame();
     TEST_Expect("to the hangar: out of the orbit, its cockpit away", SPACE.lane_of[0] < 0 && !KC_SpaceCockpitShown(0) && session->hangar);
     TEST_Expect("its Claude Code goes on in the hangar", APP.terms[session->term].running);
     SPACE.orbit_tab = 1; Frames(2);
     TEST_Expect("the hangar tab: no orbit canvas", SPACE.orbit_rect.width == 0);
     SPACE.orbit_tab = 0;
-    KC_SpaceSetHangar(0, false); Frames(2);
-    TEST_Expect("launched: back in its lane", SPACE.lane_of[0] == 0 && !session->hangar);
+    KC_SpaceOpenCockpit(0); Frames(2);
+    TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
+    TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
     KC_SpaceOpenCockpit(0); Frame();
 
     // Escape in the cockpit in front puts it away, the session still running
@@ -661,7 +731,7 @@ static void TestShips(void)
     SPACE.cockpits[0].mode = 0; Frame();
     TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
         || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
-    TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Back].width > KC_BUTTON_W);
+    TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Hangar].width > KC_BUTTON_W);
     // File > Restart: the ships awake and their cockpits, told to the next one
     char ships[200], expected[200];
     GUI_RestoreWindow(KC_SHIP_WIN_ID(0)); Frame();
@@ -704,6 +774,8 @@ static void TestShips(void)
     APP.quit = APP.restart = false;
     KC_ProcFree(&APP.rebuild);
     snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    TestShipRestart(repo);
+    snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 
@@ -727,7 +799,7 @@ static void TestKeyboard(void)
     SPACE.new_prompt[0] = '\0';
     KC_KEYS.physical = false; Frames(2);
     TEST_Expect("New ship's prompt: the keyboard, at the bottom", KC_KeyboardShown() && KC_KeyboardShape().y > 400);
-    Tap("Shift"); Tap("h"); Tap("o"); Tap("l"); Tap("´"); Tap("a"); Tap("Space"); Tap("ñ"); Tap("Enter"); Tap("#+="); Tap("{");
+    Tap("Shift"); Tap("h"); Tap("o"); Tap("l"); Tap("´"); Tap("a"); Tap("Space"); Tap("ñ"); Tap("Shift"); Tap("Enter"); Tap("#+="); Tap("{");
     TEST_ExpectString("its keys type in the prompt", SPACE.new_prompt, "Holá ñ\n{");
     TEST_Expect("which keeps the focus", GUI_IsFocused(SPACE.new_prompt));
     Tap("Erase"); Tap("Erase");
@@ -757,6 +829,55 @@ static void TestKeyboard(void)
     KC_SettingsLoad(&saved);
     TEST_Expect("the mode is kept in settings.ini", saved.deck_mode && saved.keyboard_opacity == 0.75f);
     APP.settings.deck_mode = false; Frame();
+}
+
+// F11: the window manager's fullscreen, and the window as it was after it
+static bool IsFull(void)        { return IsWindowFullscreen(); }
+static void TestFullscreen(void)
+{
+    Rectangle before, after;
+    bool maximized;
+    KC_DeskWindowShape(&before, &maximized);
+    TEST_Expect("keeping the focus is the default", APP.settings.keep_focus);
+    TEST_Key(KEY_F11); Frame(); Frames(2);
+    TEST_Expect("F11: fullscreen, at the monitor's size", IsFull() && GetScreenWidth() == GetMonitorWidth(GetCurrentMonitor())
+        && GetScreenHeight() == GetMonitorHeight(GetCurrentMonitor()));
+    KC_DeskWindowShape(&after, &maximized);
+    TEST_Expect("the window's own size is the one kept", after.width == before.width && after.height == before.height);
+    KC_Settings saved;
+    KC_SettingsLoad(&saved);
+    TEST_Expect("settings.ini has it", saved.fullscreen && saved.keep_focus);
+    TEST_Key(KEY_F11); Frame(); Frames(2);
+    TEST_Expect("F11 again: the window as before", !IsFull() && GetScreenWidth() == (int)before.width && GetScreenHeight() == (int)before.height);
+}
+
+// New ship's prompt: Enter launches, Shift+Enter is a new line
+static void TestNewShipEnter(void)
+{
+    int count = APP.session_count;
+    KC_SpaceOpenNewShip("/no/such/project"); Frames(2);
+    SPACE.new_name[0] = SPACE.new_prompt[0] = '\0'; Frame();
+    TEST_Type("one"); Frame();
+    Press(KEY_LEFT_SHIFT, KEY_ENTER); Frame();
+    TEST_Type("two"); Frame();
+    TEST_ExpectString("Shift+Enter is a new line", SPACE.new_prompt, "one\ntwo");
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("Enter without a project: no ship, the dialog stays", APP.session_count == count && !GUI_GetWindow(KC_NEW_SHIP_ID)->minimized);
+    TEST_Type("!"); Frame();
+    TEST_ExpectString("the prompt and its caret as they were", SPACE.new_prompt, "one\ntwo!");
+    // The Enter that chooses the project in the launcher
+    GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
+    KC_LauncherFor(false);
+    KC_DeskOpenLauncher(true); Frames(2);
+    snprintf(APP.launcher_path, sizeof(APP.launcher_path), "%s", project);
+    GUI_SetFocus(APP.launcher_path); Frame();
+    Press(0, KEY_ENTER); Frames(2);
+    TEST_ExpectString("Enter in the launcher chooses the project", SPACE.new_repo, project);
+    TEST_Expect("and does not launch yet", APP.session_count == count && !GUI_GetWindow(KC_NEW_SHIP_ID)->minimized);
+    TEST_ExpectString("nor touches the prompt", SPACE.new_prompt, "one\ntwo!");
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("Enter launches", APP.session_count == count + 1 && GUI_GetWindow(KC_NEW_SHIP_ID)->minimized && SPACE.new_prompt[0] == '\0');
+    if (APP.session_count > count) TEST_ExpectString("with the prompt, without that Enter", APP.sessions[count].prompt, "one\ntwo!");
 }
 
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
@@ -841,6 +962,7 @@ static void TestContrast(void)
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
+        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD,
     };
     static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
@@ -853,6 +975,143 @@ static void TestContrast(void)
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
     }
+    // Title bars: white on dark; what is inside keeps the window's own colors
+    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD };
+    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_WINDOWS };
+    for (int i = 0; i < 3; i++) {
+        GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
+        float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
+        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 4.5f);
+        GUI_Window window       = { .colors = titles[i] };
+        EGUI_ThemeColor before  = GUI_GetThemeColor();
+        KC_WindowSurface(&window);
+        TEST_Expect("a window's contents keep their colors", GUI_GetThemeColor() == inside[i]);
+        GUI_SetThemeColors(before);
+    }
+}
+
+// The commander: its button launches it, then opens its cockpit with the
+// keyboard; its orders hide and bring back ships without taking it away
+static bool CommanderUp(void)  { return APP.sessions[APP.session_count - 1].term >= 0 && SPACE.cockpits[APP.session_count - 1].embedded; }
+static bool CommanderReady(void) { return APP.sessions[APP.session_count - 1].state == EKC_Ship_Ready; }
+static bool ShipAway(void)     { return APP.sessions[0].hangar; }
+static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
+static bool ShipTold(void)     { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
+
+static void Order(const KC_Session *commander, const char *order)
+{
+    char name[96], path[KC_PATH_MAX];
+    snprintf(name, sizeof(name), "sessions/%s/orders/one.txt", commander->id);
+    KC_ConfigPath(name, path, sizeof(path));
+    FILE *file = fopen(path, "w");
+    TEST_Expect("its orders have a directory", file != NULL);
+    if (file == NULL) return;
+    fprintf(file, "%s\n", order);
+    fclose(file);
+}
+
+static void TestCommander(void)
+{
+    int count = APP.session_count;
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)     // Nothing over the desk
+        if (gui_state.window_s[i].id != 0) GUI_MinimizeWindow(gui_state.window_s[i].id);
+    KC_DeskDockAll();
+    GUI_UnmaximizeWindow(KC_SHIP_WIN_ID(0));
+    KC_SpaceOpenCockpit(0);
+    SPACE.orbit_tab = 0; Frames(2);
+    TEST_Expect("no commander at first", KC_AppCommander() == -1 && SPACE.commander_rect.width > 0);
+    Click(SPACE.commander_rect); Frames(2);
+    TEST_Expect("one click launches it", APP.session_count == count + 1 && KC_AppCommander() == count && APP.sessions[count].commander);
+    KC_Session *commander = &APP.sessions[count];
+    TEST_ExpectString("with its name", commander->name, "Commander");
+    TEST_ExpectString("and a report first", commander->prompt, KC_COMMANDER_PROMPT);
+    TEST_ExpectString("on the selected ship's project", commander->repo, APP.sessions[0].repo);
+    TEST_Expect("its Claude Code starts in its cockpit", WaitFor(CommanderUp, 10) && KC_SpaceCockpitShown(count));
+    Frames(2);
+    TEST_Expect("its title bar is its own color", GUI_GetWindow(KC_SHIP_WIN_ID(count))->colors == KC_LOOK_TITLE_GOLD
+        && GUI_GetWindow(KC_SHIP_WIN_ID(0))->colors == KC_LOOK_TITLE_LIGHT);
+    TEST_Expect("with the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
+        && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
+
+    char order[100];
+    snprintf(order, sizeof(order), "hangar %.8s", APP.sessions[0].id);
+    KC_SpaceOpenCockpit(0); KC_SpaceOpenCockpit(count); Frames(2);
+    GUI_SetFocus(KC_TERMINAL_FOCUS(commander->term)); Frame();
+    Order(commander, order);
+    TEST_Expect("its order sends a ship to the hangar", WaitFor(ShipAway, 5) && !KC_SpaceCockpitShown(0));
+    TEST_Expect("the user keeps the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    TEST_Expect("its result is told", strstr(commander->orders_done, "done: hangar ") != NULL);
+    Order(commander, "hangar Commander\nburn it\nlaunch Probe");
+    TEST_Expect("another brings it back", WaitFor(ShipBack, 5));
+    TEST_Expect("never itself, nor what is not an order", !commander->hangar && strstr(commander->orders_done, "that is you") != NULL
+        && strstr(commander->orders_done, "FAILED burn") != NULL);
+
+    // An instruction for a ship that is asleep wakes it up, and goes to it
+    KC_Session *asleep = &APP.sessions[0];
+    KC_SessionOutboxClear(asleep);
+    if (asleep->term >= 0) KC_AppFreeTerminal(asleep->term);
+    KC_AppListTerminals();
+    asleep->term = -1; asleep->state = EKC_Ship_Dormant;
+    snprintf(order, sizeof(order), "tell %.8s push it to dev", asleep->id);
+    Order(commander, order);
+    TEST_Expect("tell: the ship wakes up", WaitFor(ShipTold, 5) && asleep->term >= 0 && APP.terms[asleep->term].running);
+    TEST_ExpectString("with its instruction", asleep->outbox, "push it to dev");
+    HookEvent(asleep, "{\"hook_event_name\":\"SessionStart\",\"source\":\"resume\"}");
+    TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
+    TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
+
+    // Full, the orbit takes no more; a ship in the hangar makes room
+    int kept = APP.session_count;
+    while (KC_AppInOrbit() < KC_MAX_ORBIT) {
+        KC_Session *filler = &APP.sessions[APP.session_count++];
+        *filler = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    }
+    TEST_Expect("a full orbit launches no other", !KC_AppNewSession(APP.sessions[0].repo, "", "") && APP.status_error);
+    KC_SpaceSetHangar(kept, true);
+    TEST_Expect("the hangar does not count against it", KC_AppInOrbit() == KC_MAX_ORBIT - 1 && KC_SpaceSetHangar(kept, false));
+    APP.sessions[kept].hangar = true;
+    APP.sessions[APP.session_count++] = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    TEST_Expect("none comes back to a full one", !KC_SpaceSetHangar(kept, false) && APP.sessions[kept].hangar);
+    APP.session_count = kept;
+    KC_SpaceOpenCockpit(count); Frames(2);
+
+    KC_SpaceCloseCockpit(count); Frames(2);
+    TEST_Expect("put away, the keyboard is free", !KC_SpaceCockpitShown(count) && !GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    Click(SPACE.commander_rect); Frames(3);
+    TEST_Expect("Talk opens its cockpit, no other is launched", APP.session_count == count + 1 && KC_SpaceCockpitShown(count)
+        && GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    HookEvent(commander, "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}");
+    TEST_Expect("the commander is ready", WaitFor(CommanderReady, 3));
+    KC_SpaceSetScreen(count, 1); KC_SpaceCloseCockpit(count); Frames(2);
+    Click(SPACE.commander_rect); Frames(3);
+    TEST_Expect("in the conversation, the field has the keyboard", GUI_IsFocused(SPACE.cockpits[count].input));
+    KC_SpaceCloseCockpit(count); Frames(2);
+    Click(SPACE.status_rect); Frames(2);
+    TEST_Expect("Status asks it for a report", KC_SpaceCockpitShown(count) && strcmp(commander->outbox, KC_COMMANDER_PROMPT) == 0);
+    Click(SPACE.clean_rect); Frames(2);
+    TEST_ExpectString("one at a time: the first is kept", commander->outbox, KC_COMMANDER_PROMPT);
+    HookEvent(commander, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Fleet report\"}");
+    KC_SessionOutboxClear(commander);
+    Click(SPACE.clean_rect); Frames(2);
+    TEST_ExpectString("Clean up asks it to hide those done", commander->outbox, KC_COMMANDER_CLEAN);
+    TEST_Expect("nothing else was launched", APP.session_count == count + 1);
+    KC_SpaceCloseCockpit(count); Frame();
+}
+
+// The terminal has the file editor's colors (_terminal.h does not see ImKairos)
+static void TestTerminalColors(void)
+{
+    static const struct { EGUI_Syntax syntax; int ansi; } used[] = {
+        { EGUI_Syntax_String, 1 }, { EGUI_Syntax_Comment, 2 }, { EGUI_Syntax_Function, 3 }, { EGUI_Syntax_Keyword, 4 },
+        { EGUI_Syntax_Key, 6 }, { EGUI_Syntax_Text, 7 }, { EGUI_Syntax_Number, 10 }, { EGUI_Syntax_Keyword, 12 },
+    };
+    GUI_ThemeColors editor = GUI_GetThemeColors(EGUI_ThemeColor_KairosEditor);
+    for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++)
+        TEST_Expect(TextFormat("ANSI color %d is the editor's", used[i].ansi),
+            ColorIsEqual(KC_TermColor(KC_TERM_PALETTE[used[i].ansi]), GUI_SyntaxColor(used[i].syntax, editor.tx_color_0)));
+    TEST_Expect("the terminal's background is the editor's", ColorIsEqual(KC_COLOR_TERM_BG, editor.bg_color_1));
+    TEST_Expect("the terminal's text is the editor's", ColorIsEqual(KC_COLOR_TERM_FG, editor.tx_color_0));
 }
 
 int main(void)
@@ -880,8 +1139,9 @@ int main(void)
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) return 1;
 
     KC_AppInit();
-    TEST_Expect("Steam Deck mode is on by default", APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
-    APP.settings.deck_mode = false;     // Its keyboard only in TestKeyboard
+    TEST_Expect("Steam Deck mode is off by default", !APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
+    APP.settings.fullscreen = false;    // Only in TestFullscreen
+    APP.settings.agents_split = 0.5f;   // Room for Claude Code's screen in both cockpits of this small window
     InitArtWorkingDirectory();
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1280, 800, "GUI test: Kairos Commander");
@@ -902,6 +1162,7 @@ int main(void)
     Frames(3);
 
     TestContrast();
+    TestTerminalColors();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();
@@ -911,8 +1172,11 @@ int main(void)
     TestExplorerPrompts();
     TestDocking();
     TestShips();
+    TestCommander();
     TestKeyboard();
+    TestFullscreen();
     TestTalk();
+    TestNewShipEnter();
 
     KC_AppCloseProject();
     KC_AppCloseAllTerminals();

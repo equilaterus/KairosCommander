@@ -7,6 +7,7 @@
 //   _app.h                                                      state and actions
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
 //   _session.h                                                  agent sessions: hooks, worktrees (tested)
+//   _sync.h                                                     a checkout synced before a restart (tested)
 //   _ui_diff.h _ui_space.h                                      the Diff window; Orbital and Cockpit views
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
@@ -77,13 +78,13 @@ static bool KC_InputActivity(void)
 
 static void KC_SaveWindowSettings(void)
 {
-    APP.settings.maximized = IsWindowMaximized();
+    Rectangle shape;
+    KC_DeskWindowShape(&shape, &APP.settings.maximized);
     if (!APP.settings.maximized) {
-        Vector2 position    = GetWindowPosition();
-        APP.settings.width  = GetScreenWidth();
-        APP.settings.height = GetScreenHeight();
-        APP.settings.x      = (int)position.x;
-        APP.settings.y      = (int)position.y;
+        APP.settings.width  = (int)shape.width;
+        APP.settings.height = (int)shape.height;
+        APP.settings.x      = (int)shape.x;
+        APP.settings.y      = (int)shape.y;
     }
     KC_SettingsSave(&APP.settings);
 }
@@ -93,6 +94,7 @@ int main(int argc, char **argv)
     struct timespec process_start;
     clock_gettime(CLOCK_MONOTONIC, &process_start);
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) snprintf(APP.launch_dir, sizeof(APP.launch_dir), "/");
+    if (!KC_ScriptHeadless(argv)) return 1;
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, KC_OnSignal);
     signal(SIGHUP, KC_OnSignal);
@@ -105,8 +107,9 @@ int main(int argc, char **argv)
     InitWindow(APP.settings.width, APP.settings.height, "Kairos Commander");
     SetExitKey(KEY_NULL);
     if (APP.settings.x >= 0 && APP.settings.y >= 0) SetWindowPosition(APP.settings.x, APP.settings.y);
-    if (APP.settings.maximized) MaximizeWindow();
     SetWindowMinSize(800, 500);
+    if (APP.settings.fullscreen)        KC_DeskFullscreen();
+    else if (APP.settings.maximized)    MaximizeWindow();
     SetTargetFPS(KC_FPS);
     HideCursor();
 

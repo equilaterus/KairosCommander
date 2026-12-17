@@ -77,11 +77,14 @@ static void TestWorkspace(void)
 
     KC_Settings settings;
     KC_SettingsLoad(&settings);
+    CHECK(!settings.pixel_font && !settings.gui_unifont);    // By default texts in Unifont, the GUI in ShareTech
+    CHECK(settings.fullscreen && settings.maximized && !settings.deck_mode);
     settings.font_scale = 1.5f;
+    settings.fullscreen = false;
     settings.width = 1000;
     CHECK(KC_SettingsSave(&settings));
     KC_SettingsLoad(&settings);
-    CHECK(settings.font_scale == 1.5f && settings.width == 1000);
+    CHECK(settings.font_scale == 1.5f && settings.width == 1000 && !settings.fullscreen);
 }
 
 static void TestCommands(void)

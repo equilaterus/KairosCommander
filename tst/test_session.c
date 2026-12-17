@@ -4,6 +4,7 @@
 // and sessions.ini, on a temporary configuration and repository
 #define IMPLEMENT_ALL 1
 #include "_session.h"
+#include "_sync.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -273,7 +274,7 @@ static void TestWorktree(void)
     CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
     session.hangar = true;
     CHECK(KC_SessionsSave(&session, 1));
-    KC_Session loaded[KC_MAX_SESSIONS];
+    static KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
     CHECK(KC_SessionsLoad(loaded, &count) && count == 1);
     CHECK(strcmp(loaded[0].id, session.id) == 0 && strcmp(loaded[0].dir, session.dir) == 0);
@@ -295,6 +296,94 @@ static void TestWorktree(void)
     CHECK(KC_SessionNew(&session, plain, "", ""));
     CHECK(!session.worktree && strcmp(session.dir, plain) == 0 && strcmp(session.name, "plain") == 0);
     KC_SessionFree(&session);
+}
+
+static void WriteOrder(const KC_Session *commander, const char *name, const char *text)
+{
+    char path[KC_PATH_MAX], file_name[96];
+    snprintf(file_name, sizeof(file_name), "sessions/%s/orders/%s", commander->id, name);
+    KC_ConfigPath(file_name, path, sizeof(path));
+    FILE *file = fopen(path, "w");
+    CHECK(file != NULL);
+    if (file == NULL) return;
+    fputs(text, file);
+    fclose(file);
+}
+
+// A commander: what it is told, its fleet.md and its orders
+static void TestCommander(void)
+{
+    static KC_Session ships[2];
+    static char store[KC_CLAUDE_ARGS_MAX];
+    char plain[600], text[4096], path[KC_PATH_MAX], name[96];
+    char *argv[16];
+    snprintf(plain, sizeof(plain), "%s/commander", base);
+    mkdir(plain, 0755);
+    CHECK(KC_SessionNew(&ships[0], plain, "Boss", "") && KC_SessionNew(&ships[1], plain, "Fix | menu", "Arregla\nel menú"));
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9 && strstr(argv[8], "COMMANDER") == NULL
+          && KC_JsonGet(argv[2], "permissions") == NULL);
+    ships[0].commander = true;
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
+    snprintf(name, sizeof(name), "sessions/%s/orders/", ships[0].id);
+    CHECK(strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL && strstr(argv[8], "image") != NULL);
+    // The protocol of the repository, whole: its orders, the buttons, its directory
+    CHECK(strstr(argv[8], "{SESSION}") == NULL && strstr(argv[8], "# You are a COMMANDER") != NULL && strstr(argv[8], "`tell <id> <instruction>`") != NULL);
+    CHECK(strstr(argv[8], "`" KC_COMMANDER_PROMPT "`") != NULL && strstr(argv[8], "`" KC_COMMANDER_CLEAN "`") != NULL);
+    // Without the file, what it needs to give orders
+    char here[KC_PATH_MAX];
+    CHECK(getcwd(here, sizeof(here)) != NULL && chdir(base) == 0);
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9 && strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL);
+    CHECK(chdir(here) == 0 && KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
+    // Its permissions are part of the same JSON, whole
+    const char *permissions = KC_JsonGet(argv[2], "permissions");
+    CHECK(permissions != NULL && KC_JsonGet(argv[2], "statusLine") != NULL && *KC_JsonSkip(argv[2]) == '\0');
+    CHECK(KC_JsonString(KC_JsonFirst(KC_JsonGet(permissions, "allow")), text, sizeof(text)) && strncmp(text, "Edit(//", 7) == 0);
+
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2));
+    snprintf(name, sizeof(name), "sessions/%s/fleet.md", ships[0].id);
+    KC_ConfigPath(name, path, sizeof(path));
+    FILE *file = fopen(path, "r");
+    CHECK(file != NULL);
+    size_t got = file ? fread(text, 1, sizeof(text) - 1, file) : 0;
+    if (file) fclose(file);
+    text[got] = '\0';
+    CHECK(strstr(text, "Boss (you)") != NULL && strstr(text, "| Fix   menu | LAUNCHING, no conversation yet | no |") != NULL
+          && strstr(text, "| Arregla el menú |") != NULL);
+    // Written again only when something changed
+    unlink(path);
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2) && access(path, F_OK) != 0);
+    ships[1].hangar = true;
+    CHECK(KC_SessionWriteFleet(&ships[0], ships, 2) && access(path, F_OK) == 0);
+
+    // Orders: read once; one without its line's end may be half written
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+    WriteOrder(&ships[0], "a.txt", "hangar");
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+    WriteOrder(&ships[0], "a.txt", "hangar Fix | menu\n");
+    CHECK(KC_SessionNextOrder(&ships[0], text, sizeof(text)) && strcmp(text, "hangar Fix | menu\n") == 0);
+    CHECK(!KC_SessionNextOrder(&ships[0], text, sizeof(text)));
+
+    snprintf(text, sizeof(text), "%.8s", ships[1].id);
+    CHECK(KC_SessionFind(ships, 2, text) == 1 && KC_SessionFind(ships, 2, "boss") == 0);
+    CHECK(KC_SessionFind(ships, 2, "") == -1 && KC_SessionFind(ships, 2, "nobody") == -1);
+    snprintf(ships[1].name, sizeof(ships[1].name), "Boss");
+    CHECK(KC_SessionFind(ships, 2, "Boss") == -1);
+    // The last results, whole lines
+    for (int i = 0; i < 100; i++) KC_SessionOrderDone(&ships[0], "done: hangar number %d", i);
+    CHECK(strncmp(ships[0].orders_done, "- done", 6) == 0 && strstr(ships[0].orders_done, "number 99\n") != NULL);
+
+    static KC_Session loaded[KC_MAX_SESSIONS];
+    int count = 0;
+    CHECK(KC_SessionsSave(ships, 2) && KC_SessionsLoad(loaded, &count) && count == 2 && loaded[0].commander && !loaded[1].commander);
+    // One from before there were commanders, called so by the user, is one
+    snprintf(ships[1].name, sizeof(ships[1].name), "Commandante eres comandante");
+    snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commandante\n\neres el comandante");
+    for (int i = 0; i < count; i++) KC_SessionFree(&loaded[i]);
+    CHECK(KC_SessionsSave(ships, 2) && KC_SessionsLoad(loaded, &count) && count == 2 && loaded[1].commander);
+    snprintf(ships[1].name, sizeof(ships[1].name), "Commander button");
+    snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commander button does not open");
+    CHECK(!KC_SessionCalledCommander(&ships[1]));
+    for (int i = 0; i < 2; i++) { KC_SessionFree(&ships[i]); KC_SessionFree(&loaded[i]); }
 }
 
 static void TestAutoName(void)
@@ -357,6 +446,66 @@ static void TestClaudePath(void)
     free(old_claude);
 }
 
+// The sync of a checkout; what its process exits with, its output in `out`
+static int Sync(const char *root, char *out, size_t size)
+{
+    KC_Proc proc;
+    CHECK(KC_SyncStart(&proc, root));
+    for (int i = 0; i < 2000 && !KC_ProcPoll(&proc); i++) usleep(5000);
+    snprintf(out, size, "%s", proc.out ? proc.out : "");
+    int status = proc.exit_status;
+    KC_ProcFree(&proc);
+    return status;
+}
+
+// A ship's worktree synced before a restart: the remote's and the main
+// checkout's work merged; what cannot be leaves everything as it was
+static void TestSync(void)
+{
+    char main[500], ship[500], out[1024], text[KC_PATH_MAX], command[4096];
+    snprintf(main, sizeof(main), "%s/sync/main", base);
+    snprintf(ship, sizeof(ship), "%s/sync/ship", base);
+    #define GIT_AS "git config user.email t@t && git config user.name t"
+    snprintf(command, sizeof(command), "mkdir -p '%s/sync' && cd '%s/sync' && git init -q -b dev main && cd main && " GIT_AS " && echo a > a && echo b > b && "
+        "git add -A && git commit -qm init && git clone -q --bare . ../remote && git remote add origin ../remote && git fetch -q && git branch -q -u origin/dev && "
+        "git worktree add -q -b kc/ship ../ship && git clone -q ../remote ../other && cd ../other && " GIT_AS " && echo far > far && git add far && "
+        "git commit -qm far && git push -q 2>/dev/null && cd ../main && echo near > near && git add near && git commit -qm near", base, base);
+    CHECK(Run(command) == 0);
+    KC_SyncMainCheckout(ship, text, sizeof(text));
+    CHECK(strcmp(text, main) == 0);
+    KC_SyncMainCheckout(main, text, sizeof(text));
+    CHECK(strcmp(text, main) == 0);
+    CHECK(KC_SyncBranch(ship, text, sizeof(text)) && strcmp(text, "kc/ship") == 0);
+
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strcmp(out, "Merged dev, origin/dev\n") == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -f far -a -f near && test ! -e '%s/far'", ship, main);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strcmp(out, "Up to date\n") == 0);
+    CHECK(Sync(main, out, sizeof(out)) == 0 && strcmp(out, "Merged origin/dev\n") == 0);
+
+    // Uncommitted changes git would overwrite: not merged, kept
+    snprintf(command, sizeof(command), "cd '%s' && echo main > a && git commit -qam a && echo mine > '%s/a'", main, ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_BLOCKED && strncmp(out, "dev\n", 4) == 0 && strstr(out, "overwritten") != NULL);
+    snprintf(command, sizeof(command), "cd '%s' && test \"$(cat a)\" = mine && git commit -qam mine", ship);
+    CHECK(Run(command) == 0);
+    // Committed: a conflict, and no merge is started
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_CONFLICTS && strcmp(out, "dev\na\n") == 0);
+    snprintf(command, sizeof(command), "cd '%s' && test -z \"$(git status --porcelain)\" && test \"$(cat a)\" = mine", ship);
+    CHECK(Run(command) == 0);
+    // A merge the ship is in the middle of is not touched
+    snprintf(command, sizeof(command), "cd '%s' && ! git merge -q dev >/dev/null 2>&1", ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == KC_SYNC_BLOCKED && strstr(out, "not finished") != NULL);
+    snprintf(command, sizeof(command), "cd '%s' && test -e \"$(git rev-parse --git-dir)/MERGE_HEAD\" && git merge --abort", ship);
+    CHECK(Run(command) == 0);
+    // The remote away: what there is here
+    snprintf(command, sizeof(command), "cd '%s' && git reset -q --hard dev && mv ../remote ../gone", ship);
+    CHECK(Run(command) == 0);
+    CHECK(Sync(ship, out, sizeof(out)) == 0 && strstr(out, "Up to date (the remote") != NULL);
+    #undef GIT_AS
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-session-XXXXXX");
@@ -374,6 +523,15 @@ int main(void)
     TestAutoName();
     TestClaudePath();
     TestWorktree();
+    TestCommander();
+    TestSync();
+    // One never started closes nothing of others
+    KC_Proc never = { 0 };
+    int input = open("/dev/null", O_RDONLY);
+    dup2(input, 0);
+    KC_ProcFree(&never);
+    CHECK(fcntl(0, F_GETFD) != -1);
+    close(input);
 
     char command[400];
     snprintf(command, sizeof(command), "rm -rf '%s'", base);

@@ -18,9 +18,10 @@
 #include "_explorer.h"
 #include "_terminal.h"
 #include "_session.h"
+#include "_sync.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
-#define KC_MAX_TERMS        32      // Of every project: a session's go on in the background
+#define KC_MAX_TERMS        48      // Of every project: a session's go on in the background
 #define KC_WIN_ID(win)      ((win) + 1)         // ImKairos window id of an EKC_Win
 #define KC_LAUNCHER_ID      10
 #define KC_ABOUT_ID         11
@@ -29,6 +30,7 @@
 #define KC_ORBIT_ID         14              // The orbit, a window of its own
 #define KC_MENU_H           26              // The menu bar at the top of the screen
 #define KC_IMAGE_ID         15              // An image a ship names, in a window
+#define KC_RESTART_ID       16              // A ship's version tried; what stopped a sync
 // The desk's dock slots: two cockpits side by side, the orbit over the
 // project (the explorer of the focused ship's worktree) at the right
 #define KC_SLOT_AGENT_A     0
@@ -56,6 +58,16 @@ typedef enum {
     EKC_Prompt_Delete,
     EKC_Prompt_CloseDoc,        // Close a document with unsaved changes
 } EKC_Prompt;
+
+// A restart: the checkout synced, built, then its executable started
+typedef enum {
+    EKC_Restart_None,
+    EKC_Restart_Sync,
+    EKC_Restart_Build,
+    EKC_Restart_Conflicts,      // Not merged: what and where in restart_ref, restart_detail
+    EKC_Restart_Blocked,        // git refused to merge (uncommitted changes in the way...)
+    EKC_Restart_Failed,
+} EKC_Restart;
 
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
 typedef struct {
@@ -156,7 +168,15 @@ typedef struct {
     bool            quit;
     bool            restart;        // After quitting, the executable again (File > Restart)
     char            executable[KC_PATH_MAX];
-    KC_Proc         rebuild;        // Its build before a restart
+    char            version[96];    // The branch, when it runs from a ship's worktree; empty from the main checkout
+    char            version_home[96];       // and the main checkout's, where File > Build and restart goes back
+    KC_Proc         rebuild;        // The sync, then the build, before a restart
+    EKC_Restart     restart_step;
+    int             restart_ship;           // The ship whose version it is, -1 for File > Build and restart
+    char            restart_root[KC_PATH_MAX], restart_branch[96];
+    char            restart_base[96];       // The main checkout's branch, merged into the ship's
+    char            restart_ref[96];        // What was being merged
+    char            restart_detail[900];    // The files in conflict, or the error
 } KC_App;
 
 static KC_App APP;
@@ -189,14 +209,24 @@ int     KC_AppCommandSlot(EKC_Cmd command);
 int     KC_AppStopCommands(void);
 // Sessions
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
+// A ship that watches over the others: without a prompt, it reports first
+bool    KC_AppNewCommander(const char *repo, const char *name, const char *prompt);
+int     KC_AppInOrbit(void);            // Ships out of the hangar: up to KC_MAX_ORBIT
+int     KC_AppCommander(void);          // The selected ship's project's, or the last one; -1 if none
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
 void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
-// Builds the IDE when it runs from its checkout, then quits and starts the
-// executable on the disk; a build that fails leaves the IDE as it was
+// Syncs and builds the IDE's main checkout when it runs from one (also from a
+// ship's worktree), then quits and starts it; conflicts or a build that fails
+// leave the IDE as it was. Without a checkout, the executable on the disk again
 void    KC_AppRestart(void);
+// The same with a ship's worktree: its version, without merging it to dev
+void    KC_AppRestartShip(int index);
+void    KC_AppRestartAsk(int index);        // The Restart window for it, anew
+bool    KC_AppShipRestarts(int index);      // Its worktree is one of Kairos Commander
+bool    KC_AppRestartSend(void);            // What stopped the sync, to a new ship
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 bool    KC_AppTerminalFocused(void);    // Any terminal's screen has the keyboard
@@ -204,6 +234,8 @@ void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
+bool    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
+void    KC_DeskOpenRestart(void);       // _ui_desk.h: the Restart window
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
 
@@ -236,11 +268,15 @@ void KC_AppStatus(bool error, const char *format, ...)
     APP.status_time     = GetTime();
 }
 
+static void KC_AppVersion(void);
+
 void KC_AppInit(void)
 {
     // Now: once a build replaces it, its link says "(deleted)"
     ssize_t length = readlink("/proc/self/exe", APP.executable, sizeof(APP.executable) - 1);
     APP.executable[length > 0 ? length : 0] = '\0';
+    KC_AppVersion();
+    APP.restart_ship    = -1;
     APP.doc_selected    = -1;
     APP.term_selected   = -1;
     APP.doc_strip       = (GUI_Tabs){ .selected = &APP.doc_selected, .tabs = APP.doc_tabs, .clicked = -1, .right_clicked = -1 };
@@ -251,62 +287,131 @@ void KC_AppInit(void)
     KC_WorkspaceDefault(&APP.workspace);
 }
 
-// Not without an executable: the IDE goes on
-static void KC_AppRestartNow(void)
+// > RESTART
+#define KC_BUILT        "/bin/dbg-linux/kairos-commander"
+#define KC_BUILD_SCRIPT "/run/build-linux.sh"
+
+static bool KC_AppBuilds(const char *root)
 {
-    if (access(APP.executable, X_OK) != 0) {
-        KC_AppStatus(true, "Cannot restart: no executable in %s", APP.executable);
-        return;
-    }
-    APP.restart = APP.quit = true;
+    char script[KC_PATH_MAX + 32];
+    snprintf(script, sizeof(script), "%s" KC_BUILD_SCRIPT, root);
+    return access(script, R_OK) == 0;
 }
 
 // The checkout the executable was built in; false for a copy somewhere else
 static bool KC_AppCheckout(char *out, size_t size)
 {
-    static const char built[] = "/bin/dbg-linux/kairos-commander";
-    size_t length = strlen(APP.executable), tail = sizeof(built) - 1;
-    if (length <= tail || length - tail >= size || strcmp(APP.executable + length - tail, built) != 0) return false;
+    size_t length = strlen(APP.executable), tail = sizeof(KC_BUILT) - 1;
+    if (length <= tail || length - tail >= size || strcmp(APP.executable + length - tail, KC_BUILT) != 0) return false;
     snprintf(out, size, "%.*s", (int)(length - tail), APP.executable);
-    char script[KC_PATH_MAX + 32];
-    snprintf(script, sizeof(script), "%s/run/build-linux.sh", out);
-    return access(script, R_OK) == 0;
+    return KC_AppBuilds(out);
+}
+
+// The branch it is, when it was built in a ship's worktree
+static void KC_AppVersion(void)
+{
+    char root[KC_PATH_MAX], home[KC_PATH_MAX];
+    APP.version[0] = APP.version_home[0] = '\0';
+    if (!KC_AppCheckout(root, sizeof(root))) return;
+    KC_SyncMainCheckout(root, home, sizeof(home));
+    if (strcmp(root, home) == 0 || !KC_AppBuilds(home)) return;
+    if (!KC_SyncBranch(root, APP.version, sizeof(APP.version))) snprintf(APP.version, sizeof(APP.version), "a worktree");
+    if (!KC_SyncBranch(home, APP.version_home, sizeof(APP.version_home))) snprintf(APP.version_home, sizeof(APP.version_home), "main checkout");
+}
+
+// Not without an executable: the IDE goes on
+static void KC_AppRestartNow(const char *executable)
+{
+    if (access(executable, X_OK) != 0) {
+        KC_AppStatus(true, "Cannot restart: no executable in %s", executable);
+        APP.restart_step = EKC_Restart_Failed;
+        snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%s", APP.status);
+        return;
+    }
+    if (executable != APP.executable) snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    APP.restart = APP.quit = true;
+}
+
+static void KC_AppRestartFailed(const char *detail)
+{
+    APP.restart_step = EKC_Restart_Failed;
+    snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%s", detail);
+    KC_AppStatus(true, "Not restarted, %s", detail);
+    APP.status_time += 20;      // Longer than other messages
+}
+
+// Syncs and builds `root`, then restarts with what it built
+static void KC_AppRestartFrom(const char *root, int ship)
+{
+    snprintf(APP.restart_root, sizeof(APP.restart_root), "%s", root);
+    if (!KC_SyncBranch(root, APP.restart_branch, sizeof(APP.restart_branch))) snprintf(APP.restart_branch, sizeof(APP.restart_branch), "HEAD");
+    APP.restart_ship        = ship;
+    APP.restart_detail[0]   = '\0';
+    APP.restart_ref[0]      = '\0';
+    KC_AppSaveAll();
+    KC_ProcFree(&APP.rebuild);
+    if (!KC_SyncStart(&APP.rebuild, root)) { KC_AppRestartFailed("the sync does not start"); return; }
+    APP.restart_step = EKC_Restart_Sync;
 }
 
 void KC_AppRestart(void)
 {
-    char root[KC_PATH_MAX];
+    char root[KC_PATH_MAX], home[KC_PATH_MAX];
     if (APP.rebuild.running) return;
     if (!KC_AppCheckout(root, sizeof(root))) {
-        KC_AppRestartNow();
+        KC_AppRestartNow(APP.executable);
         return;
     }
-    KC_AppSaveAll();
-    KC_ProcFree(&APP.rebuild);
-    char *argv[] = { "/bin/sh", "run/build-linux.sh", NULL };
-    if (!KC_ProcStart(&APP.rebuild, root, argv)) {
-        KC_AppStatus(true, "Cannot restart: the build does not start");
-        return;
-    }
-    KC_AppStatus(false, "Building Kairos Commander, then it restarts...");
+    KC_SyncMainCheckout(root, home, sizeof(home));
+    KC_AppRestartFrom(KC_AppBuilds(home) ? home : root, -1);
 }
 
-static void KC_AppPollRestart(void)
+bool KC_AppShipRestarts(int index)
 {
-    if (!APP.rebuild.running) return;
-    if (!KC_ProcPoll(&APP.rebuild)) {
-        // Said for as long as it takes
-        KC_AppStatus(false, "Building Kairos Commander, then it restarts...");
-        return;
+    char path[KC_PATH_MAX + 32];
+    if (index < 0 || index >= APP.session_count || !APP.sessions[index].worktree) return false;
+    snprintf(path, sizeof(path), "%s/src/_ui_desk.h", APP.sessions[index].dir);
+    return access(path, R_OK) == 0 && KC_AppBuilds(APP.sessions[index].dir);
+}
+
+void KC_AppRestartShip(int index)
+{
+    if (APP.rebuild.running || !KC_AppShipRestarts(index)) return;
+    KC_AppRestartFrom(APP.sessions[index].dir, index);
+}
+
+void KC_AppRestartAsk(int index)
+{
+    if (!KC_AppShipRestarts(index)) return;
+    if (!APP.rebuild.running) {
+        char home[KC_PATH_MAX];
+        APP.restart_step = EKC_Restart_None;
+        APP.restart_ship = index;
+        KC_SyncMainCheckout(APP.sessions[index].dir, home, sizeof(home));
+        if (!KC_SyncBranch(home, APP.restart_base, sizeof(APP.restart_base))) snprintf(APP.restart_base, sizeof(APP.restart_base), "the main checkout");
     }
-    if (APP.rebuild.exit_status == 0) {
-        KC_AppRestartNow();
-        return;
-    }
-    // Its whole output in a file, its first error in the status
-    char root[KC_PATH_MAX], path[KC_PATH_MAX + 32];
-    if (!KC_AppCheckout(root, sizeof(root))) return;
-    snprintf(path, sizeof(path), "%s/bin/restart-build.log", root);
+    KC_DeskOpenRestart();
+}
+
+bool KC_AppRestartSend(void)
+{
+    if (APP.restart_step != EKC_Restart_Conflicts && APP.restart_step != EKC_Restart_Blocked) return false;
+    char home[KC_PATH_MAX], prompt[sizeof(APP.sessions[0].prompt)], name[sizeof(APP.sessions[0].name)];
+    KC_SyncMainCheckout(APP.restart_root, home, sizeof(home));
+    KC_SyncPrompt(APP.restart_root, APP.restart_branch, APP.restart_ref, APP.restart_detail, prompt, sizeof(prompt));
+    snprintf(name, sizeof(name), "Merge %s", APP.restart_ship >= 0 ? APP.sessions[APP.restart_ship].name : APP.restart_ref);
+    if (!KC_AppNewSession(home, name, prompt)) return false;
+    APP.restart_step = EKC_Restart_None;
+    return true;
+}
+
+// The build's whole output in a file, its first error told
+static void KC_AppBuildFailed(void)
+{
+    char path[KC_PATH_MAX + 32], detail[sizeof(APP.restart_detail)];
+    snprintf(path, sizeof(path), "%s/bin", APP.restart_root);
+    mkdir(path, 0755);
+    snprintf(path, sizeof(path), "%s/bin/restart-build.log", APP.restart_root);
     FILE *log = fopen(path, "w");
     if (log != NULL) {
         fputs(APP.rebuild.out, log);
@@ -315,9 +420,54 @@ static void KC_AppPollRestart(void)
     const char *line = APP.rebuild.out, *error = strstr(line, "error");
     for (const char *p = line; error != NULL && p < error; p++)
         if (*p == '\n') line = p + 1;
-    KC_AppStatus(true, "Not restarted, the build failed (bin/restart-build.log): %.*s", (int)strcspn(line, "\n"), line);
-    APP.status_time += 20;      // Longer than other messages
+    snprintf(detail, sizeof(detail), "the build failed (bin/restart-build.log): %.*s", (int)strcspn(line, "\n"), line);
+    KC_AppRestartFailed(detail);
 }
+
+// The sync ended: the build, or what stopped it in the Restart window
+static void KC_AppSynced(void)
+{
+    char *out = APP.rebuild.out, synced[200];
+    int status = APP.rebuild.exit_status;
+    size_t first = strcspn(out, "\n");
+    if (status == KC_SYNC_CONFLICTS || status == KC_SYNC_BLOCKED) {
+        APP.restart_step = status == KC_SYNC_CONFLICTS ? EKC_Restart_Conflicts : EKC_Restart_Blocked;
+        snprintf(APP.restart_ref, sizeof(APP.restart_ref), "%.*s", (int)first, out);
+        snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%s", out[first] ? out + first + 1 : "");
+        KC_AppStatus(true, status == KC_SYNC_CONFLICTS ? "Not restarted: %s and %s have conflicts" : "Not restarted: git does not merge %s into %s",
+            APP.restart_ref, APP.restart_branch);
+        KC_DeskOpenRestart();
+        return;
+    }
+    if (status != 0) {
+        snprintf(synced, sizeof(synced), "the sync failed: %.*s", (int)first, out);
+        KC_AppRestartFailed(synced);
+        return;
+    }
+    snprintf(APP.restart_detail, sizeof(APP.restart_detail), "%.*s", (int)first, out);
+    KC_ProcFree(&APP.rebuild);
+    char *argv[] = { "/bin/sh", "run/build-linux.sh", NULL };
+    if (KC_ProcStart(&APP.rebuild, APP.restart_root, argv)) APP.restart_step = EKC_Restart_Build;
+    else KC_AppRestartFailed("the build does not start");
+}
+
+static void KC_AppPollRestart(void)
+{
+    if (!APP.rebuild.running) return;
+    bool syncing = APP.restart_step == EKC_Restart_Sync;
+    if (KC_ProcPoll(&APP.rebuild)) {
+        char built[KC_PATH_MAX + 64];
+        snprintf(built, sizeof(built), "%s" KC_BUILT, APP.restart_root);
+        if (syncing) KC_AppSynced();
+        else if (APP.rebuild.exit_status == 0) KC_AppRestartNow(built);
+        else KC_AppBuildFailed();
+    } else if (syncing) {       // Said for as long as it takes
+        KC_AppStatus(false, "Syncing %s, then it builds and restarts...", APP.restart_branch);
+    } else {
+        KC_AppStatus(false, "%s. Building %s, then it restarts...", APP.restart_detail, APP.restart_branch);
+    }
+}
+// < RESTART
 
 // > UNSAVED TEXT
 static bool KC_AppUnsavedPath(const char *file, char *out, size_t size)
@@ -801,7 +951,7 @@ void KC_AppSaveSessions(void)
 // a new conversation, or the session's own resumed
 static void KC_AppStartClaude(KC_Session *session)
 {
-    char store[16384];
+    static char store[KC_CLAUDE_ARGS_MAX];
     char *argv[16];
     if (KC_SessionClaudeArgs(session, store, sizeof(store), argv, 16) == 0) return;
     if (session->term >= 0) {
@@ -820,11 +970,19 @@ static void KC_AppStartClaude(KC_Session *session)
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }
 
-bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
+int KC_AppInOrbit(void)
+{
+    int count = 0;
+    for (int i = 0; i < APP.session_count; i++) count += !APP.sessions[i].hangar;
+    return count;
+}
+
+static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt, bool commander)
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
-    if (APP.session_count == KC_MAX_SESSIONS) {
-        KC_AppStatus(true, "%d ships already: dismiss one first", KC_MAX_SESSIONS);
+    if (KC_AppInOrbit() >= KC_MAX_ORBIT || APP.session_count == KC_MAX_SESSIONS) {
+        if (APP.session_count == KC_MAX_SESSIONS) KC_AppStatus(true, "%d ships already, the most that are kept", KC_MAX_SESSIONS);
+        else KC_AppStatus(true, "%d ships in orbit already: send one to the hangar first", KC_MAX_ORBIT);
         return false;
     }
     if (repo[0] != '/' && repo[0] != '~') snprintf(expanded, sizeof(expanded), "%s/%s", APP.launch_dir, repo);
@@ -838,7 +996,8 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
     while (*name == ' ') name++;
     if (name[0] == '\0') {
         char base[sizeof(automatic) - 8];
-        KC_SessionAutoName(prompt, directory, base, sizeof(base));
+        if (commander) snprintf(base, sizeof(base), "Commander");
+        else KC_SessionAutoName(prompt, directory, base, sizeof(base));
         snprintf(automatic, sizeof(automatic), "%s", base);
         for (int number = 2, i = 0; i < APP.session_count; i++) {
             if (strcmp(APP.sessions[i].name, automatic) != 0) continue;
@@ -852,12 +1011,79 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
         KC_AppStatus(true, "Cannot make a session in %s", directory);
         return false;
     }
+    session->commander = commander || KC_SessionCalledCommander(session);
     APP.session_count++;
     KC_HistoryAdd(&APP.history, directory);
     KC_HistorySave(&APP.history);
     KC_AppSaveSessions();
     KC_AppStatus(false, "Ship %s launched%s", session->name, session->worktree ? ": making its worktree" : "");
     return true;
+}
+
+bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
+{
+    return KC_AppLaunch(repo, name, prompt, false);
+}
+
+bool KC_AppNewCommander(const char *repo, const char *name, const char *prompt)
+{
+    return KC_AppLaunch(repo, name, prompt[0] != '\0' ? prompt : KC_COMMANDER_PROMPT, true);
+}
+
+int KC_AppCommander(void)
+{
+    const KC_Session *selected = KC_AppSession();
+    int last = -1;
+    for (int i = APP.session_count - 1; i >= 0; i--) {
+        if (!APP.sessions[i].commander) continue;
+        if (i == APP.session || (selected != NULL && strcmp(APP.sessions[i].repo, selected->repo) == 0)) return i;
+        if (last < 0) last = i;
+    }
+    return last;
+}
+
+// An instruction of a commander into a ship's outbox; its Claude Code starts
+// if it was not running. What stopped it, NULL if nothing did
+static const char *KC_AppTellShip(KC_Session *session, const char *text)
+{
+    if (text[0] == '\0') return "no instruction";
+    if (session->state == EKC_Ship_Failed) return "it has no worktree";
+    if (!KC_SessionOutboxPut(session, text)) return "its last instruction has not arrived yet, or this one is too long";
+    if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    return session->state == EKC_Ship_Dormant ? "its Claude Code does not start; the instruction is kept" : NULL;
+}
+
+// A commander's orders, `hangar <ship>`, `launch <ship>` or `tell <id> <text>`
+// a line each; what became of them goes to its fleet.md
+static void KC_AppPollCommander(int index, double now)
+{
+    KC_Session *commander = &APP.sessions[index];
+    if (now < commander->next_fleet) return;
+    char text[2 * KC_OUTBOX_MAX];
+    while (KC_SessionNextOrder(commander, text, sizeof(text))) {
+        for (char *line = strtok(text, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+            char *order = KC_Trim(line);
+            if (order[0] == '\0') continue;
+            char *target = order + strcspn(order, " ");
+            if (*target != '\0') *target++ = '\0';
+            target = KC_Trim(target);
+            bool hangar = strcasecmp(order, "hangar") == 0, tell = strcasecmp(order, "tell") == 0;
+            char *words = target + strcspn(target, " ");        // tell's instruction, after the id
+            if (tell && *words != '\0') *words++ = '\0';
+            int ship = KC_SessionFind(APP.sessions, APP.session_count, target);
+            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell)", order);
+            else if (ship < 0)      KC_SessionOrderDone(commander, "FAILED %s %.48s: no such ship, or more than one", order, target);
+            else if (ship == index) KC_SessionOrderDone(commander, "FAILED %s %.48s: that is you", order, target);
+            else {
+                const char *failed = tell ? KC_AppTellShip(&APP.sessions[ship], KC_Trim(words))
+                                   : KC_SpaceSetHangar(ship, hangar) ? NULL : "the orbit is full";
+                if (failed != NULL) KC_SessionOrderDone(commander, "FAILED %s %s: %s", order, APP.sessions[ship].name, failed);
+                else KC_SessionOrderDone(commander, "done: %s %s", order, APP.sessions[ship].name);
+            }
+        }
+    }
+    commander->next_fleet = now + KC_FLEET_S;
+    KC_SessionWriteFleet(commander, APP.sessions, APP.session_count);
 }
 
 // The session's cockpit: its directory is the open project; Claude Code
@@ -928,6 +1154,7 @@ static void KC_AppPollSessions(double now)
         if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
+        if (session->commander) KC_AppPollCommander(i, now);
         dirty |= session->dirty;
     }
     if (dirty && now >= APP.next_sessions_save) {

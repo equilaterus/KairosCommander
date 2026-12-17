@@ -21,6 +21,8 @@
 //   $XDG_CONFIG_HOME/kairos-commander/
 //       sessions.ini                    the sessions and what they knew
 //       sessions/<id>/events/           events not read yet
+//       sessions/<id>/fleet.md          a commander's: every ship, as the IDE knows it
+//       sessions/<id>/orders/           a commander's orders not carried out yet
 //       worktrees/<name>-<id8>/         the worktrees (branch kc/<name>-<id8>)
 //
 // Nothing is ever deleted from a worktree; dismissing a session keeps it.
@@ -31,18 +33,32 @@
 #include <sys/wait.h>
 #include "_project.h"
 
-#define KC_MAX_SESSIONS     12
+#define KC_MAX_ORBIT        24          // Ships out of the hangar
+#define KC_MAX_SESSIONS     200         // Kept in all: those in the hangar do not count against the orbit's
 #define KC_MAX_TASKS        32
 #define KC_MAX_MESSAGES     8
 #define KC_MAX_CHANGED      12
 #define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
+#define KC_SESSION_ASLEEP   20          // Times less often, both, in the hangar without Claude Code
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
 // Added to Claude Code's system prompt in a ship: how its images reach the user
 #define KC_SESSION_SYSTEM   "You run inside Kairos Commander, an IDE that shows this session in a cockpit. " \
     "When you make or refer to an image (a screenshot, a diagram, a render), write its file path " \
     "(absolute, or relative to the working directory), for example as a markdown link: the cockpit " \
     "lists it and opens it in a window. To show how something looks, save a screenshot and give its path."
+// What the Orbit's buttons ask a commander
+#define KC_COMMANDER_PROMPT "Fleet report"
+#define KC_COMMANDER_CLEAN  "Clean up the fleet: hide the ships that are done"
+// And in a commander: the protocol of this file, its directory for {SESSION}.
+// The other, when the file is missing: enough to give orders
+#define KC_COMMANDER_FILE   "assets/commander.md"
+#define KC_COMMANDER_MAX    24576       // Of the file
+#define KC_COMMANDER_SYSTEM "You are a COMMANDER: you watch over the other ships for the user, in short summaries. " \
+    "They are in {SESSION}/fleet.md; you order with files {SESSION}/orders/<any name>.txt, a line each: " \
+    "`hangar <id>`, `launch <id>` or `tell <id> <instruction>`."
+#define KC_CLAUDE_ARGS_MAX  65536       // Room for the arguments of Claude Code
+#define KC_FLEET_S          1.0         // Between writes of a commander's fleet.md, when it changed
 #define KC_OUTBOX_ENTER_S   0.3         // From the text typed to its Enter
 #define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
 #define KC_CLAUDE_READY_S   15.0        // Running this long without SessionStart: taken as ready
@@ -115,6 +131,10 @@ typedef struct {
     bool            started;                // Claude Code ran once: it resumes, not starts
     int             hull;                   // Ship design
     bool            hangar;                 // Put away: not in the orbit, listed in the hangar
+    bool            commander;              // Watches over the others: reads fleet.md, gives orders
+    uint64_t        fleet_hash;             // Of its fleet.md as written
+    double          next_fleet;
+    char            orders_done[600];       // What became of its last orders, a line each
     EKC_Ship        state;
     char            activity[160];          // What it is doing now
     char            permission[200];        // The pending authorization
@@ -190,6 +210,18 @@ int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int
 bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
 void    KC_SessionOutboxClear(KC_Session *session);
 EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
+
+// A commander's: the whole fleet to its fleet.md, when it changed; its oldest
+// order file, read and deleted (false if there is none); a line for fleet.md
+// about one. The ship an order names, by id (its start) or name: -1 if none
+// or more than one.
+bool    KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int count);
+bool    KC_SessionNextOrder(const KC_Session *commander, char *out, size_t size);
+void    KC_SessionOrderDone(KC_Session *commander, const char *format, ...);
+int     KC_SessionFind(const KC_Session *list, int count, const char *target);
+// The user called it commander: its name, or the first line of its prompt, is
+// just that. It is the commander then, also one from before there were any
+bool    KC_SessionCalledCommander(const KC_Session *session);
 
 bool    KC_SessionsLoad(KC_Session *list, int *count);
 bool    KC_SessionsSave(const KC_Session *list, int count);
@@ -428,7 +460,9 @@ void KC_ProcFree(KC_Proc *proc)
         kill(proc->pid, SIGTERM);
         waitpid(proc->pid, NULL, 0);
     }
-    if (proc->fd >= 0) close(proc->fd);
+    // Open only while it runs: one never started is all zeros, and 0 is not its
+    // own (after a restart, it can be the X connection)
+    if (proc->running && proc->fd >= 0) close(proc->fd);
     free(proc->out);
     memset(proc, 0, sizeof(*proc));
     proc->pid = -1;
@@ -868,6 +902,7 @@ static void KC_SessionReadStatus(KC_Session *session)
 
 void KC_SessionPoll(KC_Session *session, double now)
 {
+    double rest = session->hangar && session->state == EKC_Ship_Dormant ? KC_SESSION_ASLEEP : 1;
     if (session->setup.running && KC_ProcPoll(&session->setup)) {
         if (session->setup.exit_status != 0) {
             session->state = EKC_Ship_Failed;
@@ -881,7 +916,7 @@ void KC_SessionPoll(KC_Session *session, double now)
         session->dirty = true;
     }
     if (now >= session->next_poll) {
-        session->next_poll = now + KC_SESSION_POLL_S;
+        session->next_poll = now + KC_SESSION_POLL_S * rest;
         KC_SessionReadEvents(session, now);
         KC_SessionReadStatus(session);
     }
@@ -891,7 +926,7 @@ void KC_SessionPoll(KC_Session *session, double now)
             KC_ProcFree(&session->git);
         }
     } else if (now >= session->next_git && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0) {
-        session->next_git = now + KC_SESSION_GIT_S;
+        session->next_git = now + KC_SESSION_GIT_S * rest;
         KC_SessionStartGit(session);
     }
 }
@@ -996,6 +1031,29 @@ const char *KC_ClaudePath(char *out, size_t size)
     return out;
 }
 
+// A commander's system prompt: the ships' own, then its protocol with its
+// directory in it. Its length, as snprintf
+static size_t KC_CommanderSystem(const char *directory, char *out, size_t size)
+{
+    static char protocol[KC_COMMANDER_MAX];
+    size_t got = 0;
+    FILE *file = fopen(KC_COMMANDER_FILE, "r");
+    if (file != NULL) {
+        got = fread(protocol, 1, sizeof(protocol) - 1, file);
+        fclose(file);
+    }
+    protocol[got] = '\0';
+    if (got == 0) snprintf(protocol, sizeof(protocol), "%s", KC_COMMANDER_SYSTEM);
+    size_t at = (size_t)snprintf(out, size, "%s\n\n", KC_SESSION_SYSTEM);
+    const char *mark = "{SESSION}", *next;
+    for (const char *p = protocol; *p != '\0' && at < size; p = next != NULL ? next + strlen(mark) : "") {
+        next = strstr(p, mark);
+        int length = next != NULL ? (int)(next - p) : (int)strlen(p);
+        at += (size_t)snprintf(out + at, size - at, "%.*s%s", length, p, next != NULL ? directory : "");
+    }
+    return at;
+}
+
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
 {
     static const char *events_names[] = {
@@ -1021,13 +1079,29 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     snprintf(status_command, sizeof(status_command), "d='%s'; t=$(mktemp \"$d/.s.XXXXXX\") && cat > \"$t\" && mv \"$t\" \"$d/status.json\"", status);
     KC_JsonEscape(status_command, status_escaped, sizeof(status_escaped));
     if (at + 3 >= size) return 0;
-    at += (size_t)snprintf(store + at, size - at, "},\"statusLine\":{\"type\":\"command\",\"command\":\"%s\"}}", status_escaped) + 1;
+    at += (size_t)snprintf(store + at, size - at, "},\"statusLine\":{\"type\":\"command\",\"command\":\"%s\"}", status_escaped);
+    // A commander reads its fleet.md and writes its orders without asking
+    char own[2 * KC_PATH_MAX];
+    KC_JsonEscape(status, own, sizeof(own));
+    if (session->commander && at < size)
+        at += (size_t)snprintf(store + at, size - at, ",\"permissions\":{\"additionalDirectories\":[\"%s\"],\"allow\":[\"Edit(/%s/orders/**)\"]}", own, own);
+    if (at + 2 >= size) return 0;
+    at += (size_t)snprintf(store + at, size - at, "}") + 1;
     char *settings = store;
     char *name = store + at;
     at += (size_t)snprintf(name, size - at, "%s", session->name) + 1;
     char *id = store + at;
     at += (size_t)snprintf(id, size - at, "%s", session->id) + 1;
     if (at >= size) return 0;
+    char *system = (char *)KC_SESSION_SYSTEM;
+    if (session->commander) {
+        char orders[KC_PATH_MAX + 16];
+        snprintf(orders, sizeof(orders), "%s/orders", status);
+        mkdir(orders, 0700);
+        system = store + at;
+        at += KC_CommanderSystem(status, system, size - at) + 1;
+        if (at >= size) return 0;
+    }
     char *claude = store + at;
     KC_ClaudePath(claude, size - at);
     int count = 0;
@@ -1042,7 +1116,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     argv[count++] = resume ? "--resume" : "--session-id";
     argv[count++] = id;
     argv[count++] = "--append-system-prompt";
-    argv[count++] = (char *)KC_SESSION_SYSTEM;
+    argv[count++] = system;
     if (!resume && session->prompt[0] != '\0') {
         argv[count++] = "--";
         argv[count++] = (char *)session->prompt;
@@ -1166,6 +1240,127 @@ EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double no
 // < OUTBOX
 // < EVENTS
 
+// > COMMANDER
+// The directory of a session: events/, status.json, and a commander's files
+static bool KC_SessionOwnPath(const KC_Session *session, const char *file, char *out, size_t size)
+{
+    char name[96];
+    snprintf(name, sizeof(name), "sessions/%s/%s", session->id, file);
+    return KC_ConfigPath(name, out, size);
+}
+
+// A cell of fleet.md: one line, without the table's bars, cut to whole characters
+static void KC_FleetCell(const char *text, char *out, size_t size)
+{
+    size_t at = 0;
+    for (const char *p = text; *p != '\0' && at + 1 < size; p++) out[at++] = *p == '|' || *p == '\n' || *p == '\r' ? ' ' : *p;
+    if (at + 1 == size) while (at > 0 && ((unsigned char)out[at - 1] & 0xC0) == 0x80) at--;
+    if (at > 0 && (unsigned char)out[at - 1] >= 0xC0) at--;
+    out[at] = '\0';
+}
+
+bool KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int count)
+{
+    char path[KC_PATH_MAX];
+    if (!KC_SessionOwnPath(commander, "fleet.md", path, sizeof(path))) return false;
+    KC_Text out = { 0 };
+    KC_TextAdd(&out, "# The fleet, as Kairos Commander knows it\n\n"
+        "| id | name | state | hangar | context | uncommitted | branch | directory | task |\n|---|---|---|---|---|---|---|---|---|\n");
+    for (int i = 0; i < count; i++) {
+        const KC_Session *ship = &list[i];
+        char name[48], task[160], context[16] = "?", changes[64] = "?";
+        KC_FleetCell(ship->name, name, sizeof(name));
+        KC_FleetCell(ship->prompt, task, sizeof(task));
+        if (ship->ctx_known) snprintf(context, sizeof(context), "%d%%", (int)ship->ctx_percent);
+        if (ship->git_ok) snprintf(changes, sizeof(changes), "%d files +%d -%d", ship->files, ship->added, ship->deleted);
+        KC_TextAdd(&out, "| %.8s | %s%s | %s%s | %s | %s | %s | %s | %s | %s |\n", ship->id, name,
+            strcmp(ship->id, commander->id) == 0 ? " (you)" : ship->commander ? " (commander)" : "",
+            KC_ShipStateName(ship->state), ship->message_count == 0 ? ", no conversation yet" : "",
+            ship->hangar ? "yes" : "no", context, changes, ship->branch, ship->dir, task);
+    }
+    KC_TextAdd(&out, "\n## Orders\n\n%s", commander->orders_done[0] ? commander->orders_done : "None yet\n");
+    if (out.text == NULL) return false;
+    uint64_t hash = KC_Hash(out.text, out.length);
+    bool ok = hash == commander->fleet_hash || KC_WriteFileAtomic(path, out.text);
+    if (ok) commander->fleet_hash = hash;
+    free(out.text);
+    return ok;
+}
+
+bool KC_SessionNextOrder(const KC_Session *commander, char *out, size_t size)
+{
+    char directory[KC_PATH_MAX], path[KC_PATH_MAX + 300], first[256] = "";
+    if (!KC_SessionOwnPath(commander, "orders", directory, sizeof(directory))) return false;
+    DIR *dir = opendir(directory);
+    if (dir == NULL) return false;
+    struct stat info;
+    struct timespec oldest = { 0 };
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name);
+        if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size == 0) continue;
+        if (first[0] != '\0' && (info.st_mtim.tv_sec > oldest.tv_sec
+            || (info.st_mtim.tv_sec == oldest.tv_sec && info.st_mtim.tv_nsec >= oldest.tv_nsec))) continue;
+        oldest = info.st_mtim;
+        snprintf(first, sizeof(first), "%s", entry->d_name);
+    }
+    closedir(dir);
+    if (first[0] == '\0') return false;
+    snprintf(path, sizeof(path), "%s/%s", directory, first);
+    FILE *file = fopen(path, "r");
+    if (file == NULL) return false;
+    size_t got = fread(out, 1, size - 1, file);
+    fclose(file);
+    out[got] = '\0';
+    // Without its last line's end it may be half written: a second later it is whole
+    if (got == 0 || (out[got - 1] != '\n' && time(NULL) - oldest.tv_sec < 2)) return false;
+    return unlink(path) == 0;
+}
+
+void KC_SessionOrderDone(KC_Session *commander, const char *format, ...)
+{
+    char line[160];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    // The oldest lines make room
+    while (strlen(commander->orders_done) + strlen(line) + 4 > sizeof(commander->orders_done)) {
+        char *next = strchr(commander->orders_done, '\n');
+        if (next == NULL) { commander->orders_done[0] = '\0'; break; }
+        memmove(commander->orders_done, next + 1, strlen(next + 1) + 1);
+    }
+    size_t length = strlen(commander->orders_done);
+    snprintf(commander->orders_done + length, sizeof(commander->orders_done) - length, "- %s\n", line);
+    commander->next_fleet = 0;
+}
+
+int KC_SessionFind(const KC_Session *list, int count, const char *target)
+{
+    int found = -1;
+    size_t length = strlen(target);
+    if (length == 0) return -1;
+    for (int i = 0; i < count; i++) {
+        bool match = strcasecmp(list[i].name, target) == 0 || (length >= 4 && strncasecmp(list[i].id, target, length) == 0);
+        if (match && found >= 0) return -1;
+        if (match) found = i;
+    }
+    return found;
+}
+
+bool KC_SessionCalledCommander(const KC_Session *session)
+{
+    static const char *words[] = { "commander", "comandante", "commandante" };
+    const char *line = session->prompt + strspn(session->prompt, " \n");
+    size_t length = strcspn(line, "\n");
+    while (length > 0 && strchr(" .,:!", line[length - 1]) != NULL) length--;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        if (strcasecmp(session->name, words[i]) == 0 || (length == strlen(words[i]) && strncasecmp(line, words[i], length) == 0)) return true;
+    return false;
+}
+// < COMMANDER
+
 // > STORAGE
 // sessions.ini: a [session N] section per session. Line breaks in the
 // messages are kept as "\n".
@@ -1237,6 +1432,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
+    else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
     else if (strcmp(key, "task") == 0 && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -1277,6 +1473,7 @@ bool KC_SessionsLoad(KC_Session *list, int *count)
     *count = 0;
     for (int i = 0; i < reading.count; i++) {
         if (list[i].id[0] == '\0' || list[i].dir[0] == '\0') continue;
+        list[i].commander |= KC_SessionCalledCommander(&list[i]);
         if (*count != i) list[*count] = list[i];
         (*count)++;
     }
@@ -1292,9 +1489,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\ncommander = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull, session->hangar);
+            session->worktree, session->started, session->hull, session->hangar, session->commander);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];

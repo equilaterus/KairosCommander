@@ -291,6 +291,7 @@ static void KC_LauncherOpen(const char *path)
 
 void KC_LauncherContents(GUI_Window *window)
 {
+    KC_WindowSurface(window);
     window->title = KC_LauncherProject ? "Change project" : "Choose a project for a new ship";
     if (APP.browse_dir[0] == '\0') snprintf(APP.browse_dir, sizeof(APP.browse_dir), "%s", APP.launch_dir);
 

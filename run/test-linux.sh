@@ -6,6 +6,11 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
 
+# SteamOS has no compiler: the one of VSCodium's Flatpak, as run/build-linux.sh
+if ! command -v cc >/dev/null 2>&1 && command -v flatpak >/dev/null 2>&1 \
+    && flatpak info com.vscodium.codium >/dev/null 2>&1; then
+    exec flatpak run --command=sh --cwd="$ROOT_DIR" --env=TEST_VISIBLE="${TEST_VISIBLE:-}" com.vscodium.codium run/test-linux.sh
+fi
 sh run/build-libs.sh
 mkdir -p bin/tests-linux
 
@@ -16,10 +21,14 @@ INCLUDES="-Isrc -Ilib/libvterm/include"
 # functions are wrapped at link time, as in ImKairos's tests. Its clock too
 # (GetTime advances 1/60 s a frame, SetTargetFPS does nothing): frames do not
 # wait for 60 FPS.
-# A raylib of this checkout (bin/raylib), where the system has none
-if ! pkg-config --exists raylib 2>/dev/null && [ -f bin/raylib/lib/pkgconfig/raylib.pc ]; then
-    export PKG_CONFIG_PATH="$ROOT_DIR/bin/raylib/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-fi
+# A raylib of this checkout (bin/raylib), or of the one this worktree comes
+# from, where the system has none
+MAIN_DIR=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$ROOT_DIR/.git")")
+for dir in "$ROOT_DIR" "$MAIN_DIR"; do
+    if ! pkg-config --exists raylib 2>/dev/null && [ -f "$dir/bin/raylib/lib/pkgconfig/raylib.pc" ]; then
+        export PKG_CONFIG_PATH="$dir/bin/raylib/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    fi
+done
 if ! pkg-config --exists raylib 2>/dev/null; then
     echo "raylib is required for the GUI test." >&2
     exit 1
@@ -52,16 +61,24 @@ for test in project terminal session; do
 done
 wait "$gui_pid"
 
-# Headless in gamescope when there is one (no window, the real keyboard and
-# mouse are not taken); it does not return the exit code, so a file does
-if [ -z "${TEST_VISIBLE:-}" ] && command -v gamescope >/dev/null 2>&1; then
+# Never a window on the desktop, it would take the focus: headless in gamescope
+# (the host's, from a Flatpak) or in Xvfb; TEST_VISIBLE=1 shows it.
+# gamescope does not return the exit code, so a file does
+HOST=""
+[ -n "${FLATPAK_ID:-}" ] && HOST="flatpak-spawn --host --directory=$ROOT_DIR"
+if [ -n "${TEST_VISIBLE:-}" ]; then
+    bin/tests-linux/test-gui
+elif $HOST sh -c "command -v gamescope" >/dev/null 2>&1; then
     STATUS=bin/tests-linux/test-gui.status
     rm -f "$STATUS"
-    gamescope --backend headless -W 1280 -H 800 -- sh -c \
+    $HOST gamescope --backend headless -W 1280 -H 800 -- sh -c \
         'bin/tests-linux/test-gui > bin/tests-linux/test-gui.out; echo $? > bin/tests-linux/test-gui.status' \
         2> bin/tests-linux/test-gui.log || true
     grep -E "FAIL|passed" bin/tests-linux/test-gui.out || true
     [ "$(cat "$STATUS" 2>/dev/null)" = "0" ] || { cat bin/tests-linux/test-gui.out; exit 1; }
+elif command -v xvfb-run >/dev/null 2>&1; then
+    xvfb-run -a -s "-screen 0 1280x800x24" bin/tests-linux/test-gui
 else
-    bin/tests-linux/test-gui
+    echo "The GUI test needs gamescope or xvfb-run to run without a window (TEST_VISIBLE=1 shows it)." >&2
+    exit 1
 fi

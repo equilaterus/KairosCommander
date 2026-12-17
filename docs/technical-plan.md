@@ -29,7 +29,8 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
   copies and the text zoom (`doc->zoom`, Text +/-). Tree-sitter is not needed
   for six languages: it would add a library and a generated grammar per
   language.
-- **Look**: ShareTech for the chrome; Gray windows and bars, the editor and
+- **Look**: ShareTech for the chrome; dark title bars with white text; Gray
+  windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
   ImKairos's Voronoi wallpaper (its smoke demo's, at half size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
@@ -46,7 +47,9 @@ libvterm 0.3.3: cursor addressing, alternate screen, 256 and true colors,
 scrollback with reflow, mouse modes, bracketed paste. Reads and writes never
 block: output is read with a per-frame budget, input waits in an outbox until the
 PTY takes it. Stop sends SIGTERM to the process group, then SIGKILL after two
-seconds, so children (a game started by `make run`) go too. libvterm is vendored
+seconds, so children (a game started by `make run`) go too. The 16 ANSI colors
+are the file editor's syntax colors, and so is the Monokai text of Claude Code's
+diffs (exact true colors, replaced as cells are read). libvterm is vendored
 because its development package is not installed by default; it is about 6,000
 lines of C99 and builds in a second.
 
@@ -124,9 +127,9 @@ Code and commands keep running while another project, or none, is open; the
 Terminal window lists the open project's. Entering a cockpit opens the ship's
 worktree as the project.
 
-`_ui_space.h` draws the two views into a logical canvas (640x450 or more, the
-window divided by a whole factor), shown with nearest-neighbor scaling; the
-ImKairos windows are drawn over it at the screen's resolution. Ships' positions
+`_ui_space.h` draws each view into its window's logical canvas (the window
+divided by a whole factor), shown with nearest-neighbor scaling; behind the
+ImKairos windows there is only the Voronoi wallpaper. Ships' positions
 (`KC_ShipView`) only follow the sessions' state: distance from done / total tasks,
 a holding loop when a session waits for the user, a slow breathing of the orbit
 when it works without a task list. The art and its pipeline are in

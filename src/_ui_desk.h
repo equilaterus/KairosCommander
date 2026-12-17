@@ -10,6 +10,7 @@
 // already there swaps), Shift moves without docking; dragging the edge
 // between two slots resizes them. The workspace keeps each window's slot,
 // its floating shape and the slots' sizes.
+#include <dlfcn.h>
 #include "_ui_space.h"
 
 // > INDEX
@@ -54,6 +55,17 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
         colors->bg_color_2      = dark_text[i].control;
         colors->bg_color_3      = dark_text[i].focus;
     }
+    // The same windows with a dark title bar, darker in front, its text white
+    GUI_ThemeColors *light  = &theme->colors[KC_LOOK_TITLE_LIGHT], *dark = &theme->colors[KC_LOOK_TITLE_DARK];
+    *light                  = theme->colors[EGUI_ThemeColor_Gray];
+    light->bg_color_2       = (Color){ 84, 108, 108, 255 };   // The controls' teal, darker
+    light->bg_color_3       = (Color){ 66, 86, 86, 255 };
+    *dark                   = theme->colors[EGUI_ThemeColor_Abstractica];
+    light->tx_color_0       = dark->tx_color_0 = WHITE;
+    GUI_ThemeColors *gold   = &theme->colors[KC_LOOK_TITLE_GOLD];
+    *gold                   = *light;
+    gold->bg_color_2        = (Color){ 138, 96, 22, 255 };
+    gold->bg_color_3        = (Color){ 120, 80, 10, 255 };
 }
 
 // ShareTech for the chrome, Gray windows and bars, the editor and the
@@ -101,6 +113,133 @@ void KC_DeskToggleDeckMode(void)
     KC_SettingsSave(&APP.settings);
     KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard" : "Steam Deck mode off");
 }
+
+// > FULLSCREEN
+#define KC_FOCUS_KEY_S      0.5     // Alt or Super this recently: the user changed the window
+#define KC_FOCUS_WAIT_S     0.3     // Between requests of the focus
+#define KC_FOCUS_TRIES      3
+
+static struct {
+    Rectangle   shape;              // The window before it
+    bool        maximized;
+    double      switch_time;        // Last time Alt or Super was down
+    double      ask_time;
+    int         asked;              // Requests since the focus was lost
+    bool        left;               // Lost by the user's hand: not taken back
+    bool        was_focused;
+    bool        started;            // The first time the window is not as the settings say yet
+} KC_FULL;
+
+// The window as it is out of fullscreen
+void KC_DeskWindowShape(Rectangle *shape, bool *maximized)
+{
+    if (IsWindowFullscreen()) {
+        *shape      = KC_FULL.shape;
+        *maximized  = KC_FULL.maximized;
+        return;
+    }
+    Vector2 position    = GetWindowPosition();
+    *shape      = (Rectangle){ position.x, position.y, (float)GetScreenWidth(), (float)GetScreenHeight() };
+    *maximized  = IsWindowMaximized();
+}
+
+void KC_DeskToggleFullscreen(void)
+{
+    APP.settings.fullscreen = !APP.settings.fullscreen;
+    KC_SettingsSave(&APP.settings);
+    if (APP.settings.fullscreen) KC_AppStatus(false, "Fullscreen: F11 leaves it");
+}
+
+void KC_DeskToggleKeepFocus(void)
+{
+    APP.settings.keep_focus = !APP.settings.keep_focus;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.keep_focus ? "Fullscreen keeps the focus when a window opens; Alt+Tab goes to it" : "Fullscreen lets new windows take the focus");
+}
+
+// Between frames: the window as the settings say. The window manager's real
+// fullscreen, over panels and title bars (raylib's borderless one is a normal
+// window without a frame), at the monitor's own resolution
+void KC_DeskFullscreen(void)
+{
+    bool started    = KC_FULL.started;
+    KC_FULL.started = true;
+    if (APP.settings.fullscreen == IsWindowFullscreen()) return;
+    if (APP.settings.fullscreen) {
+        KC_DeskWindowShape(&KC_FULL.shape, &KC_FULL.maximized);
+        int monitor = GetCurrentMonitor();
+        if (KC_FULL.maximized) RestoreWindow();
+        if (!started) KC_FULL.maximized = APP.settings.maximized;
+        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
+        ToggleFullscreen();
+        APP.settings.fullscreen = IsWindowFullscreen();     // No monitor: stays a window
+    } else {
+        ToggleFullscreen();
+        SetWindowSize((int)KC_FULL.shape.width, (int)KC_FULL.shape.height);
+        SetWindowPosition((int)KC_FULL.shape.x, (int)KC_FULL.shape.y);
+        if (KC_FULL.maximized) MaximizeWindow();
+    }
+}
+
+// raylib's GLFW, not in raylib.h; weak: a raylib that hides them still links
+extern void *glfwGetX11Display(void) __attribute__((weak));
+extern unsigned long glfwGetX11Window(void *window) __attribute__((weak));
+
+// SetWindowFocused asks as a program, and KWin refuses it to one without the
+// focus. This asks as a taskbar does (_NET_ACTIVE_WINDOW, source 2), which is
+// obeyed. libX11 is the one GLFW has loaded
+static void KC_DeskTakeFocus(void)
+{
+    typedef struct { int type; unsigned long serial; int send_event; void *display; unsigned long window, message; int format; long data[5]; } Message;
+    union { Message message; long pad[24]; } event = { 0 };     // An XEvent
+    unsigned long (*root_window)(void *);
+    unsigned long (*intern_atom)(void *, const char *, int);
+    int (*send_event)(void *, unsigned long, int, long, void *);
+    int (*flush)(void *);
+    void *display = glfwGetX11Display != NULL && glfwGetX11Window != NULL ? glfwGetX11Display() : NULL;
+    void *library = display != NULL ? dlopen("libX11.so.6", RTLD_LAZY) : NULL;
+    if (library == NULL) { SetWindowFocused(); return; }
+    // C99 has no cast from dlsym's pointer to a function
+    *(void **)&root_window  = dlsym(library, "XDefaultRootWindow");
+    *(void **)&intern_atom  = dlsym(library, "XInternAtom");
+    *(void **)&send_event   = dlsym(library, "XSendEvent");
+    *(void **)&flush        = dlsym(library, "XFlush");
+    if (root_window != NULL && intern_atom != NULL && send_event != NULL && flush != NULL) {
+        event.message.type      = 33;       // ClientMessage
+        event.message.window    = glfwGetX11Window(GetWindowHandle());
+        event.message.message   = intern_atom(display, "_NET_ACTIVE_WINDOW", 0);
+        event.message.format    = 32;
+        event.message.data[0]   = 2;        // From a taskbar
+        send_event(display, root_window(display), 0, (1L << 19) | (1L << 20), &event);    // Substructure notify and redirect
+        flush(display);
+    }
+    dlclose(library);
+}
+
+// In fullscreen, a window that opens by itself does not keep the focus. After
+// Alt or Super (Alt+Tab) it was the user: nothing is taken back
+static void KC_DeskKeepFocus(void)
+{
+    double now = GetTime();
+    if (IsWindowFocused()) {
+        if (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) KC_FULL.switch_time = now;
+        if (KC_FULL.asked > 0) KC_AppStatus(false, "Another window opened: Alt+Tab goes to it");
+        KC_FULL.asked       = 0;
+        KC_FULL.was_focused = true;
+        return;
+    }
+    if (KC_FULL.was_focused) {
+        KC_FULL.was_focused = false;
+        KC_FULL.ask_time    = 0;
+        KC_FULL.left        = KC_FULL.switch_time > 0 && now - KC_FULL.switch_time < KC_FOCUS_KEY_S;
+    }
+    if (!APP.settings.keep_focus || !IsWindowFullscreen() || IsWindowMinimized() || KC_FULL.left) return;
+    if (KC_FULL.asked >= KC_FOCUS_TRIES || now - KC_FULL.ask_time < KC_FOCUS_WAIT_S) return;
+    KC_FULL.asked++;
+    KC_FULL.ask_time = now;
+    KC_DeskTakeFocus();
+}
+// < FULLSCREEN
 
 // Under the menu bar
 Rectangle KC_DeskLimits(void)
@@ -154,7 +293,8 @@ static void KC_MenuFile(void)
     Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
     if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, "Build and restart"))      KC_AppRestart();
+    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+                                                        KC_AppRestart();
     if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
@@ -173,15 +313,15 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(7, KC_MENU_W);
-    bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-    if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     ToggleBorderlessWindowed();
-    if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
-    if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
-    if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
-    bool sizing = KC_MenuTextSize(menu, 4);
-    if (KC_MenuItem(menu, 5, "Dock the desk again"))                                            KC_DeskDockAll();
-    if (KC_MenuItem(menu, 6, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    Rectangle menu = KC_MenuBegin(8, KC_MENU_W);
+    if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
+    if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
+    if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
+    if (KC_MenuItem(menu, 3, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
+    if (KC_MenuItem(menu, 4, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
+    bool sizing = KC_MenuTextSize(menu, 5);
+    if (KC_MenuItem(menu, 6, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
     GUI_EndOverlay(menu, !sizing);
 }
 
@@ -196,7 +336,7 @@ void KC_DeskShowProject(const char *path)
 static void KC_DeskMenuBar(void)
 {
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
-    GUI_Text(GUI_MakeBoxColor(bar, KC_LOOK_MENU), "");
+    DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);     // GUI_Text has no background
     GUI_GridReset(bar);
     GUI_GridForXY(96, KC_MENU_H, 0);
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
@@ -208,11 +348,85 @@ static void KC_DeskMenuBar(void)
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
+    } else if (APP.version[0] != '\0') {
+        // Never forgotten which version it is
+        Rectangle version = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
+            TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
 }
 // < MENU
 
 // > RESTART
+// A ship's version of the IDE tried without merging it to dev: what it will do
+// and its button; then, for any restart, what stopped the sync and the button
+// that sends it to a new ship
+static Rectangle KC_RESTART_GO, KC_RESTART_SEND;    // Where its buttons were drawn
+
+static void KC_RestartLine(EGUI_ThemeColor color, const char *text)
+{
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), color), text);
+}
+
+static void KC_RestartContents(GUI_Window *window)
+{
+    (void)window;
+    EGUI_ThemeColor plain = KC_LOOK_WINDOWS, red = KC_TextTheme(KC_LOOK_WINDOWS, EGUI_ThemeColor_Red);
+    bool stopped    = APP.restart_step == EKC_Restart_Conflicts || APP.restart_step == EKC_Restart_Blocked;
+    bool of_ship    = APP.restart_ship >= 0 && APP.restart_ship < APP.session_count;
+    KC_RESTART_GO   = KC_RESTART_SEND = (Rectangle){ 0 };
+    if (stopped) {
+        bool conflicts = APP.restart_step == EKC_Restart_Conflicts;
+        KC_RestartLine(red, TextFormat(conflicts ? "%s and %s have conflicts in:" : "git does not merge %s into %s:", APP.restart_ref, APP.restart_branch));
+        const char *line = APP.restart_detail;
+        for (int i = 0; i < 8 && *line != '\0'; i++) {
+            int length = (int)strcspn(line, "\n");
+            KC_RestartLine(plain, TextFormat("    %.*s", length < 200 ? length : 200, line));
+            line += (int)strcspn(line, "\n");
+            if (*line == '\n') line++;
+        }
+        if (*line != '\0') KC_RestartLine(plain, "    ...");
+        KC_RestartLine(plain, "Nothing was merged and the IDE did not restart. A new ship can solve it in its own worktree.");
+    } else if (of_ship) {
+        const KC_Session *session = &APP.sessions[APP.restart_ship];
+        KC_RestartLine(plain, TextFormat("Tries the version of %s (%s) without merging it to %s.", session->name, session->branch, APP.restart_base));
+        KC_RestartLine(plain, TextFormat("1. Sync: fetches, and merges %s into the ship's branch. %s does not change, nothing is pushed.", APP.restart_base, APP.restart_base));
+        KC_RestartLine(plain, "2. Builds its worktree, with its uncommitted changes.");
+        KC_RestartLine(plain, "3. Restarts the IDE with it. The ships resume; what they were doing is cut.");
+        KC_RestartLine(plain, "To go back: File > Build and restart.");
+        if (APP.restart_step == EKC_Restart_Failed) KC_RestartLine(red, TextFormat("%.300s", APP.restart_detail));
+    }
+    if (APP.rebuild.running) KC_RestartLine(plain, APP.restart_step == EKC_Restart_Sync ? "Syncing..." : "Building...");
+    GUI_GridForCols(4, KC_ROW_H);
+    if (stopped) {
+        KC_RESTART_SEND = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_SEND, EGUI_ThemeColor_Green), "Send to a new ship", NULL) && KC_AppRestartSend()) {
+            GUI_MinimizeWindow(KC_RESTART_ID);
+            KC_SpaceOpenCockpit(APP.session_count - 1);
+        }
+    } else if (of_ship && !APP.rebuild.running) {
+        KC_RESTART_GO = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_GO, EGUI_ThemeColor_Green), "Sync, build and restart", NULL)) KC_AppRestartShip(APP.restart_ship);
+    }
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Close", NULL)) GUI_MinimizeWindow(KC_RESTART_ID);
+}
+
+void KC_DeskOpenRestart(void)
+{
+    if (GUI_GetWindow(KC_RESTART_ID) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_RESTART_ID, KC_RestartContents);
+        opt.title           = "Restart";
+        opt.colors          = KC_LOOK_WINDOWS;
+        opt.focused_face    = true;
+        float width = fminf(820, GetScreenWidth() - 40.0f), height = fminf(400, GetScreenHeight() - 80.0f);
+        opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_RESTART_ID);
+    GUI_RaiseWindow(KC_RESTART_ID);
+}
+
 static void KC_DeskAwakeShip(int index, char *out, size_t size)
 {
     const KC_Session *session = &APP.sessions[index];
@@ -256,7 +470,7 @@ void KC_DeskOpenWindow(EKC_Win win)
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
+    opt.colors          = win == EKC_Win_Explorer ? KC_LOOK_WINDOWS : KC_LOOK_TITLE_DARK;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     // The project is part of the desk: no title bar, it is not closed nor moved
     if (win == EKC_Win_Explorer) opt.no_title = opt.no_close = opt.no_menu = opt.no_move = opt.no_resize = true;
@@ -271,7 +485,7 @@ void KC_DeskOpenLauncher(bool show)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_LAUNCHER_ID, KC_LauncherContents);
         opt.title           = "Choose a project";
-        opt.colors          = KC_LOOK_WINDOWS;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = true;
         float width = fminf(860, (float)GetScreenWidth() - 40), height = fminf(620, (float)GetScreenHeight() - 120);
         opt.shape           = (Rectangle){ ((float)GetScreenWidth() - width) / 2, 70, width, height };
@@ -433,17 +647,26 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
+// ImKairos's Voronoi behind every window, tinted as in its smoke demo. The
+// texture is half the size of the largest monitor
+static void KC_DeskWallpaper(void)
+{
+    if (!IsTextureValid(APP.wallpaper)) return;
+    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2, GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
+}
+
 // One frame of the IDE: shortcuts, the view into its pixel canvas, the
 // windows into the GUI buffer, then both on screen with the splash and the
 // cursor. Without `update` the last frames are shown again.
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
+        KC_DeskFullscreen();
+        KC_DeskKeepFocus();
         KC_KeyboardBegin();
         KC_NewShipVoicePoll();
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
-        KC_SpaceBegin();
         KC_SpaceDraw();
         BeginTextureMode(state->buffer);
             ClearBackground(BLANK);
@@ -461,7 +684,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
     }
     BeginDrawing();
         ClearBackground(BLACK);
-        KC_SpacePresent();
+        KC_DeskWallpaper();
         DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);
         KC_KeyboardPresent(APP.settings.keyboard_opacity);
         KC_DeskSplash(GetTime() - APP.started);
@@ -481,6 +704,7 @@ void KC_DeskShortcuts(void)
     else if (IsKeyPressed(KEY_F5))      KC_AppRunCommand(EKC_Cmd_Run);
     if (IsKeyPressed(KEY_F6))           KC_AppRunCommand(EKC_Cmd_Test);
     if (IsKeyPressed(KEY_F7))           KC_AppRunCommand(EKC_Cmd_Build);
+    if (IsKeyPressed(KEY_F11))          KC_DeskToggleFullscreen();
     if (ctrl && IsKeyPressed(KEY_GRAVE)) {
         if (in_terminal) APP.editor_focus_request = true;
         else { APP.term_focus_request = true; KC_AppShowWindow(EKC_Win_Terminal); }

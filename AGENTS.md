@@ -17,7 +17,7 @@
 - `_keyboard.h` and `_keyboard_input.h` (the on-screen keyboard) will move to
   ImKairos: only raylib and the GUI in them, nothing of the IDE.
 - Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`,
-  `_session.h`) have
+  `_session.h`, `_sync.h`) have
   tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
@@ -30,7 +30,11 @@
   tests replace goes in the `--wrap` list of `run/test-linux.sh`. The builds
   run in parallel; do not add steps that serialize them.
 - `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
-  screenshots and workflow checks: `gamescope --backend headless -- ...`.
+  screenshots and workflow checks. It starts itself in a headless gamescope.
+- Tests and scripted runs never open a window on the desktop: it takes the
+  user's focus. `TEST_VISIBLE=1` and `KC_VISIBLE=1` show it, only when the user
+  asks. What needs a real window manager (fullscreen, focus) is checked in
+  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`.
 - Tests and scripted runs never make sound: the music does not start under
   `KC_SCRIPT` or `KC_SILENT`, and the tests do not open the audio device.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.
@@ -45,6 +49,11 @@
   nearest-neighbor scaling; the art comes from `run/build-art.sh` (`docs/art.md`),
   text and data on it are drawn by the program. A session's worktree is never
   removed by the IDE.
+- A commander's protocol is `assets/commander.md`, read when its Claude Code
+  starts (`KC_CommanderSystem`). What a commander learns that serves every user
+  goes there, not in code nor in a memory of one machine; nothing in it of this
+  project or of one user. A new order goes in `KC_AppPollCommander`, that file and
+  the tests. Keep in it the texts of the Orbit's buttons (`KC_COMMANDER_*`).
 - Unsaved text must survive anything: keep the `unsaved/` copies working.
 - Configuration is human-readable INI outside the project. A project never needs
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.

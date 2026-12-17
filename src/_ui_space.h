@@ -1,8 +1,8 @@
 #pragma once
 // > MODULE: UI SPACE
-// Kairos Commander drawn as a 1993 PC space simulator. Space is always the
-// background, everything else is an ImKairos window over it, on the desk's
-// columns (_ui_desk.h): two cockpits, the orbit over the project.
+// Kairos Commander drawn as a 1993 PC space simulator: ImKairos windows
+// over its Voronoi wallpaper, on the desk's columns (_ui_desk.h): two
+// cockpits, the orbit over the project.
 //
 //   Orbit     a window: space, the Earth and a ship per session, pixel
 //             art at about 640x480 scaled by a whole factor with
@@ -10,7 +10,8 @@
 //             bottom, and moves right toward the Earth as its context window
 //             fills (Claude Code's status line); unknown, it waits at the
 //             start, never a made-up percentage. A ship that waits for the
-//             user bobs in its lane. A click on a ship opens its cockpit.
+//             user bobs in its lane. A commander flies first, twice as
+//             big and outlined in gold. A click on a ship opens its cockpit.
 //   Cockpit   an ImKairos window per ship: the cockpit art (its windshield
 //             showing the Earth where the ship is) scaled to the window, and
 //             over its monitors ImKairos controls laid out with the grid: the
@@ -33,18 +34,17 @@
 
 #define KC_LOOK_WINDOWS     EGUI_ThemeColor_Gray
 #define KC_LOOK_NAV         EGUI_ThemeColor_Gray
-#define KC_LOOK_TERM        EGUI_ThemeColor_Abstractica
-#define KC_LOOK_EDITOR      EGUI_ThemeColor_Abstractica
+#define KC_LOOK_EDITOR      EGUI_ThemeColor_Abstractica  // Editor, terminal, diff, image
 
 #define KC_SPACE_W          640     // Logical resolution of the art
 #define KC_SPACE_H          480
-#define KC_SPACE_MIN_H      450     // A shorter canvas crops the top of the art
 #define KC_SPACE_DIR        "assets/space"
 #define KC_MUSIC_DIR        "assets/music"
 #define KC_MUSIC_DEFAULT    BROKY_AI_ROOT "/mus/DriftOverD.mp3"
 #define KC_SHIP_CELL        48
 #define KC_BUTTON_W         64
 #define KC_BUTTON_H         28
+#define KC_SOCKETS          8       // For buttons in the cockpit's art
 #define KC_LIGHT_CELL       12
 #define KC_MAX_LIGHTS       16
 #define KC_SCREEN_MIN_COLS  48              // Claude Code's screen by itself from this width
@@ -72,6 +72,7 @@ static KC_ScreenColors KC_SCREEN = { 0 };
 #define KC_CRT_GREEN        (KC_SCREEN.green)
 #define KC_CRT_RED          (KC_SCREEN.red)
 #define KC_CRT_WHITE        (KC_SCREEN.white)
+#define KC_GOLD             (Color){ 255, 204,  72, 255 }       // A commander's
 #define KC_HULL_COLOR       (Color){  24,  26,  28, 255 }
 
 #define KC_SHIP_WIN_ID(i)   (20 + (i))      // ImKairos window of ship i's cockpit
@@ -85,7 +86,8 @@ typedef enum {
     EKC_Button_Code,
     EKC_Button_Diff,
     EKC_Button_Terminal,
-    EKC_Button_Back,
+    EKC_Button_Hangar,      // To the hangar; launched again when it is there
+    EKC_Button_Restart,     // Only on a ship of Kairos Commander itself
     EKC_Button_Count
 } EKC_Button;
 
@@ -94,7 +96,7 @@ typedef struct {
     RenderTexture2D scene;
     char            input[1024];        // The instruction field
     float           scroll;             // Conversation lines scrolled back
-    Rectangle       buttons[8];         // Where its buttons were drawn
+    Rectangle       buttons[EKC_Button_Count];         // Where its buttons were drawn
     Rectangle       input_rect;         // Where its instruction field was drawn
     bool            art;                // Drawn with its art, or compact
     int             mode;               // 0 auto, 1 art, 2 compact (settings' cockpit_art at first)
@@ -102,6 +104,7 @@ typedef struct {
     int             screen;             // 0 auto, 1 the conversation, 2 Claude Code's screen
     bool            embedded;           // Claude Code's screen was drawn in it
     bool            screen_focus;       // Give it the keyboard
+    bool            talk;               // The keyboard to Claude Code's screen, or to the field without it
     Rectangle       screen_rect;        // Where it was drawn
     Rectangle       screen_button;      // Where the button that changes it was drawn
 } KC_Cockpit;
@@ -120,6 +123,7 @@ typedef struct {
 
 typedef struct {
     bool            loaded;
+    Texture2D       ships_shape;    // ships.png in white: a commander's outline
     Texture2D       space, earth, ships, thrust, cockpit, monitor_main, monitor_small, buttons, lights;
     Rectangle       earth_cells[4];
     int             earth_diameter[4];
@@ -127,14 +131,10 @@ typedef struct {
     // Layout of cockpit.png
     Rectangle       windshield, main_screen, screens[3];
     int             screen_count;
-    Vector2         button_at[EKC_Button_Count];
+    Vector2         button_at[KC_SOCKETS];
     Vector2         light_at[KC_MAX_LIGHTS];
     int             light_count;
     Vector2         monitor_main_at, monitor_small_at[3];
-    // The background canvas, behind every window: only space
-    RenderTexture2D canvas;
-    int             scale, canvas_w, canvas_h;
-    Vector2         offset;         // Of the canvas on the screen
     // The orbit window's canvas (KC_ORBIT_ID)
     RenderTexture2D orbit;
     int             orbit_scale;
@@ -144,7 +144,12 @@ typedef struct {
     int             orbit_tab;      // 0 the lanes of the active ships, 1 the hangar (a list)
     int             lane_of[KC_MAX_SESSIONS];   // Lane of each ship in the orbit, -1 not there
     int             lane_count;
-    // Logical size of the canvas being drawn (the background or the orbit)
+    int             lane_at[KC_MAX_SESSIONS];   // Where the lane of each ship starts, in lanes: a commander's is two
+    int             lane_units;
+    bool            talk_request;               // A commander's button: next frame, as open_request
+    const char      *talk_text;                 // What it asks, NULL to talk
+    Rectangle       commander_rect, status_rect, clean_rect;    // Where they were drawn
+    // Logical size of the canvas being drawn (the orbit)
     int             width, height;
     Vector2         mouse;          // In the orbit's logical pixels
     bool            mouse_free;     // Over the orbit, not under another window
@@ -168,6 +173,7 @@ typedef struct {
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
     char            new_prompt[2048];
+    bool            new_opened;     // Just now: the Enter that chose its project is not for it
     KC_Voice        voice;          // Dictation into its prompt
     Rectangle       talk_rect;      // Where its Talk button was drawn
 } KC_Space;
@@ -179,10 +185,7 @@ void    KC_DeskOpenWindow(EKC_Win win);         // _ui_desk.h
 void    KC_DeskOpenLauncher(bool show);
 void    KC_SpaceLoad(void);
 void    KC_SpaceUnload(void);
-// Logical canvas for the window size; the mouse in it
-void    KC_SpaceBegin(void);
 void    KC_SpaceDraw(void);                     // The orbital canvas and the open cockpits' scenes
-void    KC_SpacePresent(void);                  // The canvas on the screen
 void    KC_SpaceDrawCursor(void);
 void    KC_SpaceOpenCockpit(int session);       // Its window, in front; it becomes the selected ship
 void    KC_SpaceCloseCockpit(int session);      // Minimized: the session goes on
@@ -190,9 +193,12 @@ bool    KC_SpaceCockpitShown(int session);
 void    KC_SpaceSetScreen(int session, int screen);     // KC_Cockpit.screen; Claude Code's takes the keyboard
 int     KC_SpaceCockpitOfTerm(int slot);
 void    KC_SpaceOpenNewShip(const char *repo);
+// The commander's cockpit with the keyboard, launched if there is none; an
+// instruction for it, or NULL
+void    KC_SpaceTalkCommander(const char *instruction);
 void    KC_SpaceOpenOrbit(void);                // Its window, docked in its slot
 void    KC_OrbitContents(GUI_Window *window);
-void    KC_SpaceSetHangar(int session, bool hangar);    // Out of the orbit, or back
+bool    KC_SpaceSetHangar(int session, bool hangar);    // Out of the orbit, or back; false: no room there
 void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit button does
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
@@ -212,13 +218,26 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HIDE" };
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART" };
 // The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and scripts);
-// HIDE puts the cockpit away, its session goes on
-static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Back };
+// HANGAR sends the ship to the hangar and puts its cockpit away, its session
+// goes on; a ship in the hangar has LAUNCH there (Escape only puts it away)
+static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
 #define KC_COCKPIT_BUTTON_COUNT 6
+
+// Those of a ship, RESTART after STOP when it has one; how many
+static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
+{
+    int count = 0;
+    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
+        out[count++] = KC_COCKPIT_BUTTONS[k];
+        if (KC_COCKPIT_BUTTONS[k] == EKC_Button_Stop && KC_AppShipRestarts(index)) out[count++] = EKC_Button_Restart;
+    }
+    return count;
+}
+
 // Colorway of each button in buttons.png: gray, petrol, orange, red
-static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2 };
+static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 1 };
 
 // > ART
 static Texture2D KC_SpaceTexture(const char *name)
@@ -246,7 +265,7 @@ static void KC_LayoutEntry(const char *section, const char *key, const char *val
     }
     if (strcmp(section, "buttons") == 0 && key[0] == 'b' && count >= 2) {
         int index = atoi(key + 1) - 1;
-        if (index >= 0 && index < EKC_Button_Count) SPACE.button_at[index] = at;
+        if (index >= 0 && index < KC_SOCKETS) SPACE.button_at[index] = at;
     }
     if (strcmp(section, "lights") == 0 && key[0] == 'l' && count >= 2) {
         int index = atoi(key + 1) - 1;
@@ -288,7 +307,7 @@ void KC_SpaceLoad(void)
     SPACE.screens[0]    = (Rectangle){ 12, 250, 150, 110 };
     SPACE.screens[1]    = (Rectangle){ 478, 250, 150, 110 };
     SPACE.screen_count  = 2;
-    for (int i = 0; i < EKC_Button_Count; i++) SPACE.button_at[i] = (Vector2){ 6.0f + i * 79, 448 };
+    for (int i = 0; i < KC_SOCKETS; i++) SPACE.button_at[i] = (Vector2){ 6.0f + i * 79, 448 };
     KC_IniRead(KC_SPACE_DIR "/cockpit.ini", KC_LayoutEntry, NULL);
     // Four Earths in a row, each its diameter and 8 px wide
     static const int diameters[4] = { 48, 96, 192, 320 };
@@ -308,6 +327,17 @@ void KC_SpaceLoad(void)
     SPACE.earth         = KC_SpaceTexture("earth.png");
     SPACE.ships         = KC_SpaceTexture("ships.png");
     SPACE.thrust        = KC_SpaceTexture("thrust.png");
+    if (IsTextureValid(SPACE.ships)) {
+        Image shape = LoadImage(KC_SPACE_DIR "/ships.png");
+        ImageFormat(&shape, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        for (int i = 0; i < shape.width * shape.height; i++) {
+            Color *pixel = &((Color *)shape.data)[i];
+            *pixel = (Color){ 255, 255, 255, pixel->a };
+        }
+        SPACE.ships_shape = LoadTextureFromImage(shape);
+        SetTextureFilter(SPACE.ships_shape, TEXTURE_FILTER_POINT);
+        UnloadImage(shape);
+    }
     SPACE.cockpit       = KC_SpaceTexture("cockpit.png");
     SPACE.monitor_main  = KC_SpaceTexture("monitor_main.png");
     SPACE.monitor_small = KC_SpaceTexture("monitor_small.png");
@@ -321,11 +351,10 @@ void KC_SpaceLoad(void)
 
 void KC_SpaceUnload(void)
 {
-    Texture2D *textures[] = { &SPACE.space, &SPACE.earth, &SPACE.ships, &SPACE.thrust, &SPACE.cockpit,
+    Texture2D *textures[] = { &SPACE.space, &SPACE.earth, &SPACE.ships, &SPACE.ships_shape, &SPACE.thrust, &SPACE.cockpit,
         &SPACE.monitor_main, &SPACE.monitor_small, &SPACE.buttons, &SPACE.lights };
     for (size_t i = 0; i < sizeof(textures) / sizeof(textures[0]); i++)
         if (IsTextureValid(*textures[i])) UnloadTexture(*textures[i]);
-    if (IsRenderTextureValid(SPACE.canvas)) UnloadRenderTexture(SPACE.canvas);
     if (IsRenderTextureValid(SPACE.orbit)) UnloadRenderTexture(SPACE.orbit);
     if (IsTextureValid(SPACE.image)) UnloadTexture(SPACE.image);
     for (int i = 0; i < KC_MAX_SESSIONS; i++)
@@ -482,30 +511,6 @@ static void KC_SpaceToggleFont(void)
 // < PIXEL TEXT
 
 // > CANVAS
-void KC_SpaceBegin(void)
-{
-    int width = GetScreenWidth(), height = GetScreenHeight();
-    int scale = (int)fminf((float)width / KC_SPACE_W, (float)height / KC_SPACE_MIN_H);
-    if (scale < 1) scale = 1;
-    int canvas_w = width / scale, canvas_h = height / scale;
-    if (!IsRenderTextureValid(SPACE.canvas) || SPACE.canvas.texture.width != canvas_w || SPACE.canvas.texture.height != canvas_h) {
-        if (IsRenderTextureValid(SPACE.canvas)) UnloadRenderTexture(SPACE.canvas);
-        SPACE.canvas = LoadRenderTexture(canvas_w, canvas_h);
-        SetTextureFilter(SPACE.canvas.texture, TEXTURE_FILTER_POINT);
-    }
-    SPACE.scale     = scale;
-    SPACE.canvas_w  = canvas_w;
-    SPACE.canvas_h  = canvas_h;
-    SPACE.offset    = (Vector2){ (float)((width - canvas_w * scale) / 2), (float)((height - canvas_h * scale) / 2) };
-}
-
-void KC_SpacePresent(void)
-{
-    Rectangle source = { 0, 0, (float)SPACE.canvas_w, -(float)SPACE.canvas_h };
-    Rectangle dest   = { SPACE.offset.x, SPACE.offset.y, (float)(SPACE.canvas_w * SPACE.scale), (float)(SPACE.canvas_h * SPACE.scale) };
-    DrawTexturePro(SPACE.canvas.texture, source, dest, (Vector2){ 0, 0 }, 0, WHITE);
-}
-
 // The pointer is always ImKairos's own (art/broky/ico)
 void KC_SpaceDrawCursor(void)
 {
@@ -616,40 +621,63 @@ static float KC_LanesSpace(void)
 
 static float KC_LaneHeight(void)
 {
-    int count = SPACE.lane_count > 0 ? SPACE.lane_count : 1;
+    int count = SPACE.lane_units > 0 ? SPACE.lane_units : 1;
     return fminf(KC_SHIP_CELL + 6, KC_LanesSpace() / count);
 }
 
+static int KC_LaneUnits(int index) { return APP.sessions[index].commander ? 2 : 1; }
+
+static float KC_LaneY(int index)
+{
+    return floorf(6 + 2 * KC_PIX_LINE + KC_LaneHeight() * (SPACE.lane_at[index] + KC_LaneUnits(index) / 2.0f));
+}
+
+// A commander flies at twice the size, while its lane has room for it
+static int KC_ShipScale(int index)
+{
+    return APP.sessions[index].commander && KC_LaneHeight() * 2 >= KC_SHIP_CELL + 4 ? 2 : 1;
+}
+
 // The ships in the orbit: not in the hangar, the most recently active ones
-// that fit, each in its lane in the ships' order
+// that fit, each in its lane in the ships' order, commanders first
 static void KC_LanesAssign(void)
 {
     int max = (int)(KC_LanesSpace() / KC_LANE_MIN_H);
-    int candidates[KC_MAX_SESSIONS], count = 0;
-    for (int i = 0; i < APP.session_count; i++) {
-        SPACE.lane_of[i] = -1;
-        if (!APP.sessions[i].hangar) candidates[count++] = i;
-    }
+    int candidates[KC_MAX_SESSIONS], count = 0, units = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < APP.session_count; i++) {
+            if (APP.sessions[i].commander != (pass == 0)) continue;
+            SPACE.lane_of[i] = -1;
+            if (APP.sessions[i].hangar) continue;
+            candidates[count++] = i;
+            units += KC_LaneUnits(i);
+        }
     // Too many: keep the most recent events (a simple selection, few ships)
-    while (count > max && count > 0) {
-        int oldest = 0;
-        for (int k = 1; k < count; k++)
-            if (APP.sessions[candidates[k]].last_event < APP.sessions[candidates[oldest]].last_event) oldest = k;
+    while (units > max && count > 0) {
+        int oldest = count - 1;     // A commander only when nobody else is left
+        for (int k = 0; k < count - 1; k++)
+            if (APP.sessions[candidates[k]].commander == APP.sessions[candidates[oldest]].commander
+                && APP.sessions[candidates[k]].last_event < APP.sessions[candidates[oldest]].last_event) oldest = k;
+        units -= KC_LaneUnits(candidates[oldest]);
         memmove(&candidates[oldest], &candidates[oldest + 1], (size_t)(count - oldest - 1) * sizeof(int));
         count--;
     }
-    for (int k = 0; k < count; k++) SPACE.lane_of[candidates[k]] = k;
+    SPACE.lane_units = 0;
+    for (int k = 0; k < count; k++) {
+        SPACE.lane_of[candidates[k]] = k;
+        SPACE.lane_at[candidates[k]] = SPACE.lane_units;
+        SPACE.lane_units += KC_LaneUnits(candidates[k]);
+    }
     SPACE.lane_count = count;
 }
 
 static Vector2 KC_ShipTarget(int index)
 {
     const KC_Session *session = &APP.sessions[index];
-    float top = 6 + 2 * KC_PIX_LINE, lane = KC_LaneHeight();
-    float start = 6 + KC_SHIP_CELL / 2.0f, end = KC_LimitX() - KC_SHIP_CELL / 2.0f;
+    float half = KC_SHIP_CELL / 2.0f * KC_ShipScale(index);
+    float start = 6 + half, end = KC_LimitX() - half;
     float done = session->ctx_known ? session->ctx_percent / 100 : 0;
-    int at = SPACE.lane_of[index] >= 0 ? SPACE.lane_of[index] : 0;
-    return (Vector2){ floorf(start + (end - start) * done), floorf(top + lane * (at + 0.5f)) };
+    return (Vector2){ floorf(start + (end - start) * done), KC_LaneY(index) };
 }
 
 static void KC_ShipsUpdate(float dt)
@@ -680,7 +708,8 @@ static void KC_ShipsUpdate(float dt)
 Rectangle KC_SpaceShipRect(int index)
 {
     Vector2 center = SPACE.ships_view[index].position;
-    Rectangle rect = { floorf(center.x - KC_SHIP_CELL / 2.0f), floorf(center.y - KC_SHIP_CELL / 2.0f), KC_SHIP_CELL, KC_SHIP_CELL };
+    float size = (float)KC_SHIP_CELL * KC_ShipScale(index);
+    Rectangle rect = { floorf(center.x - size / 2), floorf(center.y - size / 2), size, size };
     return KC_SpaceToScreen(rect);
 }
 // < LANES
@@ -691,17 +720,27 @@ static void KC_ShipDraw(int index, bool hovered)
     KC_ShipView *ship = &SPACE.ships_view[index];
     Vector2 center = ship->position;
     if (KC_SessionWaitsForUser(session)) center.y += roundf(sinf(ship->hold) * 2);
-    Vector2 corner = { floorf(center.x - KC_SHIP_CELL / 2.0f), floorf(center.y - KC_SHIP_CELL / 2.0f) };
+    int scale = KC_ShipScale(index);
+    float size = (float)KC_SHIP_CELL * scale;
+    Vector2 corner = { floorf(center.x - size / 2), floorf(center.y - size / 2) };
+    Rectangle place = { corner.x, corner.y, size, size };
     int hull = session->hull % 3;
     bool engines = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching || KC_SessionWaitsForUser(session);
     if (engines && IsTextureValid(SPACE.thrust)) {
         int frame = (int)(GetTime() * (session->state == EKC_Ship_Working ? 8 : 4) + index) % 4;
         Rectangle cell = { (float)ship->direction * KC_SHIP_CELL, (float)(hull * 4 + frame) * KC_SHIP_CELL, KC_SHIP_CELL, KC_SHIP_CELL };
-        DrawTextureRec(SPACE.thrust, cell, corner, WHITE);
+        DrawTexturePro(SPACE.thrust, cell, place, (Vector2){ 0, 0 }, 0, WHITE);
     }
     if (IsTextureValid(SPACE.ships)) {
         Rectangle cell = { (float)ship->direction * KC_SHIP_CELL, (float)hull * KC_SHIP_CELL, KC_SHIP_CELL, KC_SHIP_CELL };
-        DrawTextureRec(SPACE.ships, cell, corner, session->state == EKC_Ship_Dormant ? (Color){ 150, 150, 150, 255 } : WHITE);
+        // A commander: outlined in gold
+        for (int side = 0; session->commander && side < 4; side++) {
+            Rectangle edge = place;
+            edge.x += side == 0 ? -scale : side == 1 ? scale : 0;
+            edge.y += side == 2 ? -scale : side == 3 ? scale : 0;
+            DrawTexturePro(SPACE.ships_shape, cell, edge, (Vector2){ 0, 0 }, 0, KC_GOLD);
+        }
+        DrawTexturePro(SPACE.ships, cell, place, (Vector2){ 0, 0 }, 0, session->state == EKC_Ship_Dormant ? (Color){ 150, 150, 150, 255 } : WHITE);
     } else {
         DrawRectangle((int)center.x - 4, (int)center.y - 2, 8, 4, KC_CRT_WHITE);
     }
@@ -710,7 +749,7 @@ static void KC_ShipDraw(int index, bool hovered)
     bool selected = index == APP.session;
     if (hovered || selected) {
         Color color = hovered ? KC_CRT_TEXT : KC_CRT_DIM;
-        Rectangle box = { corner.x + 4, corner.y + 6, KC_SHIP_CELL - 8, KC_SHIP_CELL - 12 };
+        Rectangle box = { corner.x + 4, corner.y + 6 * scale, size - 8, size - 12 * scale };
         for (int c = 0; c < 4; c++) {
             float x = c % 2 ? box.x + box.width - 5 : box.x, y = c / 2 ? box.y + box.height - 1 : box.y;
             DrawRectangle((int)x, (int)y, 5, 1, color);
@@ -727,15 +766,15 @@ static void KC_ShipDraw(int index, bool hovered)
     if (session->ctx_known) snprintf(ctx, sizeof(ctx), "%d%% CTX", (int)session->ctx_percent);
     if (total > 0) snprintf(line, sizeof(line), "%s %d/%d  %s", state, done, total, ctx);
     else snprintf(line, sizeof(line), "%s  %s", state, ctx);
-    float x = corner.x + KC_SHIP_CELL - 4, y = corner.y + 8;
+    float x = corner.x + size - 4, y = center.y - KC_SHIP_CELL / 2.0f + 8;
     float width = fminf(170, SPACE.width * 0.4f);
-    bool compact = SPACE.width < 560 || KC_LaneHeight() < 3 * KC_PIX_LINE + 4;     // The name and the state
+    bool compact = SPACE.width < 560 || KC_LaneHeight() * KC_LaneUnits(index) < 3 * KC_PIX_LINE + 4;     // The name and the state
     // Where there is more room: right of it up to the limit, or left of it
     float right = KC_LimitX() - x - 2, left = corner.x + 2 - 6;
     if (right < width && left > right) { width = fminf(width, left); x = corner.x + 2 - width; }
     else width = fminf(width, right);
-    if (compact) y = corner.y + KC_SHIP_CELL / 2.0f - KC_PIX_LINE;
-    KC_PixText(session->name, x, y, width, hovered ? KC_CRT_WHITE : KC_CRT_TEXT);
+    if (compact) y = center.y - KC_PIX_LINE;
+    KC_PixText(session->name, x, y, width, hovered ? KC_CRT_WHITE : session->commander ? KC_GOLD : KC_CRT_TEXT);
     // The task when there is one, then the state
     const char *task = KC_SessionCurrentTask(session);
     bool with_task = task[0] != '\0' && !compact;
@@ -850,7 +889,7 @@ static void KC_SpaceOpenDiff(void)
 {
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_DIFF_ID, KC_DiffContents);
     opt.title           = "Diff";
-    opt.colors          = KC_LOOK_EDITOR;
+    opt.colors          = KC_LOOK_TITLE_DARK;
     opt.shape           = (Rectangle){ GetScreenWidth() * 0.12f, GetScreenHeight() * 0.08f, GetScreenWidth() * 0.76f, GetScreenHeight() * 0.72f };
     GUI_OpenWindowOpt(opt);
     GUI_RaiseWindow(KC_DIFF_ID);
@@ -865,7 +904,7 @@ void KC_SpaceButton(int index, EKC_Button button)
     KC_Session *session = &APP.sessions[index];
     if (APP.session != index || !APP.project_open) KC_AppEnterSession(index);
     bool here = APP.project_open && strcmp(APP.project, session->dir) == 0;
-    if (!here && button != EKC_Button_Back) {
+    if (!here && button != EKC_Button_Hangar) {
         KC_AppStatus(true, "%s: its worktree is not ready yet", session->name);
         return;
     }
@@ -903,7 +942,8 @@ void KC_SpaceButton(int index, EKC_Button button)
             }
         break;
     }
-    case EKC_Button_Back:   KC_SpaceCloseCockpit(index); break;
+    case EKC_Button_Hangar: KC_SpaceSetHangar(index, !session->hangar); break;
+    case EKC_Button_Restart: KC_AppRestartAsk(index); break;
     default: break;
     }
 }
@@ -969,7 +1009,7 @@ void KC_SpaceOpenCockpit(int index)
     if (GUI_GetWindow(id) == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(id, KC_CockpitContents);
         opt.title           = APP.sessions[index].name;
-        opt.colors          = EGUI_ThemeColor_Gray;
+        opt.colors          = APP.sessions[index].commander ? KC_LOOK_TITLE_GOLD : KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = false;
         opt.shape           = (Rectangle){ 40, 40, 800, 640 };
         GUI_OpenWindowOpt(opt);
@@ -987,11 +1027,14 @@ void KC_SpaceOpenCockpit(int index)
 void KC_SpaceCloseCockpit(int index)
 {
     int id = KC_SHIP_WIN_ID(index);
+    // The keyboard stays where it is, unless it was in this cockpit: a
+    // commander's order may come while the user writes in another
+    void *focus = GUI_CTX.temp->control_focus_ptr;
+    if (focus == SPACE.cockpits[index].input || (APP.sessions[index].term >= 0 && focus == KC_TERMINAL_FOCUS(APP.sessions[index].term))) GUI_SetFocus(NULL);
     if (GUI_GetWindow(id) != NULL) {
         GUI_UndockWindow(id);       // Its slot free for another
         GUI_MinimizeWindow(id);
     }
-    GUI_SetFocus(NULL);
 }
 
 // The art of ship i's cockpit, 640x480: space, the Earth through the
@@ -1218,6 +1261,11 @@ static void KC_MainScreen(int index, Rectangle screen)
     // list when there is one
     bool embedded = KC_CockpitEmbeds(index, screen.width);
     cockpit->embedded = embedded;
+    if (cockpit->talk && (embedded || session->state != EKC_Ship_Launching)) {
+        cockpit->talk = false;
+        if (embedded) cockpit->screen_focus = true;
+        else GUI_SetFocus(cockpit->input);
+    }
     if (!embedded || total > 0) {
         GUI_GridForCols(6, row);
         KC_ScreenBar(GUI_GridNextXn(5), done, total, total == 0 && active);
@@ -1268,7 +1316,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     char probe[1][KC_PATH_MAX];
     bool with_images = KC_SessionImages(session, probe, 1) > 0;
     // The field: three lines of its font, less on a short monitor
-    float input_h = fminf(3 * GUI_TextLineHeight(GUI_GetFont()) + 12, fmaxf(row + 6, screen.height * 0.3f));
+    float input_h = fminf(3 * GUI_TextLineHeight(EGUI_Font_Default) + 12, fmaxf(row + 6, screen.height * 0.3f));
     float bottom = (permission ? row + 6 : 0) + (with_images ? row + 6 : 0) + input_h + 2;
     GUI_GridForXY(0, -row, bottom);
     Rectangle conversation = GUI_GridNextY();
@@ -1326,7 +1374,9 @@ static void KC_MainScreen(int index, Rectangle screen)
     // The text as it was before Enter put its new line in it (wherever the caret is)
     static char before[sizeof(((KC_Cockpit *)0)->input)];
     if (typed_enter) snprintf(before, sizeof(before), "%s", cockpit->input);
-    GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
+    GUI_Box input_box   = GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor);
+    input_box.opt.font  = EGUI_Font_Default;        // A text, not chrome: Unifont, as the editor
+    GUI_Input(input_box, cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
     bool pending = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent;
     bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), pending ? EGUI_ThemeColor_Orange : EGUI_ThemeColor_Abstractica), pending ? "Sending\n(take back)" : "Send", NULL);
     if (send && pending) {
@@ -1537,18 +1587,23 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     GUI_Text(GUI_MakeBox(narrow ? GUI_GridNextX() : GUI_GridNextXn(4)), session->branch[0] ? session->branch : session->dir);
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
-    int per_row = narrow ? KC_COCKPIT_BUTTON_COUNT / 2 : KC_COCKPIT_BUTTON_COUNT;
+    EKC_Button buttons[KC_SOCKETS];
+    int count   = KC_CockpitButtons(index, buttons);
+    int per_row = narrow ? (count + 1) / 2 : count;
     GUI_GridForCols(per_row, KC_ROW_H);
     static const EGUI_ThemeColor colors[EKC_Button_Count] = {
         EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red,
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
+        EGUI_ThemeColor_Orange,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hide" };
-    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        EKC_Button b = KC_COCKPIT_BUTTONS[k];
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart" };
+    for (int k = 0; k < count; k++) {
+        EKC_Button b = buttons[k];
         if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
-        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]), labels[b], NULL)) KC_SpaceButton(index, b);
+        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]),
+                b == EKC_Button_Hangar && session->hangar ? "Launch" : labels[b], NULL))
+            KC_SpaceButton(index, b);
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -1574,6 +1629,7 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
 // the monitors and buttons over it; docked or in a window, compact
 void KC_CockpitContents(GUI_Window *window)
 {
+    KC_WindowSurface(window);
     int index = KC_SHIP_OF_WIN(window->id);
     if (index < 0 || index >= APP.session_count) return;
     KC_Session *session = &APP.sessions[index];
@@ -1604,10 +1660,12 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    // Six buttons in the eight sockets: the middle ones
-    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        EKC_Button b = KC_COCKPIT_BUTTONS[k];
-        int at = k + (EKC_Button_Count - KC_COCKPIT_BUTTON_COUNT) / 2;
+    // Six or seven buttons in the eight sockets: the middle ones
+    EKC_Button buttons[KC_SOCKETS];
+    int count = KC_CockpitButtons(index, buttons);
+    for (int k = 0; k < count; k++) {
+        EKC_Button b = buttons[k];
+        int at = k + (KC_SOCKETS - count) / 2;
         Rectangle socket = { SPACE.button_at[at].x, SPACE.button_at[at].y, KC_BUTTON_W, KC_BUTTON_H };
         cockpit->buttons[b] = KC_ART(socket);
         bool lit = false;
@@ -1620,7 +1678,8 @@ void KC_CockpitContents(GUI_Window *window)
             KC_Terminal *term = KC_ShipCommandTerm(session, (EKC_Cmd)c);
             lit = term != NULL && term->running;
         }
-        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], KC_BUTTON_LABELS[b], lit)) KC_SpaceButton(index, b);
+        const char *label = b == EKC_Button_Hangar && session->hangar ? "LAUNCH" : KC_BUTTON_LABELS[b];
+        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], label, lit)) KC_SpaceButton(index, b);
     }
     }
     #undef KC_ART
@@ -1662,7 +1721,7 @@ static void KC_ImageShow(void)
     if (GUI_GetWindow(KC_IMAGE_ID) == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_IMAGE_ID, KC_ImageContents);
         opt.title           = "Image";
-        opt.colors          = KC_LOOK_EDITOR;
+        opt.colors          = KC_LOOK_TITLE_DARK;
         opt.shape           = (Rectangle){ GetScreenWidth() * 0.15f, GetScreenHeight() * 0.1f, GetScreenWidth() * 0.6f, GetScreenHeight() * 0.75f };
         GUI_OpenWindowOpt(opt);
     }
@@ -1690,6 +1749,7 @@ void KC_SpaceOpenImagePath(const char *path)
 
 void KC_ImageContents(GUI_Window *window)
 {
+    KC_WindowSurface(window);
     static char title[KC_PATH_MAX + 16];
     Rectangle area = window->workspace;
     if (SPACE.image_count == 0) return;
@@ -1730,7 +1790,7 @@ void KC_SpaceOpenNewShip(const char *repo)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_NEW_SHIP_ID, KC_NewShipContents);
         opt.title           = "New ship";
-        opt.colors          = KC_LOOK_WINDOWS;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = true;
         float width = fminf(760, GetScreenWidth() - 40.0f), height = fminf(520, GetScreenHeight() - 80.0f);
         opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
@@ -1739,6 +1799,7 @@ void KC_SpaceOpenNewShip(const char *repo)
     GUI_RestoreWindow(KC_NEW_SHIP_ID);
     GUI_RaiseWindow(KC_NEW_SHIP_ID);
     GUI_SetFocus(SPACE.new_prompt);
+    SPACE.new_opened = true;
 }
 
 // Dictation: the music waits while the microphone listens
@@ -1780,7 +1841,7 @@ void KC_NewShipVoicePoll(void)
 
 void KC_NewShipContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     GUI_GridForXY(0, KC_ROW_H, 0);
     GUI_Text(GUI_MakeBox(GUI_GridNextY()), "A ship is a Claude Code session in its own git worktree of the project.");
     GUI_GridForCols(6, KC_ROW_H);
@@ -1798,16 +1859,29 @@ void KC_NewShipContents(GUI_Window *window)
     KC_KeyboardField(SPACE.new_name, field);
     GUI_Input(GUI_MakeBox(field), SPACE.new_name, SPACE.new_name, sizeof(SPACE.new_name), EGUI_Input_Text);
     GUI_GridForCols(6, KC_ROW_H);
-    // The first prompt for Claude Code, in lines: Enter is a new line, Ctrl+Enter launches
+    // The first prompt for Claude Code, in lines: Enter launches, Shift+Enter is a new line
     GUI_GridForCols(6, KC_ROW_H * 6);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Prompt");
     field = GUI_GridNextXn(5);
     KC_KeyboardField(SPACE.new_prompt, field);
-    GUI_Input(GUI_MakeBox(field), SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    GUI_Box prompt_box  = GUI_MakeBox(field);
+    prompt_box.opt.font = EGUI_Font_Default;        // Unifont, as the cockpit's field
     bool in_lines = GUI_IsFocused(SPACE.new_prompt);
-    bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER)
-              && (!in_lines || KC_CtrlDown());
-    GUI_GridForCols(6, KC_ROW_H);
+    bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo))
+              && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !(in_lines && KC_ShiftDown());
+    // The text and its caret as they were before Enter put its new line in
+    // it: that is not part of the prompt, nor stays if it cannot launch
+    static char before[sizeof(SPACE.new_prompt)];
+    GUI_FocusStatus caret = GUI_CTX.temp->focus_status;
+    bool restore = enter && in_lines;
+    if (restore) snprintf(before, sizeof(before), "%s", SPACE.new_prompt);
+    GUI_Input(prompt_box, SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    if (restore) {
+        snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "%s", before);
+        GUI_CTX.temp->focus_status = caret;
+    }
+    if (SPACE.new_opened) enter = SPACE.new_opened = false;
+    GUI_GridForCols(7, KC_ROW_H);
     // Talk: the prompt said aloud, written at its end
     EKC_Voice voice = SPACE.voice.state;
     bool recording  = voice == EKC_Voice_Recording;
@@ -1817,12 +1891,15 @@ void KC_NewShipContents(GUI_Window *window)
         KC_NewShipTalk();
     int seconds = (int)(GetTime() - SPACE.voice.started);
     GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), recording ? TextFormat("Listening %d:%02d", seconds / 60, seconds % 60)
-        : voice != EKC_Voice_Idle ? "Writing what you said" : SPACE.voice.error);
+        : voice != EKC_Voice_Idle ? "Writing what you said"
+        : SPACE.voice.error[0] != '\0' ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Launch", NULL) || enter) {
+    // As a commander: it watches over the other ships, with this prompt or a report first
+    bool commander = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Orange), "Commander", NULL);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Launch", NULL) || enter || commander) {
         // Not without what is being said
         if (voice != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
-        else if (KC_AppNewSession(SPACE.new_repo, SPACE.new_name, SPACE.new_prompt)) {
+        else if ((commander ? KC_AppNewCommander : KC_AppNewSession)(SPACE.new_repo, SPACE.new_name, SPACE.new_prompt)) {
             SPACE.new_name[0]    = '\0';
             SPACE.new_prompt[0] = '\0';
             GUI_MinimizeWindow(KC_NEW_SHIP_ID);
@@ -1885,17 +1962,18 @@ static void KC_OrbitalView(void)
         if (SPACE.lane_of[i] < 0) continue;
         Vector2 at = SPACE.ships_view[i].position;
         float distance = Vector2Distance(at, SPACE.mouse);
-        if (SPACE.mouse_free && distance < 20 && distance < best) { best = distance; SPACE.hovered_ship = i; }
+        if (SPACE.mouse_free && distance < 20 * KC_ShipScale(i) && distance < best) { best = distance; SPACE.hovered_ship = i; }
     }
     // The Earth at the right, the context window's limit before it, a
     // dotted lane per ship, then the ships
     KC_SpaceEarth(center, KC_SpaceEarthDiameter());
-    float limit = KC_LimitX(), top = 6 + 2 * KC_PIX_LINE, lane = KC_LaneHeight();
+    float limit = KC_LimitX(), top = 6 + 2 * KC_PIX_LINE;
     for (int y = (int)top; y < SPACE.height - KC_PIX_LINE - 6; y += 4) DrawPixel((int)limit, y, KC_CRT_DIM);
     KC_PixText("LIMIT", limit - KC_PixWidth("LIMIT") - 3, top - KC_PIX_LINE, 0, KC_CRT_DIM);
-    for (int k = 0; k < SPACE.lane_count; k++) {
-        int y = (int)(top + lane * (k + 0.5f));
-        for (int x = 6; x < (int)limit; x += 6) DrawPixel(x, y, (Color){ 60, 70, 80, 255 });
+    for (int i = 0; i < APP.session_count; i++) {
+        if (SPACE.lane_of[i] < 0) continue;
+        int y = (int)KC_LaneY(i);
+        for (int x = 6; x < (int)limit; x += 6) DrawPixel(x, y, APP.sessions[i].commander ? (Color){ 150, 120, 48, 255 } : (Color){ 60, 70, 80, 255 });
     }
     for (int i = 0; i < APP.session_count; i++)
         if (SPACE.lane_of[i] >= 0) KC_ShipDraw(i, i == SPACE.hovered_ship);
@@ -1915,21 +1993,43 @@ static void KC_OrbitalView(void)
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8)
         KC_PixText(APP.status, 6, bottom, SPACE.width - 12, APP.status_error ? KC_CRT_RED : KC_CRT_DIM);
     else
-        KC_PixText("CLICK A SHIP: ITS COCKPIT   N NEW   1-9 SHIP   M MUSIC", 6, bottom, SPACE.width - 12, KC_CRT_DIM);
+        KC_PixText("CLICK A SHIP: ITS COCKPIT   N NEW   C COMMANDER   1-9 SHIP   M MUSIC", 6, bottom, SPACE.width - 12, KC_CRT_DIM);
     if (SPACE.hovered_ship >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) SPACE.open_request = SPACE.hovered_ship;
 }
 
 // The hangar: every ship in a list of ImKairos controls (the window scrolls),
 // those in the orbit first. A ship goes to the hangar (out of the orbit, its
 // cockpit put away, its session as it was) and back.
-void KC_SpaceSetHangar(int index, bool hangar)
+bool KC_SpaceSetHangar(int index, bool hangar)
 {
-    if (index < 0 || index >= APP.session_count) return;
+    if (index < 0 || index >= APP.session_count) return false;
     KC_Session *session = &APP.sessions[index];
+    if (!hangar && session->hangar && KC_AppInOrbit() >= KC_MAX_ORBIT) {
+        KC_AppStatus(true, "%d ships in orbit already: send one to the hangar first", KC_MAX_ORBIT);
+        return false;
+    }
     session->hangar = hangar;
     session->dirty  = true;
     if (hangar) KC_SpaceCloseCockpit(index);
     KC_AppStatus(false, hangar ? "%s: in the hangar" : "%s: back in orbit", session->name);
+    return true;
+}
+
+// Its project: the selected ship's, New ship's, or the last one
+void KC_SpaceTalkCommander(const char *instruction)
+{
+    int index = KC_AppCommander();
+    bool launch = index < 0;
+    if (index < 0) {
+        const KC_Session *selected = KC_AppSession();
+        const char *repo = selected != NULL ? selected->repo : SPACE.new_repo[0] != '\0' ? SPACE.new_repo : APP.history.last;
+        if (repo[0] == '\0') { KC_SpaceOpenNewShip(NULL); return; }
+        if (!KC_AppNewCommander(repo, "", instruction != NULL ? instruction : "")) return;
+        index = APP.session_count - 1;
+    }
+    KC_SpaceOpenCockpit(index);
+    SPACE.cockpits[index].talk = true;
+    if (instruction != NULL && !launch) KC_AppSendToClaude(instruction);      // The cockpit opened: it is the selected ship
 }
 
 static void KC_HangarRow(int index)
@@ -1937,7 +2037,7 @@ static void KC_HangarRow(int index)
     KC_Session *session = &APP.sessions[index];
     // Two lines: its name and its context; its state and its buttons
     GUI_GridForCols(3, KC_ROW_H);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), session->hangar ? EGUI_ThemeColor_Gray : KC_ShipStateTheme(session->state))), session->name);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), session->commander ? EGUI_ThemeColor_Orange : session->hangar ? EGUI_ThemeColor_Gray : KC_ShipStateTheme(session->state))), session->name);
     char ctx[24] = "ctx ?";
     if (session->ctx_known) snprintf(ctx, sizeof(ctx), "ctx %d%%", (int)session->ctx_percent);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), ctx);
@@ -1974,6 +2074,25 @@ void KC_OrbitContents(GUI_Window *window)
     GUI_GridForCols(3, KC_ROW_H);
     GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(2)), &strip);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
+    int commander = KC_AppCommander();
+    GUI_GridForCols(4, KC_ROW_H);
+    SPACE.commander_rect = GUI_GridNextXn(2);
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.commander_rect, EGUI_ThemeColor_Orange),
+            commander < 0 ? "Commander" : "Talk to commander", NULL)) {
+        SPACE.talk_request  = true;
+        SPACE.talk_text     = NULL;
+    }
+    // What is asked of it most, in one click
+    SPACE.status_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBox(SPACE.status_rect), "Status", NULL)) {
+        SPACE.talk_request  = true;
+        SPACE.talk_text     = KC_COMMANDER_PROMPT;
+    }
+    SPACE.clean_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBox(SPACE.clean_rect), "Clean up", NULL)) {
+        SPACE.talk_request  = true;
+        SPACE.talk_text     = KC_COMMANDER_CLEAN;
+    }
     if (SPACE.orbit_tab == 1) {
         SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
         KC_HangarList();
@@ -2008,16 +2127,11 @@ void KC_SpaceDraw(void)
     // A ship clicked last frame: its cockpit, after ImKairos raised the orbit
     if (SPACE.open_request >= 0 && SPACE.open_request < APP.session_count) KC_SpaceOpenCockpit(SPACE.open_request);
     SPACE.open_request = -1;
+    if (SPACE.talk_request) KC_SpaceTalkCommander(SPACE.talk_text);
+    SPACE.talk_request = false;
+    SPACE.talk_text    = NULL;
     GUI_Window *front = GUI_GetWindowByZindex(0);
     if (front == NULL || front->minimized || front->id < KC_SHIP_WIN_ID(0) || front->id >= KC_SHIP_WIN_ID(KC_MAX_SESSIONS)) SPACE.front_cockpit = 0;
-
-    // Behind every window: space
-    SPACE.width  = SPACE.canvas_w;
-    SPACE.height = SPACE.canvas_h;
-    BeginTextureMode(SPACE.canvas);
-        KC_SCREEN = KC_CRT_COLORS;
-        KC_SpaceBackground();
-    EndTextureMode();
 
     // The orbit, at the size its window had
     GUI_Window *orbit = GUI_GetWindow(KC_ORBIT_ID);
@@ -2046,6 +2160,7 @@ void KC_SpaceDraw(void)
     // Keys, when no ImKairos control has the keyboard and no other window is in front
     if (KC_OrbitHasKeys()) {
         if (IsKeyPressed(KEY_N)) KC_SpaceOpenNewShip(NULL);
+        if (IsKeyPressed(KEY_C)) SPACE.talk_request = true;
         if (IsKeyPressed(KEY_F)) KC_SpaceToggleFont();
         if (IsKeyPressed(KEY_M)) KC_MusicToggle();
         for (int key = KEY_ONE; key <= KEY_NINE; key++)

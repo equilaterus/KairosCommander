@@ -145,6 +145,49 @@ static void KC_TermOutput(const char *bytes, size_t length, void *user)
 }
 // < OUTBOX
 
+// > COLORS
+// The colors of the file editor (ImKairos's GUI_SyntaxColor; test_gui checks
+// that they are the same), so code looks the same in a terminal
+#define KC_TERM_KEYWORD     {  86, 156, 214 }
+#define KC_TERM_STRING      { 222, 132,  82 }
+#define KC_TERM_NUMBER      { 181, 206, 168 }
+#define KC_TERM_COMMENT     { 110, 150,  90 }
+#define KC_TERM_FUNCTION    { 226, 222, 200 }
+#define KC_TERM_KEY         { 156, 220, 254 }
+#define KC_TERM_TEXT        { 212, 212, 212 }
+
+// The 16 ANSI colors, by what highlighters use them for (Claude Code's code
+// blocks: red strings, green comments, yellow functions, cyan keys, bright
+// blue keywords). Bright red and bright yellow stay errors and warnings
+static const uint8_t KC_TERM_PALETTE[16][3] = {
+    {  18,  18,  20 }, KC_TERM_STRING, KC_TERM_COMMENT, KC_TERM_FUNCTION,
+    KC_TERM_KEYWORD, { 197, 134, 192 }, KC_TERM_KEY, KC_TERM_TEXT,
+    { 110, 112, 118 }, { 241,  76,  76 }, KC_TERM_NUMBER, { 229, 200, 120 },
+    KC_TERM_KEYWORD, { 214, 154, 210 }, KC_TERM_KEY, { 240, 240, 240 },
+};
+
+// Monokai Extended, the true colors of Claude Code's diffs (and of bat), as
+// the editor's. Only these exact text colors: any other is the program's own
+static void KC_TermSyntaxColor(uint8_t rgb[3])
+{
+    static const struct { uint8_t from[3], to[3]; } colors[] = {
+        { { 249,  38, 114 }, KC_TERM_KEYWORD },     // Keywords, operators
+        { { 102, 217, 239 }, KC_TERM_KEYWORD },     // Types, storage
+        { { 166, 226,  46 }, KC_TERM_FUNCTION },
+        { { 230, 219, 116 }, KC_TERM_STRING },
+        { { 190, 132, 255 }, KC_TERM_NUMBER },      // Numbers, constants
+        { { 117, 113,  94 }, KC_TERM_COMMENT },
+        { { 253, 151,  31 }, KC_TERM_TEXT },        // Parameters
+        { { 248, 248, 242 }, KC_TERM_TEXT },
+    };
+    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+        if (memcmp(rgb, colors[i].from, 3) != 0) continue;
+        memcpy(rgb, colors[i].to, 3);
+        return;
+    }
+}
+// < COLORS
+
 // > CELLS
 static KC_TermCell KC_TermConvertCell(const VTermScreen *screen, const VTermScreenCell *source)
 {
@@ -161,6 +204,7 @@ static KC_TermCell KC_TermConvertCell(const VTermScreen *screen, const VTermScre
     vterm_screen_convert_color_to_rgb(screen, &fg);
     vterm_screen_convert_color_to_rgb(screen, &bg);
     cell.fg[0] = fg.rgb.red; cell.fg[1] = fg.rgb.green; cell.fg[2] = fg.rgb.blue;
+    KC_TermSyntaxColor(cell.fg);
     cell.bg[0] = bg.rgb.red; cell.bg[1] = bg.rgb.green; cell.bg[2] = bg.rgb.blue;
     return cell;
 }
@@ -280,17 +324,10 @@ bool KC_TermInit(KC_Terminal *term, int rows, int cols)
     vterm_screen_enable_altscreen(term->screen, 1);
     vterm_screen_enable_reflow(term->screen, true);
     vterm_screen_reset(term->screen, 1);
-    // The 16 ANSI colors, readable on a dark background (libvterm's blue is not)
-    static const uint8_t palette[16][3] = {
-        {  20,  20,  20 }, { 205,  49,  49 }, {  13, 188, 121 }, { 229, 229,  16 },
-        {  36, 114, 200 }, { 188,  63, 188 }, {  17, 168, 205 }, { 204, 204, 204 },
-        { 102, 102, 102 }, { 241,  76,  76 }, {  35, 209, 139 }, { 245, 245,  67 },
-        {  59, 142, 234 }, { 214, 112, 214 }, {  41, 184, 219 }, { 229, 229, 229 },
-    };
     VTermState *state = vterm_obtain_state(term->vt);
     for (int i = 0; i < 16; i++) {
         VTermColor color;
-        vterm_color_rgb(&color, palette[i][0], palette[i][1], palette[i][2]);
+        vterm_color_rgb(&color, KC_TERM_PALETTE[i][0], KC_TERM_PALETTE[i][1], KC_TERM_PALETTE[i][2]);
         vterm_state_set_palette_color(state, i, &color);
     }
     return true;

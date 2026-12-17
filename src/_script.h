@@ -15,15 +15,16 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
-//   restart                  File > Restart (it builds first); the commands after it run in the new one
+//   restart [N]              File > Build and restart, or ship N's version (synced and built first); the commands after it run in the new one
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
 //   maximize N               ship N's cockpit filling the screen
 //   screen claude|chat       the selected cockpit's main monitor
-//   button BUILD|...|HIDE    a button of the selected ship's cockpit
+//   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   menu file|recent|options a menu of the menu bar, open
 //   image N                  the selected ship's N-th image, in the image window
+//   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
 //   hangar N | launch N      ship N to the hangar, or back in orbit
 //   view active|hangar       the orbit window's tab
 //   front                    the orbit window in front
@@ -33,14 +34,41 @@
 //   event {json}             a hook event, as Claude Code would send it
 //   status {json}            its status line's JSON (the context window)
 //   move x y                 the mouse, in screen pixels
+//   fullscreen               Options > Fullscreen
+//
+// A scripted run never opens a window on the desktop (it would take the
+// focus): it starts again in a headless gamescope, unless it is in one
+// already. KC_VISIBLE=1 shows it.
 #include "_ui_desk.h"
 
 // > INDEX
 void    KC_ScriptStep(double now);
+bool    KC_ScriptHeadless(char **argv);    // First thing in main; false: no gamescope, do not start
 const char *KC_ScriptRest(void);    // The commands not run yet, NULL without any
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
+
+bool KC_ScriptHeadless(char **argv)
+{
+    const char *script = getenv("KC_SCRIPT"), *visible = getenv("KC_VISIBLE");
+    if (script == NULL || script[0] == '\0' || (visible != NULL && visible[0] != '\0')) return true;
+    if (getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL) return true;
+    KC_Settings settings;
+    KC_SettingsLoad(&settings);
+    char width[16], height[16], self[KC_PATH_MAX];
+    snprintf(width, sizeof(width), "%d", settings.width);
+    snprintf(height, sizeof(height), "%d", settings.height);
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (length <= 0) return false;
+    self[length] = '\0';
+    char *args[32] = { "gamescope", "--backend", "headless", "-W", width, "-H", height, "--", self };
+    int count = 9;
+    for (int i = 1; argv[0] != NULL && argv[i] != NULL && count < 31; i++) args[count++] = argv[i];
+    execvp(args[0], args);
+    fprintf(stderr, "KC_SCRIPT runs without a window in gamescope, which is missing (KC_VISIBLE=1 shows the window)\n");
+    return false;
+}
 
 static void KC_ScriptShot(const char *path)
 {
@@ -124,8 +152,9 @@ static void KC_ScriptRun(char *command)
         for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)
             if (GUI_CTX.state->window_s[i].id != 0) GUI_MinimizeWindow(GUI_CTX.state->window_s[i].id);
     }
+    else if (strcmp(command, "fullscreen") == 0) KC_DeskToggleFullscreen();
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
-    else if (strcmp(command, "restart") == 0)   KC_AppRestart();
+    else if (strcmp(command, "restart") == 0)   { if (argument[0] != '\0') KC_AppRestartShip(atoi(argument) - 1); else KC_AppRestart(); }
     else if (strcmp(command, "ship") == 0) {
         char *name = strchr(argument, '|'), *prompt = NULL;
         if (name != NULL) { *name++ = '\0'; prompt = strchr(name, '|'); }
@@ -133,6 +162,7 @@ static void KC_ScriptRun(char *command)
         // As its Launch button: the dialog goes away
         if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
+    else if (strcmp(command, "commander") == 0) KC_SpaceTalkCommander(strcmp(argument, "status") == 0 ? KC_COMMANDER_PROMPT : strcmp(argument, "clean") == 0 ? KC_COMMANDER_CLEAN : NULL);
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
     else if (strcmp(command, "screen") == 0 && APP.session >= 0) KC_SpaceSetScreen(APP.session, strcmp(argument, "chat") == 0 ? 1 : 2);
     else if (strcmp(command, "maximize") == 0) {

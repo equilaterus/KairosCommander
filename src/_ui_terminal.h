@@ -90,7 +90,7 @@ static void KC_TerminalKeys(KC_Terminal *term, int slot, int page)
         { KEY_PAGE_UP, VTERM_KEY_PAGEUP }, { KEY_PAGE_DOWN, VTERM_KEY_PAGEDOWN },
         { KEY_F1, VTERM_KEY_FUNCTION(1) }, { KEY_F2, VTERM_KEY_FUNCTION(2) }, { KEY_F3, VTERM_KEY_FUNCTION(3) },
         { KEY_F4, VTERM_KEY_FUNCTION(4) }, { KEY_F8, VTERM_KEY_FUNCTION(8) }, { KEY_F9, VTERM_KEY_FUNCTION(9) },
-        { KEY_F10, VTERM_KEY_FUNCTION(10) }, { KEY_F11, VTERM_KEY_FUNCTION(11) }, { KEY_F12, VTERM_KEY_FUNCTION(12) },
+        { KEY_F10, VTERM_KEY_FUNCTION(10) }, { KEY_F12, VTERM_KEY_FUNCTION(12) },
     };
     bool ctrl = KC_CtrlDown(), shift = KC_ShiftDown();
     VTermModifier mod = KC_TermModifiers();
@@ -298,7 +298,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
 // > WINDOW
 void KC_TerminalContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     if (!APP.project_open) {
         GUI_GridForY(KC_ROW_H);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "Open a project to start terminals in it.");

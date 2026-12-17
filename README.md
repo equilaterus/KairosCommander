@@ -23,8 +23,8 @@ Without an argument it reopens the last project, or shows the launcher.
 
 ## Using it
 
-Kairos Commander looks like a 1993 PC space simulator. Space is the
-background; the desk has three columns: two ship cockpits side by side, and
+Kairos Commander looks like a 1993 PC space simulator, over
+ImKairos's Voronoi wallpaper; the desk has three columns: two ship cockpits side by side, and
 at the right the **Orbit** over the **Project** (the files of the focused
 ship's worktree). Every one is an ImKairos window: drag a title to undock it,
 drop it on a slot's target to dock it, drag the edges to resize the columns
@@ -34,7 +34,7 @@ them.
 - **Orbit**: the Earth and a ship per agent session, in its own window. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
-  the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Each ship flies its own lane, in order, top
+  the project, a name and an optional first prompt (several lines: Enter or **Launch** sends it, Shift+Enter is a new line). Each ship flies its own lane, in order, top
   to bottom, and moves right toward the Earth as its context window fills
   (Claude Code's own numbers, from its status line: `CTX 45%`); the dotted
   **LIMIT** before the Earth is the window's end. With nothing reported yet it
@@ -69,15 +69,38 @@ them.
   (its build, run or test; never Claude Code), **Code** (the Editor window),
   **Diff** (`git diff HEAD`), **Terminal** (Claude Code's own screen and the
   shells); F7 builds and F6 tests. The cockpit brought to the front is the
-  selected ship: the Project window shows its worktree. **Hide** or Escape put
-  the cockpit away; every session keeps running in the background. Up to 12
-  ships (`KC_MAX_SESSIONS`).
+  selected ship: the Project window shows its worktree. **Hangar** sends
+  the ship to the hangar and puts its cockpit away (**Launch** there brings it
+  back to the orbit); Escape only puts the cockpit away. Every session keeps
+  running in the background. Up to 24 ships in
+  orbit (`KC_MAX_ORBIT`); those in the hangar do not count.
 - **Orbit and Project**: the right column is part of the desk: no title bar,
   they are not closed nor moved. The Orbit has two tabs: **Active** (the lanes:
   the ships not in the hangar, the most recently active that fit) and
   **Hangar** (every ship in a list: its state and context, **Open** its
   cockpit, **Hangar** to put it away from the orbit, **Launch** to bring it
   back; the session goes on either way).
+- **Commander**: a ship that watches over the others. **Commander**,
+  under the Orbit's tabs (or `C`), launches one on the selected ship's project and
+  it reports on the fleet; then the button is **Talk to commander**: its cockpit,
+  with the keyboard in it. **Status** asks it how every ship is, **Clean up** to
+  send those that are done to the hangar (without a commander, they launch it
+  with that). While there is one, the three use it and never launch another. A
+  ship whose name or prompt's first line is just "Commander" (or "Comandante")
+  is one too. **Commander** in New ship launches another, with the
+  prompt written there. It speaks in summaries (the overview first, in a table;
+  details when asked) and can send ships to the hangar and bring them back (ask
+  it to hide those that are done), and pass your instructions to them, waking
+  up those that are not running. In the Orbit it flies first, twice as big and
+  outlined in gold; its cockpit's title bar is gold too. The IDE keeps every ship's state for it in
+  `sessions/<id>/fleet.md` and carries out the files it writes in
+  `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
+  `tell <id> <instruction>`).
+  Its protocol (what it may do, when a ship is done, how the work is integrated,
+  how it speaks) is [`assets/commander.md`](assets/commander.md): it comes with
+  the repository, every commander loads it when its Claude Code starts, and you
+  change how yours works by editing it. It follows each project's own rules
+  (AGENTS.md, CLAUDE.md) first.
 - **Images**: when a ship's messages name image files (paths or markdown
   links, relative to its worktree), the cockpit lists them over the
   instruction field; one opens in the **Image** window (fitted, read again when
@@ -86,15 +109,26 @@ them.
   works. An image clicked in the Project window opens there too.
 - **Menu bar**: **File** (New ship, Change project: any project in the Project
   window and the editor, Build and restart, Exit), **Recent** (the projects
-  opened before), **Options** (fullscreen, music, the GUI font: ShareTech or
-  Unifont, the text font: Unifont or pixel, the text size: 1x, 1.5x, 2x, 3x or
-  4x with **-** and **+**, dock the desk again). **Build and restart** saves the
-  open files, builds the IDE's own checkout (`run/build-linux.sh`; on SteamOS
-  with the compiler of VSCodium's Flatpak), then closes as Exit does and starts
-  the new executable in the same process; if the build fails the IDE goes on,
-  with the first error at the top and all of them in `bin/restart-build.log`.
-  After it the ships that were running resume their conversations, their
-  cockpits open again. What they or the terminals were doing is cut.
+  opened before), **Options** (fullscreen: on
+  by default and kept in `settings.ini`, music, the GUI font: ShareTech or
+  Unifont, the text font: Unifont or pixel, the text size: 1x, 1.5x, 2x, 3x
+  or 4x with **-** and **+**, dock the desk again). **Build and restart** saves the open files,
+  syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
+  compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
+  executable in the same process; if the build fails the IDE goes on, with the
+  first error at the top and all of them in `bin/restart-build.log`. After it
+  the ships that were running resume their conversations, their cockpits open
+  again. What they or the terminals were doing is cut.
+- **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
+  itself) tries that ship's version **without merging it to `dev`**: it merges
+  `dev` (the main checkout's branch) and its upstream into the ship's branch,
+  builds its worktree, uncommitted changes too, and restarts with it. `dev` does
+  not change and nothing is pushed. The menu bar says which version is being
+  tried; **File > Build and restart: back to dev** returns. When there are
+  conflicts (or changes not committed in the way) nothing is merged nor
+  restarted: a window tells the files, and **Send to a new ship** launches one
+  that solves them in its own worktree and brings them to the first if it can.
+  Needs git 2.38.
 
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
@@ -105,7 +139,11 @@ line). Nothing is changed in your Claude Code configuration. `claude` is taken
 from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
 Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 
-- **Steam Deck mode** (Options, on by default): a see-through keyboard on the
+- **Fullscreen** (F11 or Options): the window manager's real one, over panels and
+  title bars; on by default and kept for the next start. **Fullscreen keeps focus** (on by
+  default) takes the focus back when another window opens by itself and says so;
+  Alt+Tab goes to that window. `[window] fullscreen, keep_focus` in `settings.ini`.
+- **Steam Deck mode** (Options, off by default): a see-through keyboard on the
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a

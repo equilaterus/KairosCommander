@@ -24,11 +24,19 @@
 #define KC_COLOR_SELECT     (Color){  28,  84, 140, 255 }
 #define KC_COLOR_NUMBER     (Color){ 110, 112, 118, 255 }
 #define KC_COLOR_CARET      (Color){ 226, 222, 200, 255 }
-#define KC_COLOR_TERM_BG    (Color){  22,  22,  24, 255 }
+#define KC_COLOR_TERM_BG    (Color){  37,  37,  40, 255 }   // The file editor's
 #define KC_COLOR_TERM_FG    (Color){ 212, 212, 212, 255 }
 #define KC_COLOR_SCROLL     (Color){  50,  51,  56, 255 }
 #define KC_COLOR_THUMB      (Color){ 100, 102, 110, 255 }
 #define KC_COLOR_DIR        (Color){ 222, 132,  82, 255 }
+
+// The windows with a title bar: ImKairos draws the bar in the window's theme,
+// so two palettes the IDE does not use are the light (Gray) and the dark
+// (Abstractica) windows with a dark bar and white text (KC_DeskSetupColors).
+// Their contents go back to the surface's own theme with KC_WindowSurface
+#define KC_LOOK_TITLE_LIGHT EGUI_ThemeColor_Purple
+#define KC_LOOK_TITLE_DARK  EGUI_ThemeColor_Sky
+#define KC_LOOK_TITLE_GOLD  EGUI_ThemeColor_KairosOrange    // A commander's cockpit
 
 // > INDEX
 bool    KC_MonoLoad(KC_Mono *mono, float scale);
@@ -39,6 +47,7 @@ void    KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color
 float   KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint);
 int     KC_MonoWidth(int codepoint);
 EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color);
+void    KC_WindowSurface(const GUI_Window *window);     // First in the contents of a window with a title
 void    KC_DrawScrollbar(Rectangle track, float offset, float content, float visible, bool vertical);
 
 // > IMPLEMENTATION
@@ -56,6 +65,12 @@ EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color)
     case EGUI_ThemeColor_Orange:    return EGUI_ThemeColor_KairosOrange;
     default:                        return color;
     }
+}
+
+void KC_WindowSurface(const GUI_Window *window)
+{
+    if (window->colors == KC_LOOK_TITLE_LIGHT || window->colors == KC_LOOK_TITLE_GOLD) GUI_SetThemeColors(EGUI_ThemeColor_Gray);
+    if (window->colors == KC_LOOK_TITLE_DARK)   GUI_SetThemeColors(EGUI_ThemeColor_Abstractica);
 }
 
 // Unifont with every character of the IDE's text, `size` px high
