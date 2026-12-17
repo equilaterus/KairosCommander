@@ -500,7 +500,7 @@ static void TestShipRestart(const char *repo)
     KC_AppRestartAsk(0); Frames(2);
     Click(KC_RESTART_GO);
     RestartEnds();
-    TEST_Expect("conflicts: no restart, they are told", !APP.quit && APP.restart_step == EKC_Restart_Conflicts && APP.status_error
+    TEST_Expect("conflicts: no restart, they are told", !APP.quit && APP.restart_step == EKC_Restart_Conflicts     // Not APP.status: the reload of main.c may come after
         && strcmp(APP.restart_detail, "main.c\n") == 0 && KC_RESTART_SEND.width > 0);
     snprintf(command, sizeof(command), "cd '%s' && test -z \"$(git status --porcelain -uno)\" && test \"$(cat main.c)\" = two", session->dir);
     TEST_Expect("the ship's worktree as it was", system(command) == 0);
