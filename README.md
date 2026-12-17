@@ -182,8 +182,10 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you
   do: **Launch**, or the **Send** beside Talk at the bottom of the cockpit.
   whisper.cpp does it on this computer, in the language spoken; install it once
-  with `sh run/build-voice.sh` (190 MB). Recording needs PipeWire's `pw-record`.
-  **No sound** on the button while you speak: the microphone does not hear you
+  with `sh run/build-voice.sh` (190 MB); with Vulkan it runs on the GPU, about
+  2 s instead of 10 on a Steam Deck. Recording needs PipeWire's `pw-record`.
+  The light on the button is green while the microphone hears you; **No sound**
+  there when nothing has been heard at all: the microphone does not hear you
   (SteamOS silences what it does not take for a near voice); speak nearer or
   choose another one in the system's sound settings.
 - A ship launched without a name takes one from its prompt.

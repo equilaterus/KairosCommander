@@ -235,6 +235,7 @@ void    KC_RenameContents(GUI_Window *window);
 // screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
 void    KC_SpaceTalk(int session);
 void    KC_SpaceVoicePoll(void);
+bool    KC_SpaceVoiceDeaf(void);   // Nothing heard yet, for a while
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
@@ -1341,6 +1342,12 @@ static void KC_TalkListening(bool listening)
     else            ResumeMusicStream(SPACE.music);
 }
 
+// Nothing heard since it listens: Talk says so. Not a pause after words
+bool KC_SpaceVoiceDeaf(void)
+{
+    return SPACE.voice.state == EKC_Voice_Recording && SPACE.voice.loud == 0 && SPACE.voice.quiet >= KC_VOICE_DEAF;
+}
+
 // What its Talk does now: the dictation may be another's
 static EKC_Voice KC_TalkState(int index)
 {
@@ -1417,11 +1424,19 @@ static void KC_TalkButton(int index, Rectangle shape)
     bool recording  = voice == EKC_Voice_Recording;
     int seconds     = (int)(GetTime() - SPACE.voice.started);
     // Said here, while it can still be mended, not only in the menu bar
-    bool deaf       = recording && SPACE.voice.quiet >= KC_VOICE_DEAF;
+    bool deaf       = recording && KC_SpaceVoiceDeaf();
     bool failed     = SPACE.voice_ship == index && SPACE.voice.error[0] != '\0' && GetTime() - SPACE.voice_failed < 8;
+    // Its light, at the left, is on while the microphone hears something
+    bool lit        = recording && SPACE.voice.loud > 0 && SPACE.voice.quiet < 3;
+    float lamp      = recording ? fminf(shape.height - 6, 14) : 0;
     if (GUI_Button(GUI_MakeBoxColor(shape, recording ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Orange),
-            recording ? deaf ? "No sound" : TextFormat("Stop %d:%02d", seconds / 60, seconds % 60) : voice != EKC_Voice_Idle ? "Writing..." : failed ? "Not written" : "Talk", NULL))
+            recording ? deaf ? "  No sound" : TextFormat("  Stop %d:%02d", seconds / 60, seconds % 60) : voice != EKC_Voice_Idle ? "Writing..." : failed ? "Not written" : "Talk", NULL))
         KC_SpaceTalk(index);
+    if (lamp > 0) {
+        Vector2 center = { shape.x + 4 + lamp / 2, shape.y + shape.height / 2 };
+        DrawCircleV(center, lamp / 2, BLACK);
+        DrawCircleV(center, lamp / 2 - 1, lit ? (Color){ 140, 255, 110, 255 } : (Color){ 70, 30, 30, 255 });
+    }
 }
 
 // < TALK
@@ -2198,7 +2213,7 @@ void KC_NewShipContents(GUI_Window *window)
     SPACE.talk_rect = GUI_GridNextX();
     KC_TalkButton(KC_TALK_NEW_SHIP, SPACE.talk_rect);
     bool failed     = SPACE.voice_ship == KC_TALK_NEW_SHIP && SPACE.voice.error[0] != '\0';
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), voice == EKC_Voice_Recording ? (SPACE.voice.quiet >= KC_VOICE_DEAF ? "Not heard: speak nearer" : "Listening") : voice != EKC_Voice_Idle ? "Writing what you said"
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), voice == EKC_Voice_Recording ? (KC_SpaceVoiceDeaf() ? "Not heard: speak nearer" : "Listening") : voice != EKC_Voice_Idle ? "Writing what you said"
         : failed ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     // As a commander: it watches over the other ships, with this prompt or a report first

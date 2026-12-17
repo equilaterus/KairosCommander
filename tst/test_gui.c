@@ -1175,6 +1175,8 @@ static bool ClaudeRepeats(void)
 }
 
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
+static bool VoiceDeaf(void)      { return KC_SpaceVoiceDeaf(); }
+static bool VoiceHeard(void)     { return SPACE.voice.blocks > 30; }
 
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
 static void TestTalkCockpit(void)
@@ -1233,7 +1235,7 @@ static void TestTalk(void)
     snprintf(voice, sizeof(voice), "%s/voice", base);
     mkdir(voice, 0755);
     static const char *files[3][2] = {
-        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 20000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
+        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 200000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
         { "whisper-cli", "#!/bin/sh\nfor f; do :; done\nprintf ' Arregla el menú.\\n' > \"$f.txt\"\n" },
         { "model.bin", "model" },
     };
@@ -1252,6 +1254,27 @@ static void TestTalk(void)
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
     TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
     TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
+    // 5 s of silence, and the same after some words
+    snprintf(path, sizeof(path), "%s/silence.raw", voice);
+    FILE *sound = fopen(path, "w");
+    for (int i = 0; i < 160000; i++) fputc(0, sound);
+    fclose(sound);
+    setenv("KC_TEST_SOUND", path, 1);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("nothing heard: Talk says so while it listens", WaitFor(VoiceDeaf, 3));
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("and it writes nothing", WaitFor(VoiceIdle, 3) && strstr(SPACE.voice.error, "Not heard") != NULL);
+    snprintf(path, sizeof(path), "%s/words.raw", voice);
+    sound = fopen(path, "w");
+    for (int i = 0; i < 40000; i++) fputc(i * 7919 % 251, sound);
+    for (int i = 0; i < 160000; i++) fputc(0, sound);
+    fclose(sound);
+    setenv("KC_TEST_SOUND", path, 1);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("a pause after words is not the microphone", WaitFor(VoiceHeard, 3) && SPACE.voice.loud > 0 && !KC_SpaceVoiceDeaf());
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("and they are written", WaitFor(VoiceIdle, 3) && SPACE.voice.error[0] == '\0');
+    snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First Arregla el menú.");
     setenv("KC_TEST_SOUND", "/dev/zero", 1);
     KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
