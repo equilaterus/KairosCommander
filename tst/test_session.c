@@ -297,6 +297,21 @@ static void TestWorktree(void)
     KC_SessionFree(&session);
 }
 
+static void TestAutoName(void)
+{
+    char name[40], slug[32];
+    KC_SessionAutoName("Hola, quiero que arregles el menú de la terminal por favor", "/p/game", name, sizeof(name));
+    CHECK(strcmp(name, "Arregles menú terminal") == 0);
+    KC_SessionSlug(name, slug, sizeof(slug));
+    CHECK(strcmp(slug, "arregles-menu-terminal") == 0);
+    KC_SessionAutoName("Please fix src/main.c: it crashes", "/p/game", name, sizeof(name));
+    CHECK(strcmp(name, "Fix src main.c") == 0);
+    KC_SessionAutoName("  ¿por qué?\n", "/p/game", name, sizeof(name));
+    CHECK(strcmp(name, "game") == 0);
+    KC_SessionAutoName("", "/p/game", name, sizeof(name));
+    CHECK(strcmp(name, "game") == 0);
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-session-XXXXXX");
@@ -311,6 +326,7 @@ int main(void)
     TestJson();
     TestEvents();
     TestOutbox();
+    TestAutoName();
     TestWorktree();
 
     char command[400];

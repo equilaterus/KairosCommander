@@ -198,8 +198,20 @@ static void KC_ExplorerTree(Rectangle area)
     EndScissorMode();
 }
 
+// ImKairos #101 paints the title bar's dark band, with the focus or under the
+// mouse, also in a window with no title bar: behind its first controls. The
+// window's own background again over it, until it is fixed there.
+static void KC_DrawPlainTop(const GUI_Window *window)
+{
+    float border    = GUI_GetFontSetup(GUI_CTX.setup->font)->border * GUI_CTX.state->scale;
+    Rectangle in    = AddRect(window->shape, border, border, -border * 2, -border * 2);
+    GUI_DrawWindowGradient(in, GUI_GetThemeColors(window->colors).bg_color_1, 0.10f);
+    GUI_DrawPattern(in, EGUI_Pattern_Diagonal, SnapFloat(FloatMax(1, GUI_CTX.state->scale)));
+}
+
 void KC_ExplorerContents(GUI_Window *window)
 {
+    KC_DrawPlainTop(window);
     // Whose files: the ship whose worktree is open, named in the title too
     static char title[96];
     KC_Session *ship = KC_AppSession();

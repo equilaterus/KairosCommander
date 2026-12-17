@@ -24,6 +24,8 @@
 //   image N                  the selected ship's N-th image, in the image window
 //   hangar N | launch N      ship N to the hangar, or back in orbit
 //   view active|hangar       the orbit window's tab
+//   front                    the orbit window in front
+//   talk                     New ship's Talk, or its Stop
 //   input text               the selected cockpit's field (\n: a new line)
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
@@ -103,6 +105,8 @@ static void KC_ScriptRun(char *command)
         }
         out[at] = '\0';
     }
+    else if (strcmp(command, "front") == 0)     { GUI_SetFocus(NULL); GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID); }
+    else if (strcmp(command, "talk") == 0)      KC_NewShipTalk();
     else if (strcmp(command, "view") == 0)      SPACE.orbit_tab = strcmp(argument, "hangar") == 0;
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {

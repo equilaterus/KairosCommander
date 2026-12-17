@@ -745,6 +745,20 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
         KC_AppStatus(true, "Not a directory: %s", repo);
         return false;
     }
+    // Without a name, one from its prompt; numbered if another ship has it
+    char automatic[sizeof(APP.sessions[0].name)];
+    while (*name == ' ') name++;
+    if (name[0] == '\0') {
+        char base[sizeof(automatic) - 8];
+        KC_SessionAutoName(prompt, directory, base, sizeof(base));
+        snprintf(automatic, sizeof(automatic), "%s", base);
+        for (int number = 2, i = 0; i < APP.session_count; i++) {
+            if (strcmp(APP.sessions[i].name, automatic) != 0) continue;
+            snprintf(automatic, sizeof(automatic), "%s %d", base, number++);
+            i = -1;
+        }
+        name = automatic;
+    }
     KC_Session *session = &APP.sessions[APP.session_count];
     if (!KC_SessionNew(session, directory, name, prompt)) {
         KC_AppStatus(true, "Cannot make a session in %s", directory);

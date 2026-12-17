@@ -58,6 +58,14 @@ void KC_DeskToggleGuiFont(void)
     KC_AppStatus(false, "GUI font: %s", APP.settings.gui_unifont ? "Unifont" : "ShareTech");
 }
 
+// Steam Deck mode: a keyboard on the screen for whatever is being written
+void KC_DeskToggleDeckMode(void)
+{
+    APP.settings.deck_mode = !APP.settings.deck_mode;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard" : "Steam Deck mode off");
+}
+
 // Under the menu bar
 Rectangle KC_DeskLimits(void)
 {
@@ -112,13 +120,14 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(5, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(6, KC_MENU_W);
     bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
     if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     ToggleBorderlessWindowed();
     if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
     if (KC_MenuItem(menu, 4, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 5, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
     GUI_EndOverlay(menu, true);
 }
 
@@ -353,6 +362,8 @@ static void KC_DeskSplash(double elapsed)
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
+        KC_KeyboardBegin();
+        KC_NewShipVoicePoll();
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
         KC_SpaceBegin();
@@ -369,11 +380,13 @@ void KC_DeskFrame(GUI_State *state, bool update)
                 KC_DeskCapture();
             GUI_EndDraw();
         EndTextureMode();
+        KC_KeyboardDraw(APP.settings.deck_mode);
     }
     BeginDrawing();
         ClearBackground(BLACK);
         KC_SpacePresent();
         DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);
+        KC_KeyboardPresent(APP.settings.keyboard_opacity);
         KC_DeskSplash(GetTime() - APP.started);
         KC_SpaceDrawCursor();
     EndDrawing();

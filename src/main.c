@@ -8,6 +8,8 @@
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
 //   _session.h                                                  agent sessions: hooks, worktrees (tested)
 //   _ui_diff.h _ui_space.h                                      the Diff window; Orbital and Cockpit views
+//   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
+//   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts
 //   _script.h                                                   KC_SCRIPT, headless checks
 #define IDE_SYNTAX_HL 0
@@ -16,6 +18,7 @@
 #define GUI_BORDERS   0     // and no outline around windows
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "3rd/stb_truetype.h"
+#include "_keyboard_input.h"     // Before ImKairos: the input of the on-screen keyboard
 #include "global.h"
 #include "gui.h"
 #include "examples/voronoi.h"     // ImKairos's wallpaper, as in its smoke demo
@@ -46,6 +49,7 @@ static double KC_Milliseconds(struct timespec from)
 
 static bool KC_InputActivity(void)
 {
+    if (KC_KEYS.captured && KC_RawMouseDown()) return true;
     if (Vector2Length(GetMouseDelta()) > 0 || GetMouseWheelMove() != 0 || IsWindowResized()) return true;
     for (int button = 0; button <= MOUSE_BUTTON_BACK; button++)
         if (IsMouseButtonDown(button)) return true;
@@ -152,6 +156,8 @@ int main(int argc, char **argv)
     KC_AppCloseAllTerminals();
     for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
     KC_MusicStop();
+    KC_VoiceCancel(&SPACE.voice);
+    KC_KeyboardUnload();
     KC_SpaceUnload();
     KC_HistorySave(&APP.history);
     KC_MonoUnload(&APP.mono);

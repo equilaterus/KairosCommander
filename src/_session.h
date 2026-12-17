@@ -180,6 +180,7 @@ const char *KC_SessionCurrentTask(const KC_Session *session);
 bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
+void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size);
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
@@ -480,17 +481,55 @@ static void KC_SessionUuid(char *out, size_t size)
 }
 
 // Letters, digits and '-' only: a name for the branch and the directory
+// The plain letter of an accented one (UTF-8, two bytes), 0 for anything else
+static char KC_PlainLetter(const char *p)
+{
+    static const char *from[] = { "á", "é", "í", "ó", "ú", "ü", "ñ", "Á", "É", "Í", "Ó", "Ú", "Ü", "Ñ" };
+    for (int i = 0; i < 14; i++) if (strncmp(p, from[i], 2) == 0) return "aeiouunaeiouun"[i];
+    return 0;
+}
+
 static void KC_SessionSlug(const char *name, char *out, size_t size)
 {
     size_t at = 0;
     for (const char *p = name; *p != '\0' && at + 1 < size && at < 24; p++) {
-        char c = (char)tolower((unsigned char)*p);
+        char c = (char)tolower((unsigned char)*p), plain = KC_PlainLetter(p);
+        if (plain != 0) { c = plain; p++; }
         if (isalnum((unsigned char)c)) out[at++] = c;
         else if (at > 0 && out[at - 1] != '-') out[at++] = '-';
     }
     while (at > 0 && out[at - 1] == '-') at--;
     if (at == 0 && size > 4) { memcpy(out, "ship", 4); at = 4; }
     out[at] = '\0';
+}
+
+// A name for a ship without one: the first three words of its prompt that
+// say something (Spanish or English), or the project's name
+void KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size)
+{
+    static const char *skip = " a al algo and ahi ahí an are as at aqui aquí be can con como cómo could de del el en es esa ese eso esta está "
+        "este esto for from hay i if in is it la las le lo los me mi my necesito need of on or para please podrias podrías por porque "
+        "favor puedes que qué quiero se si sí so su te that the there this to un una uno want we with y ya you your hola hello hi ";
+    size_t at = 0;
+    int words = 0;
+    out[0] = '\0';
+    for (const char *p = prompt; *p != '\0' && words < 3; ) {
+        while (*p != '\0' && !isalnum((unsigned char)*p) && (unsigned char)*p < 0xC3) p++;
+        const char *start = p;
+        while (isalnum((unsigned char)*p) || (unsigned char)*p >= 0x80 || ((*p == '_' || *p == '-' || *p == '.') && isalnum((unsigned char)p[1]))) p++;
+        size_t length = (size_t)(p - start);
+        if (length == 0) { if (*p != '\0') p++; continue; }
+        char word[40];
+        if (length > sizeof(word) - 3 || length > 24) continue;
+        snprintf(word, sizeof(word), " %.*s ", (int)length, start);
+        for (char *c = word; *c != '\0'; c++) *c = (char)tolower((unsigned char)*c);
+        if (strstr(skip, word) != NULL) continue;
+        if (at + length + 2 > size || at + length > 32) break;
+        at += (size_t)snprintf(out + at, size - at, "%s%.*s", at ? " " : "", (int)length, start);
+        words++;
+    }
+    if (at == 0) snprintf(out, size, "%s", KC_Basename(repo));
+    else out[0] = (char)toupper((unsigned char)out[0]);
 }
 
 bool KC_SessionEventsDir(const KC_Session *session, char *out, size_t size)

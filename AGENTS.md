@@ -14,6 +14,8 @@
   chrome. Only generally reusable controls go upstream.
 - `lib/libvterm` is vendored libvterm 0.3.3 (MIT), unmodified; `run/build-libs.sh`
   builds it. Do not edit it.
+- `_keyboard.h` and `_keyboard_input.h` (the on-screen keyboard) will move to
+  ImKairos: only raylib and the GUI in them, nothing of the IDE.
 - Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`,
   `_session.h`) have
   tests in `tst/` that use real files and

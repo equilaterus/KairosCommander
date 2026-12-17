@@ -7,6 +7,7 @@
 #define GUI_BORDERS   0     // and no outline around windows
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "3rd/stb_truetype.h"
+#include "_keyboard_input.h"     // Before ImKairos: the input of the on-screen keyboard
 #include "global.h"
 #include "gui.h"
 #include "tests/input.h"
@@ -595,6 +596,98 @@ static void TestShips(void)
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 
+// A touch of a key of the on-screen keyboard
+static void Tap(const char *label)
+{
+    Rectangle key = KC_KeyboardKeyShape(label);
+    TEST_Expect(label, key.width > 0);
+    TEST_Click(Center(key)); Frame();
+    Frame();
+}
+
+// Steam Deck mode: the keyboard shows for the field being written, types in
+// it without taking its focus, and goes to the other side of a field it covers
+static void TestKeyboard(void)
+{
+    APP.settings.deck_mode = true;
+    GUI_SetFocus(NULL); Frames(2);
+    TEST_Expect("nothing to write: no keyboard", !KC_KeyboardShown());
+    KC_SpaceOpenNewShip(project); Frames(2);
+    SPACE.new_prompt[0] = '\0';
+    KC_KEYS.physical = false; Frames(2);
+    TEST_Expect("New ship's prompt: the keyboard, at the bottom", KC_KeyboardShown() && KC_KeyboardShape().y > 400);
+    Tap("Shift"); Tap("h"); Tap("o"); Tap("l"); Tap("´"); Tap("a"); Tap("Space"); Tap("ñ"); Tap("Enter"); Tap("#+="); Tap("{");
+    TEST_ExpectString("its keys type in the prompt", SPACE.new_prompt, "Holá ñ\n{");
+    TEST_Expect("which keeps the focus", GUI_IsFocused(SPACE.new_prompt));
+    Tap("Erase"); Tap("Erase");
+    TEST_ExpectString("Erase erases", SPACE.new_prompt, "Holá ñ");
+    TEST_Drag(Center(KC_KeyboardKeyShape("Erase")));
+    TEST_IN.mouse_pressed = true; Frame();
+    Frames(60);
+    TEST_Release(); Frames(2);
+    TEST_ExpectString("held, it repeats", SPACE.new_prompt, "");
+    Tap("abc"); Tap("x"); Tap("Ctrl"); Tap("a"); Tap("y");
+    TEST_ExpectString("Ctrl goes with the next key: select all, replaced", SPACE.new_prompt, "y");
+    Tap("Move");
+    TEST_Expect("Move: to the top", KC_KeyboardShape().y == 0);
+    Tap("Hide");
+    TEST_Expect("Hide puts it away, the focus stays", !KC_KeyboardShown() && GUI_IsFocused(SPACE.new_prompt));
+    // A field down there: the keyboard at the top
+    GUI_Window *window = GUI_GetWindow(KC_NEW_SHIP_ID);
+    float y = window->shape.y;
+    window->shape.y = 400; Frames(2);
+    TEST_Click(Center(KC_KB.field)); Frames(3);
+    TEST_Expect("a click shows it again, not over the field", KC_KeyboardShown() && KC_KeyboardShape().y == 0);
+    window->shape.y = y;
+    TEST_Type("z"); Frames(2);
+    TEST_Expect("typing on a real keyboard puts it away", !KC_KeyboardShown());
+    KC_SettingsSave(&APP.settings);
+    KC_Settings saved;
+    KC_SettingsLoad(&saved);
+    TEST_Expect("the mode is kept in settings.ini", saved.deck_mode && saved.keyboard_opacity == 0.75f);
+    APP.settings.deck_mode = false; Frame();
+}
+
+static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
+
+// New ship's Talk: a click listens, another writes it in the prompt
+static void TestTalk(void)
+{
+    setenv("KC_VOICE", "/no/such/directory", 1);
+    KC_SpaceOpenNewShip(project); Frames(2);
+    snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First");
+    TEST_Click(Center(SPACE.talk_rect)); Frames(2);
+    TEST_Expect("without whisper.cpp, Talk says how to install it", VoiceIdle() && strstr(SPACE.voice.error, "build-voice.sh") != NULL);
+    char voice[300], path[400];
+    snprintf(voice, sizeof(voice), "%s/voice", base);
+    mkdir(voice, 0755);
+    static const char *files[3][2] = {
+        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 9000 /dev/zero > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
+        { "whisper-cli", "#!/bin/sh\nfor f; do :; done\nprintf ' Arregla el menú.\\n' > \"$f.txt\"\n" },
+        { "model.bin", "model" },
+    };
+    for (int i = 0; i < 3; i++) {
+        snprintf(path, sizeof(path), "%s/%s", voice, files[i][0]);
+        FILE *file = fopen(path, "w");
+        fputs(files[i][1], file);
+        fclose(file);
+        chmod(path, 0755);
+    }
+    setenv("KC_VOICE", voice, 1);
+    TEST_Click(Center(SPACE.talk_rect)); Frames(2);
+    TEST_Expect("Talk listens", SPACE.voice.state == EKC_Voice_Recording);
+    FramesFor(0.15);
+    TEST_Click(Center(SPACE.talk_rect)); Frame();
+    TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
+    TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
+    KC_NewShipTalk(); Frame();
+    GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
+    TEST_Expect("the window away: nobody listens", VoiceIdle());
+    SPACE.new_prompt[0] = '\0';
+    unsetenv("KC_VOICE");
+}
+
 static void TestExplorerPrompts(void)
 {
     char path[1024];
@@ -641,6 +734,8 @@ int main(void)
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) return 1;
 
     KC_AppInit();
+    TEST_Expect("Steam Deck mode is on by default", APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
+    APP.settings.deck_mode = false;     // Its keyboard only in TestKeyboard
     InitArtWorkingDirectory();
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1280, 800, "GUI test: Kairos Commander");
@@ -669,6 +764,8 @@ int main(void)
     TestExplorerPrompts();
     TestDocking();
     TestShips();
+    TestKeyboard();
+    TestTalk();
 
     KC_AppCloseProject();
     KC_AppCloseAllTerminals();

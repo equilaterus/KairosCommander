@@ -88,6 +88,15 @@ deleted by the IDE, and a status line command that writes its context window
 to `sessions/<id>/status.json` (in these sessions it replaces your own status
 line). Nothing is changed in your Claude Code configuration.
 
+- **Steam Deck mode** (Options, on by default): a see-through keyboard on the
+  screen while a text field, the editor or a terminal is written. It goes to the
+  top when the field is at the bottom (**Move** changes it, **Hide** puts it away
+  until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
+  real keyboard types. `[steam_deck] mode, keyboard_opacity` in `settings.ini`.
+- **Talk** (New ship): dictates the prompt; a second click (**Stop**) writes it.
+  whisper.cpp does it on this computer, in the language spoken; install it once
+  with `sh run/build-voice.sh` (190 MB). Recording needs PipeWire's `pw-record`.
+- A ship launched without a name takes one from its prompt.
 - **Music**: Broky's *Drift Over D* (`art/broky/ai/mus`) plays repeating in the
   background; a file in `assets/music/` (the first by name: mp3, ogg, wav, flac,
   xm, mod) or `[sound] music = path` in `settings.ini` replaces it, `volume`

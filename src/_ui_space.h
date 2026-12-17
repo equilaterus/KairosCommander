@@ -25,6 +25,8 @@
 // assets/space/cockpit.ini. Sessions are KC_Session (_session.h): this module
 // only draws them and keeps where each ship is drawn (KC_ShipView).
 #include "_ui_diff.h"
+#include "_keyboard.h"
+#include "_voice.h"
 
 #define KC_LOOK_WINDOWS     EGUI_ThemeColor_Gray
 #define KC_LOOK_NAV         EGUI_ThemeColor_Gray
@@ -157,6 +159,8 @@ typedef struct {
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
     char            new_prompt[2048];
+    KC_Voice        voice;          // Dictation into its prompt
+    Rectangle       talk_rect;      // Where its Talk button was drawn
 } KC_Space;
 
 static KC_Space SPACE;
@@ -182,6 +186,8 @@ void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit bu
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
+void    KC_NewShipTalk(void);                   // Dictate its prompt; again, enough
+void    KC_NewShipVoicePoll(void);
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
@@ -1218,6 +1224,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     // says so; a click takes it back into the field.
     GUI_GridForCols(6, input_h);
     cockpit->input_rect = GUI_GridAt(0, 0);
+    KC_KeyboardField(cockpit->input, cockpit->input_rect);
     bool typed_enter = GUI_IsFocused(cockpit->input) && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !KC_ShiftDown();
     // The text as it was before Enter put its new line in it (wherever the caret is)
     static char before[sizeof(((KC_Cockpit *)0)->input)];
@@ -1633,6 +1640,44 @@ void KC_SpaceOpenNewShip(const char *repo)
     GUI_RaiseWindow(KC_NEW_SHIP_ID);
     GUI_SetFocus(SPACE.new_prompt);
 }
+
+// Dictation: the music waits while the microphone listens
+static void KC_NewShipListening(bool listening)
+{
+    if (!SPACE.audio || !SPACE.playing || !IsMusicValid(SPACE.music)) return;
+    if (listening)  PauseMusicStream(SPACE.music);
+    else            ResumeMusicStream(SPACE.music);
+}
+
+void KC_NewShipTalk(void)
+{
+    if (SPACE.voice.state == EKC_Voice_Recording) {
+        KC_VoiceStop(&SPACE.voice);
+        KC_NewShipListening(false);
+    } else if (SPACE.voice.state == EKC_Voice_Idle) {
+        if (KC_VoiceStart(&SPACE.voice, SPACE.new_prompt, sizeof(SPACE.new_prompt), GetTime())) KC_NewShipListening(true);
+        else KC_AppStatus(true, "%s", SPACE.voice.error);
+    }
+}
+
+// What was said goes into the prompt, the caret after it. Nobody listens
+// behind a closed window.
+void KC_NewShipVoicePoll(void)
+{
+    GUI_Window *window = GUI_GetWindow(KC_NEW_SHIP_ID);
+    bool recording = SPACE.voice.state == EKC_Voice_Recording;
+    if (SPACE.voice.state != EKC_Voice_Idle && (window == NULL || window->minimized)) {
+        KC_VoiceCancel(&SPACE.voice);
+    } else if (KC_VoicePoll(&SPACE.voice, GetTime())) {
+        if (SPACE.voice.error[0] != '\0') KC_AppStatus(true, "%s", SPACE.voice.error);
+        else if (GUI_IsFocused(SPACE.new_prompt)) {
+            GUI_FocusStatus *focus = &GUI_CTX.temp->focus_status;
+            focus->blink_cursor = focus->select_anchor = (int)strlen(SPACE.new_prompt);
+        }
+    }
+    if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_NewShipListening(false);
+}
+
 void KC_NewShipContents(GUI_Window *window)
 {
     (void)window;
@@ -1640,27 +1685,44 @@ void KC_NewShipContents(GUI_Window *window)
     GUI_Text(GUI_MakeBox(GUI_GridNextY()), "A ship is a Claude Code session in its own git worktree of the project.");
     GUI_GridForCols(6, KC_ROW_H);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Project");
-    GUI_Input(GUI_MakeBox(GUI_GridNextXn(4)), SPACE.new_repo, SPACE.new_repo, sizeof(SPACE.new_repo), EGUI_Input_Text);
+    Rectangle field = GUI_GridNextXn(4);
+    KC_KeyboardField(SPACE.new_repo, field);
+    GUI_Input(GUI_MakeBox(field), SPACE.new_repo, SPACE.new_repo, sizeof(SPACE.new_repo), EGUI_Input_Text);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Browse...", NULL)) {
         if (SPACE.new_repo[0] != '\0' && DirectoryExists(SPACE.new_repo)) snprintf(APP.browse_dir, sizeof(APP.browse_dir), "%s", SPACE.new_repo);
         KC_DeskOpenLauncher(true);
     }
     GUI_GridForCols(6, KC_ROW_H);
-    GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Name");
-    GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), SPACE.new_name, SPACE.new_name, sizeof(SPACE.new_name), EGUI_Input_Text);
+    GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Name (auto)");
+    field = GUI_GridNextXn(5);
+    KC_KeyboardField(SPACE.new_name, field);
+    GUI_Input(GUI_MakeBox(field), SPACE.new_name, SPACE.new_name, sizeof(SPACE.new_name), EGUI_Input_Text);
     GUI_GridForCols(6, KC_ROW_H);
     // The first prompt for Claude Code, in lines: Enter is a new line, Ctrl+Enter launches
     GUI_GridForCols(6, KC_ROW_H * 6);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Prompt");
-    GUI_Input(GUI_MakeBox(GUI_GridNextXn(5)), SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    field = GUI_GridNextXn(5);
+    KC_KeyboardField(SPACE.new_prompt, field);
+    GUI_Input(GUI_MakeBox(field), SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
     bool in_lines = GUI_IsFocused(SPACE.new_prompt);
     bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER)
               && (!in_lines || KC_CtrlDown());
     GUI_GridForCols(6, KC_ROW_H);
-    GUI_GridNextXn(4);
+    // Talk: the prompt said aloud, written at its end
+    EKC_Voice voice = SPACE.voice.state;
+    bool recording  = voice == EKC_Voice_Recording;
+    SPACE.talk_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(SPACE.talk_rect, recording ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Orange),
+            recording ? "Stop" : voice != EKC_Voice_Idle ? "Writing..." : "Talk", NULL))
+        KC_NewShipTalk();
+    int seconds = (int)(GetTime() - SPACE.voice.started);
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), recording ? TextFormat("Listening %d:%02d", seconds / 60, seconds % 60)
+        : voice != EKC_Voice_Idle ? "Writing what you said" : SPACE.voice.error);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Launch", NULL) || enter) {
-        if (KC_AppNewSession(SPACE.new_repo, SPACE.new_name, SPACE.new_prompt)) {
+        // Not without what is being said
+        if (voice != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
+        else if (KC_AppNewSession(SPACE.new_repo, SPACE.new_name, SPACE.new_prompt)) {
             SPACE.new_name[0]    = '\0';
             SPACE.new_prompt[0] = '\0';
             GUI_MinimizeWindow(KC_NEW_SHIP_ID);
@@ -1782,7 +1844,7 @@ static void KC_HangarRow(int index)
     GUI_GridForCols(3, KC_ROW_H);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), KC_ShipStateName(session->state));
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Open", NULL)) KC_SpaceOpenCockpit(index);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), session->hangar ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Abstractica),
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), session->hangar ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray),
             session->hangar ? "Launch" : "Hangar", NULL))
         KC_SpaceSetHangar(index, !session->hangar);
 }
@@ -1804,13 +1866,14 @@ static void KC_HangarList(void)
 void KC_OrbitContents(GUI_Window *window)
 {
     Rectangle area = window->workspace;
+    KC_DrawPlainTop(window);
     GUI_GridReset(area);
     // The tabs and New ship (music and fonts are in the menu bar, Options)
     static const GUI_Tab tabs[2] = { { .label = "Active" }, { .label = "Hangar" } };
     static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 2, .tabs = tabs };
     GUI_GridForCols(3, KC_ROW_H);
     GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(2)), &strip);
-    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Abstractica), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
+    if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
     if (SPACE.orbit_tab == 1) {
         SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
         KC_HangarList();
