@@ -82,9 +82,11 @@ static void TestWorkspace(void)
     settings.font_scale = 1.5f;
     settings.fullscreen = false;
     settings.width = 1000;
+    CHECK(!settings.clock_24h);
+    settings.clock_24h = true;
     CHECK(KC_SettingsSave(&settings));
     KC_SettingsLoad(&settings);
-    CHECK(settings.font_scale == 1.5f && settings.width == 1000 && !settings.fullscreen);
+    CHECK(settings.clock_24h && settings.font_scale == 1.5f && settings.width == 1000 && !settings.fullscreen);
 }
 
 static void TestCommands(void)

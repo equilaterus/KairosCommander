@@ -274,6 +274,8 @@ Rectangle KC_DeskLimits(void)
 // Options; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
 #define KC_MENU_STEP_W  40      // The - and + of the text size
+#define KC_CLOCK_TIME_W 56
+#define KC_CLOCK_HALF_W 48      // Its AM/PM button
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
@@ -355,6 +357,23 @@ void KC_DeskShowProject(const char *path)
     if (KC_AppOpenProject(path)) KC_AppShowWindow(EKC_Win_Explorer);
 }
 
+// The time at the right end of the bar. Its AM/PM is a button: 24 hours, where
+// it says 24H, and back
+static void KC_MenuClock(Rectangle bar)
+{
+    time_t now = time(NULL);
+    const struct tm *local = localtime(&now);
+    if (local == NULL) return;
+    Rectangle half  = { bar.width - KC_CLOCK_HALF_W, 0, KC_CLOCK_HALF_W, KC_MENU_H };
+    Rectangle hours = { half.x - KC_CLOCK_TIME_W, -3, KC_CLOCK_TIME_W, KC_MENU_H };    // Level with the button's text
+    int hour = APP.settings.clock_24h ? local->tm_hour : (local->tm_hour + 11) % 12 + 1;
+    GUI_Text(GUI_MakeBoxColor(hours, KC_LOOK_MENU), TextFormat(APP.settings.clock_24h ? "%02d:%02d" : "%2d:%02d", hour, local->tm_min));
+    if (GUI_Button(GUI_MakeBoxColor(half, KC_LOOK_MENU), APP.settings.clock_24h ? "24H" : local->tm_hour < 12 ? "AM" : "PM", NULL)) {
+        APP.settings.clock_24h = !APP.settings.clock_24h;
+        KC_SettingsSave(&APP.settings);
+    }
+}
+
 static void KC_DeskMenuBar(void)
 {
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
@@ -366,13 +385,15 @@ static void KC_DeskMenuBar(void)
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
-    // The last message, at the right
+    KC_MenuClock(bar);
+    // The last message, up to the clock
+    float message_w = bar.width - 3 * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
-        Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        Rectangle status = { 3 * 96 + 16, 0, message_w, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
     } else if (APP.version[0] != '\0') {
         // Never forgotten which version it is
-        Rectangle version = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        Rectangle version = { 3 * 96 + 16, 0, message_w, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
             TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
