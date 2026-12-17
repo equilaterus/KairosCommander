@@ -274,7 +274,7 @@ static void TestWorktree(void)
     CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
     session.hangar = true;
     CHECK(KC_SessionsSave(&session, 1));
-    KC_Session loaded[KC_MAX_SESSIONS];
+    static KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
     CHECK(KC_SessionsLoad(loaded, &count) && count == 1);
     CHECK(strcmp(loaded[0].id, session.id) == 0 && strcmp(loaded[0].dir, session.dir) == 0);

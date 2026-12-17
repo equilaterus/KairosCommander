@@ -72,8 +72,8 @@ them.
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
   back to the orbit); Escape only puts the cockpit away. Every session keeps
-  running in the background. Up to 24 ships, with
-  those in the hangar (`KC_MAX_SESSIONS`).
+  running in the background. Up to 24 ships in
+  orbit (`KC_MAX_ORBIT`); those in the hangar do not count.
 - **Orbit and Project**: the right column is part of the desk: no title bar,
   they are not closed nor moved. The Orbit has two tabs: **Active** (the lanes:
   the ships not in the hangar, the most recently active that fit) and
@@ -89,11 +89,13 @@ them.
   ship whose name or prompt's first line is just "Commander" (or "Comandante")
   is one too. **Commander** in New ship launches another, with the
   prompt written there. It speaks in summaries (the overview first, in a table;
-  details when asked) and can send ships to the hangar and bring them back: ask
-  it to hide those that are done. In the Orbit it flies first, twice as big and
+  details when asked) and can send ships to the hangar and bring them back (ask
+  it to hide those that are done), and pass your instructions to them, waking
+  up those that are not running. In the Orbit it flies first, twice as big and
   outlined in gold; its cockpit's title bar is gold too. The IDE keeps every ship's state for it in
   `sessions/<id>/fleet.md` and carries out the files it writes in
-  `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`).
+  `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
+  `tell <id> <instruction>`).
 - **Images**: when a ship's messages name image files (paths or markdown
   links, relative to its worktree), the cockpit lists them over the
   instruction field; one opens in the **Image** window (fitted, read again when

@@ -210,6 +210,7 @@ int     KC_AppStopCommands(void);
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
 // A ship that watches over the others: without a prompt, it reports first
 bool    KC_AppNewCommander(const char *repo, const char *name, const char *prompt);
+int     KC_AppInOrbit(void);            // Ships out of the hangar: up to KC_MAX_ORBIT
 int     KC_AppCommander(void);          // The selected ship's project's, or the last one; -1 if none
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
@@ -232,7 +233,7 @@ void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
-void    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
+bool    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
 void    KC_DeskOpenRestart(void);       // _ui_desk.h: the Restart window
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
@@ -968,11 +969,19 @@ static void KC_AppStartClaude(KC_Session *session)
     snprintf(session->activity, sizeof(session->activity), session->started ? "Resuming Claude Code" : "Starting Claude Code");
 }
 
+int KC_AppInOrbit(void)
+{
+    int count = 0;
+    for (int i = 0; i < APP.session_count; i++) count += !APP.sessions[i].hangar;
+    return count;
+}
+
 static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt, bool commander)
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
-    if (APP.session_count == KC_MAX_SESSIONS) {
-        KC_AppStatus(true, "%d ships already, with those in the hangar: no room for another", KC_MAX_SESSIONS);
+    if (KC_AppInOrbit() >= KC_MAX_ORBIT || APP.session_count == KC_MAX_SESSIONS) {
+        if (APP.session_count == KC_MAX_SESSIONS) KC_AppStatus(true, "%d ships already, the most that are kept", KC_MAX_SESSIONS);
+        else KC_AppStatus(true, "%d ships in orbit already: send one to the hangar first", KC_MAX_ORBIT);
         return false;
     }
     if (repo[0] != '/' && repo[0] != '~') snprintf(expanded, sizeof(expanded), "%s/%s", APP.launch_dir, repo);
@@ -1032,13 +1041,24 @@ int KC_AppCommander(void)
     return last;
 }
 
-// A commander's orders, `hangar <ship>` or `launch <ship>` a line each; what
-// became of them goes to its fleet.md
+// An instruction of a commander into a ship's outbox; its Claude Code starts
+// if it was not running. What stopped it, NULL if nothing did
+static const char *KC_AppTellShip(KC_Session *session, const char *text)
+{
+    if (text[0] == '\0') return "no instruction";
+    if (session->state == EKC_Ship_Failed) return "it has no worktree";
+    if (!KC_SessionOutboxPut(session, text)) return "its last instruction has not arrived yet, or this one is too long";
+    if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    return session->state == EKC_Ship_Dormant ? "its Claude Code does not start; the instruction is kept" : NULL;
+}
+
+// A commander's orders, `hangar <ship>`, `launch <ship>` or `tell <id> <text>`
+// a line each; what became of them goes to its fleet.md
 static void KC_AppPollCommander(int index, double now)
 {
     KC_Session *commander = &APP.sessions[index];
     if (now < commander->next_fleet) return;
-    char text[2048];
+    char text[2 * KC_OUTBOX_MAX];
     while (KC_SessionNextOrder(commander, text, sizeof(text))) {
         for (char *line = strtok(text, "\n"); line != NULL; line = strtok(NULL, "\n")) {
             char *order = KC_Trim(line);
@@ -1046,14 +1066,18 @@ static void KC_AppPollCommander(int index, double now)
             char *target = order + strcspn(order, " ");
             if (*target != '\0') *target++ = '\0';
             target = KC_Trim(target);
-            bool hangar = strcasecmp(order, "hangar") == 0;
+            bool hangar = strcasecmp(order, "hangar") == 0, tell = strcasecmp(order, "tell") == 0;
+            char *words = target + strcspn(target, " ");        // tell's instruction, after the id
+            if (tell && *words != '\0') *words++ = '\0';
             int ship = KC_SessionFind(APP.sessions, APP.session_count, target);
-            if (!hangar && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch)", order);
+            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell)", order);
             else if (ship < 0)      KC_SessionOrderDone(commander, "FAILED %s %.48s: no such ship, or more than one", order, target);
             else if (ship == index) KC_SessionOrderDone(commander, "FAILED %s %.48s: that is you", order, target);
             else {
-                KC_SpaceSetHangar(ship, hangar);
-                KC_SessionOrderDone(commander, "done: %s %s", order, APP.sessions[ship].name);
+                const char *failed = tell ? KC_AppTellShip(&APP.sessions[ship], KC_Trim(words))
+                                   : KC_SpaceSetHangar(ship, hangar) ? NULL : "the orbit is full";
+                if (failed != NULL) KC_SessionOrderDone(commander, "FAILED %s %s: %s", order, APP.sessions[ship].name, failed);
+                else KC_SessionOrderDone(commander, "done: %s %s", order, APP.sessions[ship].name);
             }
         }
     }

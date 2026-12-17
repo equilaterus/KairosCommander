@@ -198,7 +198,7 @@ void    KC_SpaceOpenNewShip(const char *repo);
 void    KC_SpaceTalkCommander(const char *instruction);
 void    KC_SpaceOpenOrbit(void);                // Its window, docked in its slot
 void    KC_OrbitContents(GUI_Window *window);
-void    KC_SpaceSetHangar(int session, bool hangar);    // Out of the orbit, or back
+bool    KC_SpaceSetHangar(int session, bool hangar);    // Out of the orbit, or back; false: no room there
 void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit button does
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
@@ -2000,14 +2000,19 @@ static void KC_OrbitalView(void)
 // The hangar: every ship in a list of ImKairos controls (the window scrolls),
 // those in the orbit first. A ship goes to the hangar (out of the orbit, its
 // cockpit put away, its session as it was) and back.
-void KC_SpaceSetHangar(int index, bool hangar)
+bool KC_SpaceSetHangar(int index, bool hangar)
 {
-    if (index < 0 || index >= APP.session_count) return;
+    if (index < 0 || index >= APP.session_count) return false;
     KC_Session *session = &APP.sessions[index];
+    if (!hangar && session->hangar && KC_AppInOrbit() >= KC_MAX_ORBIT) {
+        KC_AppStatus(true, "%d ships in orbit already: send one to the hangar first", KC_MAX_ORBIT);
+        return false;
+    }
     session->hangar = hangar;
     session->dirty  = true;
     if (hangar) KC_SpaceCloseCockpit(index);
     KC_AppStatus(false, hangar ? "%s: in the hangar" : "%s: back in orbit", session->name);
+    return true;
 }
 
 // Its project: the selected ship's, New ship's, or the last one

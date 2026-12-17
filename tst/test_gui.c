@@ -994,6 +994,7 @@ static bool CommanderUp(void)  { return APP.sessions[APP.session_count - 1].term
 static bool CommanderReady(void) { return APP.sessions[APP.session_count - 1].state == EKC_Ship_Ready; }
 static bool ShipAway(void)     { return APP.sessions[0].hangar; }
 static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
+static bool ShipTold(void)     { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
 
 static void Order(const KC_Session *commander, const char *order)
 {
@@ -1043,6 +1044,35 @@ static void TestCommander(void)
     TEST_Expect("another brings it back", WaitFor(ShipBack, 5));
     TEST_Expect("never itself, nor what is not an order", !commander->hangar && strstr(commander->orders_done, "that is you") != NULL
         && strstr(commander->orders_done, "FAILED burn") != NULL);
+
+    // An instruction for a ship that is asleep wakes it up, and goes to it
+    KC_Session *asleep = &APP.sessions[0];
+    KC_SessionOutboxClear(asleep);
+    if (asleep->term >= 0) KC_AppFreeTerminal(asleep->term);
+    KC_AppListTerminals();
+    asleep->term = -1; asleep->state = EKC_Ship_Dormant;
+    snprintf(order, sizeof(order), "tell %.8s push it to dev", asleep->id);
+    Order(commander, order);
+    TEST_Expect("tell: the ship wakes up", WaitFor(ShipTold, 5) && asleep->term >= 0 && APP.terms[asleep->term].running);
+    TEST_ExpectString("with its instruction", asleep->outbox, "push it to dev");
+    HookEvent(asleep, "{\"hook_event_name\":\"SessionStart\",\"source\":\"resume\"}");
+    TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
+    TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
+
+    // Full, the orbit takes no more; a ship in the hangar makes room
+    int kept = APP.session_count;
+    while (KC_AppInOrbit() < KC_MAX_ORBIT) {
+        KC_Session *filler = &APP.sessions[APP.session_count++];
+        *filler = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    }
+    TEST_Expect("a full orbit launches no other", !KC_AppNewSession(APP.sessions[0].repo, "", "") && APP.status_error);
+    KC_SpaceSetHangar(kept, true);
+    TEST_Expect("the hangar does not count against it", KC_AppInOrbit() == KC_MAX_ORBIT - 1 && KC_SpaceSetHangar(kept, false));
+    APP.sessions[kept].hangar = true;
+    APP.sessions[APP.session_count++] = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    TEST_Expect("none comes back to a full one", !KC_SpaceSetHangar(kept, false) && APP.sessions[kept].hangar);
+    APP.session_count = kept;
+    KC_SpaceOpenCockpit(count); Frames(2);
 
     KC_SpaceCloseCockpit(count); Frames(2);
     TEST_Expect("put away, the keyboard is free", !KC_SpaceCockpitShown(count) && !GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));

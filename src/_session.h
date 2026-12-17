@@ -33,12 +33,14 @@
 #include <sys/wait.h>
 #include "_project.h"
 
-#define KC_MAX_SESSIONS     24          // Those in the hangar too
+#define KC_MAX_ORBIT        24          // Ships out of the hangar
+#define KC_MAX_SESSIONS     200         // Kept in all: those in the hangar do not count against the orbit's
 #define KC_MAX_TASKS        32
 #define KC_MAX_MESSAGES     8
 #define KC_MAX_CHANGED      12
 #define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
+#define KC_SESSION_ASLEEP   20          // Times less often, both, in the hangar without Claude Code
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
 // Added to Claude Code's system prompt in a ship: how its images reach the user
 #define KC_SESSION_SYSTEM   "You run inside Kairos Commander, an IDE that shows this session in a cockpit. " \
@@ -54,7 +56,8 @@
     "FLEET: read %s/fleet.md before every report. The IDE keeps it current: id, state, hangar, context, uncommitted " \
     "changes, branch, directory, task. What is committed, pushed or merged you check with git in each directory, without changing anything.\n" \
     "ORDERS: with the Write tool, a new file %s/orders/<any name>.txt, one order per line: `hangar <id>` hides a ship " \
-    "(its session goes on), `launch <id>` brings it back. A second later fleet.md tells the result under Orders: confirm it there. " \
+    "(its session goes on), `launch <id>` brings it back, `tell <id> <instruction>` gives its Claude Code an instruction, in the same " \
+    "line, and wakes it up if it was not running: only what the user asked for or approved. A second later fleet.md tells the result under Orders: confirm it there. " \
     "When the user asks to hide the ships that are done, those are the ones not working, with a conversation, nothing uncommitted " \
     "and their commits in the development branch; leave the others and say why. Do not do the ships' work nor touch their files unless asked.\n" \
     "HOW YOU SPEAK: as an executive summary, always the overview first. One line with the verdict; one table, at most 4 narrow " \
@@ -906,6 +909,7 @@ static void KC_SessionReadStatus(KC_Session *session)
 
 void KC_SessionPoll(KC_Session *session, double now)
 {
+    double rest = session->hangar && session->state == EKC_Ship_Dormant ? KC_SESSION_ASLEEP : 1;
     if (session->setup.running && KC_ProcPoll(&session->setup)) {
         if (session->setup.exit_status != 0) {
             session->state = EKC_Ship_Failed;
@@ -919,7 +923,7 @@ void KC_SessionPoll(KC_Session *session, double now)
         session->dirty = true;
     }
     if (now >= session->next_poll) {
-        session->next_poll = now + KC_SESSION_POLL_S;
+        session->next_poll = now + KC_SESSION_POLL_S * rest;
         KC_SessionReadEvents(session, now);
         KC_SessionReadStatus(session);
     }
@@ -929,7 +933,7 @@ void KC_SessionPoll(KC_Session *session, double now)
             KC_ProcFree(&session->git);
         }
     } else if (now >= session->next_git && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0) {
-        session->next_git = now + KC_SESSION_GIT_S;
+        session->next_git = now + KC_SESSION_GIT_S * rest;
         KC_SessionStartGit(session);
     }
 }
