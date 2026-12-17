@@ -32,11 +32,32 @@ void    KC_DeskFrame(GUI_State *state, bool update);
 static const char *KC_WIN_TITLES[EKC_Win_Count] = { "Project", "Editor", "Terminal" };
 static void (*KC_WIN_CONTENTS[EKC_Win_Count])(GUI_Window *) = { KC_ExplorerContents, KC_EditorContents, KC_TerminalContents };
 
+// ImKairos's pastel palettes (light text on a middle gray, about 2:1) in the
+// same hues with dark backgrounds: every text is read on its own controls and
+// on the windows (Gray), at 4.5:1 or more (TestContrast)
+static void KC_DeskSetupColors(GUI_Theme *theme)
+{
+    theme->colors[EGUI_ThemeColor_Gray]         = GUI_MakeThemeColors(
+        (Color){ 228, 240, 238, 255 }, (Color){ 164, 184, 182, 255 },
+        (Color){ 104, 136, 134, 255 }, (Color){  48,  66,  66, 255 }, (Color){  34,  48,  48, 255 }, (Color){  24,  60,  62, 255 });
+    theme->colors[EGUI_ThemeColor_Green]        = GUI_MakeThemeColors(
+        (Color){ 214, 238, 188, 255 }, (Color){ 164, 190, 138, 255 },
+        (Color){ 128, 160,  92, 255 }, (Color){  60,  78,  42, 255 }, (Color){  54,  78,  36, 255 }, (Color){  38,  60,  24, 255 });
+    theme->colors[EGUI_ThemeColor_Red]          = GUI_MakeThemeColors(
+        (Color){ 255, 204, 194, 255 }, (Color){ 212, 152, 142, 255 },
+        (Color){ 196, 104,  92, 255 }, (Color){  98,  44,  40, 255 }, (Color){ 104,  44,  40, 255 }, (Color){  76,  28,  26, 255 });
+    theme->colors[EGUI_ThemeColor_Orange]       = GUI_MakeThemeColors(
+        (Color){ 255, 220, 180, 255 }, (Color){ 214, 170, 126, 255 },
+        (Color){ 216, 146,  92, 255 }, (Color){ 100,  60,  32, 255 }, (Color){ 112,  66,  32, 255 }, (Color){  82,  46,  20, 255 });
+    theme->colors[EGUI_ThemeColor_Abstractica].tx_color_0 = (Color){ 204, 206, 214, 255 };
+}
+
 // ShareTech for the chrome, Gray windows and bars, the editor and the
 // terminal in Abstractica. Text areas keep Unifont
 // (KC_Mono): monospaced, so columns line up.
 void KC_DeskSetupLook(GUI_Setup *setup)
 {
+    KC_DeskSetupColors(&setup->theme);
     GUI_FontSetup *share = &setup->fonts[EGUI_Font_ShareTech];
     Font font = GUI_LoadFontLatin1(BROKY_FNT_ROOT "/ShareTech-Regular.ttf", 20);
     if (!IsFontValid(font)) return;     // Unifont stays the font

@@ -709,6 +709,37 @@ static void TestExplorerPrompts(void)
     TEST_Expect("a directory with files is not deleted", access(path, F_OK) == 0);
 }
 
+// WCAG's contrast of two colors, from 1 to 21
+static float Luminance(Color color)
+{
+    float rgb[3] = { color.r / 255.0f, color.g / 255.0f, color.b / 255.0f };
+    for (int i = 0; i < 3; i++) rgb[i] = rgb[i] <= 0.04045f ? rgb[i] / 12.92f : powf((rgb[i] + 0.055f) / 1.055f, 2.4f);
+    return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+}
+
+static float Contrast(Color a, Color b)
+{
+    float la = Luminance(a), lb = Luminance(b);
+    return (fmaxf(la, lb) + 0.05f) / (fminf(la, lb) + 0.05f);
+}
+
+// Every text of the IDE's colors is read on its controls and on the windows
+static void TestContrast(void)
+{
+    static const EGUI_ThemeColor used[] = {
+        EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
+        EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
+    };
+    Color window = GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1;
+    for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
+        GUI_ThemeColors colors  = GUI_GetThemeColors(used[i]);
+        Color text              = colors.tx_color_0;
+        float lowest            = fminf(Contrast(text, window), Contrast(text, colors.bg_color_1));
+        lowest                  = fminf(lowest, fminf(Contrast(text, colors.bg_color_2), Contrast(text, colors.bg_color_3)));
+        TEST_Expect(TextFormat("theme color %d is readable (%.1f:1)", used[i], lowest), lowest >= 4.5f);
+    }
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-gui-XXXXXX");
@@ -755,6 +786,7 @@ int main(void)
     DockIDE();
     Frames(3);
 
+    TestContrast();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();
