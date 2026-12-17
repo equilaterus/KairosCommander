@@ -173,6 +173,58 @@ static bool SetupDone(KC_Session *session) { return !session->setup.running && s
 static bool GitDone(KC_Session *session)   { return session->git_ok && session->files > 0; }
 static bool EventsRead(KC_Session *session) { return session->events > 0; }
 
+// A hook of report.sh as Claude Code runs it; its exit code
+static int Report(const char *directory, const char *event, const char *json)
+{
+    char command[2 * KC_PATH_MAX + 600];
+    snprintf(command, sizeof(command), "printf '%%s' '%s' | sh '%s/report.sh' %s >'%s/out' 2>&1", json, directory, event, base);
+    int status = system(command);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// A ship has to report its tasks: what it is told, the hook that refuses to
+// go on without them, and the list it writes
+static void TestReport(KC_Session *session, const char *settings, const char *system_prompt)
+{
+    char directory[KC_PATH_MAX], path[KC_PATH_MAX + 32], text[256], json[512];
+    KC_SessionEventsDir(session, directory, sizeof(directory));
+    *strrchr(directory, '/') = '\0';
+    snprintf(path, sizeof(path), "%s/tasks.md", directory);
+    CHECK(strstr(system_prompt, path) != NULL && strstr(system_prompt, "{SESSION}") == NULL);
+    CHECK(*KC_JsonSkip(settings) == '\0' && strstr(settings, "report.sh' prompt") != NULL && strstr(settings, "report.sh' tool") != NULL);
+    CHECK(KC_JsonString(KC_JsonFirst(KC_JsonGet(KC_JsonGet(settings, "permissions"), "allow")), text, sizeof(text)) && strstr(text, "/tasks.md)") != NULL);
+
+    const char *edit = "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"/a.c\"}}", *bash = "{\"tool_name\":\"Bash\",\"tool_input\":{}}";
+    CHECK(Report(directory, "tool", edit) == 0);        // No instruction yet
+    CHECK(Report(directory, "prompt", "{}") == 0);
+    CHECK(Report(directory, "tool", edit) == 2);        // Not without its list
+    CHECK(Report(directory, "tool", bash) == 0);        // It may look around first
+    CHECK(Report(directory, "tool", "{\"agent_id\":\"a1\",\"tool_name\":\"Edit\"}") == 0);
+    snprintf(json, sizeof(json), "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"%s\"}}", path);
+    CHECK(Report(directory, "tool", json) == 0);        // The list itself
+    FILE *file = fopen(path, "w");
+    CHECK(file != NULL);
+    fputs("# Plan\n[x] Leer\n- [>] Escribir el men\xc3\xba\n    [x] uno\n    [ ] dos\n[!] Probar: no compila\n[ ] Subir\n[ ]\n", file);
+    fclose(file);
+    CHECK(Report(directory, "tool", edit) == 0);
+    session->next_poll = 0;
+    KC_SessionPoll(session, 100.5);
+    int done, total, subs;
+    KC_SessionProgress(session, &done, &total);
+    CHECK(session->task_count == 6 && total == 4 && done == 1 && KC_SessionPercent(session) == 37);     // 1.5 of 4
+    CHECK(session->tasks[1].state == EKC_Task_Active && strcmp(session->tasks[1].text, "Escribir el men\xc3\xba") == 0);
+    CHECK(KC_TaskSubs(session, 1, &subs) == 2 && subs == 1 && session->tasks[2].sub && !session->tasks[4].sub);
+    CHECK(session->tasks[4].state == EKC_Task_Failed && strcmp(KC_TaskStateName(session->tasks[4].state), "FAILED") == 0);
+    CHECK(strcmp(KC_SessionCurrentTask(session), "Escribir el men\xc3\xba") == 0);
+    // The next instruction asks for it again; looking around has an end, and
+    // refusing too
+    usleep(20000);
+    CHECK(Report(directory, "prompt", "{}") == 0);
+    for (int i = 0; i < 7; i++) CHECK(Report(directory, "tool", bash) == 0);
+    for (int i = 0; i < 3; i++) CHECK(Report(directory, "tool", bash) == 2);
+    CHECK(Report(directory, "tool", edit) == 0);
+}
+
 static void TestWorktree(void)
 {
     char command[2048];
@@ -241,6 +293,12 @@ static void TestWorktree(void)
     session.next_poll = 0;
     KC_SessionPoll(&session, 100);
     CHECK(session.ctx_known && session.ctx_percent == 40 && session.ctx_tokens == 400000 && session.ctx_size == 1000000 && strcmp(session.model, "Opus") == 0);
+    // The limits of the plan, when it has them
+    CHECK(!session.limit_hours.known && !session.limit_week.known);
+    KC_SessionApplyStatus(&session, "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":76,\"resets_at\":1797498000},\"seven_day\":{\"used_percentage\":12.5,\"resets_at\":1797746400}}}");
+    CHECK(session.limit_hours.known && session.limit_hours.used == 76 && session.limit_hours.resets == 1797498000);
+    CHECK(session.limit_week.known && session.limit_week.used == 12.5f && session.limit_week.resets == 1797746400);
+    TestReport(&session, argv[2], argv[8]);
     // Before the first answer it says nothing: the ship keeps what it knew
     KC_SessionApplyStatus(&session, "{\"context_window\":{\"context_window_size\":1000000,\"current_usage\":null,\"used_percentage\":null}}");
     CHECK(session.ctx_known && session.ctx_percent == 40);
@@ -263,7 +321,8 @@ static void TestWorktree(void)
 
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
-        "{\"content\":\"A | B\",\"status\":\"completed\",\"activeForm\":\"Doing A\"}]}}");
+        "{\"content\":\"ignored: it keeps its tasks.md\",\"status\":\"pending\",\"activeForm\":\"\"}]}}");
+    KC_SessionApplyTasks(&session, "[x] A | B\n    [!] Part\n");
     // A long answer with lines (longer than any line buffer) and an
     // instruction that had not arrived: both whole the next time
     static char long_text[6100], long_json[6300];
@@ -279,7 +338,8 @@ static void TestWorktree(void)
     CHECK(KC_SessionsLoad(loaded, &count) && count == 1);
     CHECK(strcmp(loaded[0].id, session.id) == 0 && strcmp(loaded[0].dir, session.dir) == 0);
     CHECK(loaded[0].started && loaded[0].state == EKC_Ship_Dormant && loaded[0].term == -1);
-    CHECK(loaded[0].task_count == 1 && loaded[0].tasks[0].state == EKC_Task_Done && strcmp(loaded[0].tasks[0].active, "Doing A") == 0);
+    CHECK(loaded[0].task_count == 2 && loaded[0].tasks[0].state == EKC_Task_Done && strcmp(loaded[0].tasks[0].text, "A   B") == 0);
+    CHECK(loaded[0].tasks[1].sub && !loaded[0].tasks[0].sub && loaded[0].tasks[1].state == EKC_Task_Failed);
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
@@ -321,9 +381,10 @@ static void TestCommander(void)
     mkdir(plain, 0755);
     CHECK(KC_SessionNew(&ships[0], plain, "Boss", "") && KC_SessionNew(&ships[1], plain, "Fix | menu", "Arregla\nel menú"));
     CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9 && strstr(argv[8], "COMMANDER") == NULL
-          && KC_JsonGet(argv[2], "permissions") == NULL);
+          && strstr(argv[8], "/tasks.md") != NULL && strstr(argv[2], "report.sh") != NULL && strstr(argv[2], "/tasks.md)") != NULL);
     ships[0].commander = true;
     CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
+    CHECK(strstr(argv[2], "report.sh") == NULL && strstr(argv[8], "tasks.md") == NULL);     // It gives orders, it has no list
     snprintf(name, sizeof(name), "sessions/%s/orders/", ships[0].id);
     CHECK(strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL && strstr(argv[8], "image") != NULL);
     // The protocol of the repository, whole: its orders, the buttons, its directory

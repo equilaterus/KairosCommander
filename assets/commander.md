@@ -8,7 +8,8 @@ do not do the ships' work nor touch their files, unless the user asks you to.
 ## The fleet
 
 - Read `{SESSION}/fleet.md` before every report. The IDE keeps it current: id,
-  state, hangar, context, uncommitted changes, branch, directory, task.
+  state, hangar, context used, tasks (how many are OK, as the ship reports them),
+  uncommitted changes, branch, directory, task.
 - What is committed, pushed or merged you check with git in each ship's directory
   (`git fetch` first), without changing anything.
 - A ship is DONE when it is not working, has a conversation, has nothing

@@ -11,9 +11,15 @@
 //                             their stdin) to a file of its own in the
 //                             session's events directory. KC_SessionPoll reads
 //                             them in order, applies them and deletes them:
-//                             prompts, tools, the task list (TodoWrite,
-//                             TaskCreate, TaskUpdate), permission requests,
-//                             the end of a turn with Claude's last message.
+//                             prompts, tools, permission requests, the end of
+//                             a turn with Claude's last message.
+//   its task list             tasks.md, which every ship but a commander is
+//                             told to keep (KC_SESSION_REPORT); a hook
+//                             (report.sh) stops its tools until it has written
+//                             it for the instruction it is on. Claude Code's
+//                             own list (TodoWrite, TaskCreate, TaskUpdate),
+//                             which not every version has, counts without it.
+//   its status line           the context window and the account's limits.
 //   git                       `git status` and `git diff --numstat` in the
 //                             worktree, run as child processes that are read
 //                             without blocking.
@@ -21,6 +27,8 @@
 //   $XDG_CONFIG_HOME/kairos-commander/
 //       sessions.ini                    the sessions and what they knew
 //       sessions/<id>/events/           events not read yet
+//       sessions/<id>/tasks.md          its task list, written by its Claude Code
+//       sessions/<id>/report.sh         the hook that makes it write it
 //       sessions/<id>/fleet.md          a commander's: every ship, as the IDE knows it
 //       sessions/<id>/orders/           a commander's orders not carried out yet
 //       worktrees/<name>-<id8>/         the worktrees (branch kc/<name>-<id8>)
@@ -35,7 +43,7 @@
 
 #define KC_MAX_ORBIT        24          // Ships out of the hangar
 #define KC_MAX_SESSIONS     200         // Kept in all: those in the hangar do not count against the orbit's
-#define KC_MAX_TASKS        32
+#define KC_MAX_TASKS        64          // With their subtasks
 #define KC_MAX_MESSAGES     8
 #define KC_MAX_CHANGED      12
 #define KC_SESSION_GIT_S    3.0         // Seconds between git checks of a session
@@ -47,6 +55,14 @@
     "When you make or refer to an image (a screenshot, a diagram, a render), write its file path " \
     "(absolute, or relative to the working directory), for example as a markdown link: the cockpit " \
     "lists it and opens it in a window. To show how something looks, save a screenshot and give its path."
+// And in every ship but a commander: the report the user follows it by
+#define KC_SESSION_REPORT   "The user follows your progress in that cockpit by the task list you keep in the file " \
+    "{SESSION}/tasks.md, with the Write and Edit tools. It is required: at each new instruction, before you work " \
+    "on it, rewrite the file for that instruction, and edit it the moment a task starts, ends or fails, never all " \
+    "at the end. A line per task, in order, a few words in the user's language: `[ ] pending`, `[>] in progress`, " \
+    "`[x] done`, `[!] failed: why`. Subtasks, only when they help, go under their task indented four spaces, with " \
+    "the same marks. A small request is one task. When your turn ends it must say how things really are. " \
+    "Do not talk about this file to the user."
 // What the Orbit's buttons ask a commander
 #define KC_COMMANDER_PROMPT "Fleet report"
 #define KC_COMMANDER_CLEAN  "Clean up the fleet: hide the ships that are done"
@@ -78,6 +94,7 @@ typedef enum {
     EKC_Task_Pending,
     EKC_Task_Active,
     EKC_Task_Done,
+    EKC_Task_Failed,
 } EKC_Task;
 
 typedef struct {
@@ -85,7 +102,15 @@ typedef struct {
     char            text[160];
     char            active[160];    // What Claude says while doing it
     EKC_Task        state;
+    bool            sub;            // Of the last task before it that is not one
 } KC_Task;
+
+// A limit of the account's plan, as Claude Code's status line gives it
+typedef struct {
+    bool            known;
+    float           used;           // 0..100
+    long            resets;         // When it starts again, Unix time
+} KC_Limit;
 
 typedef enum {
     EKC_Ship_Dormant,       // Claude Code is not running: it resumes when selected
@@ -141,6 +166,7 @@ typedef struct {
     char            error[200];
     KC_Task         tasks[KC_MAX_TASKS];
     int             task_count;
+    long            tasks_mtime;            // Of its tasks.md as read, 0 without one
     KC_Message      messages[KC_MAX_MESSAGES];  // Oldest first
     int             message_count;
     int             events;                 // Events read since it opened
@@ -151,7 +177,8 @@ typedef struct {
     float           ctx_percent;            // 0..100
     long            ctx_tokens, ctx_size;
     char            model[48];
-    long            status_mtime;
+    long            status_mtime;           // Milliseconds
+    KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week, at status_mtime
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -189,7 +216,9 @@ bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, c
 void    KC_SessionPoll(KC_Session *session, double now);
 void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
-// Claude Code's status line JSON (its context window), as it gives it
+// A tasks.md: `[x] a task` a line, its subtasks indented; other lines do not count
+void    KC_SessionApplyTasks(KC_Session *session, const char *text);
+// Claude Code's status line JSON (its context window, the plan's limits), as it gives it
 void    KC_SessionApplyStatus(KC_Session *session, const char *json);
 // Claude Code keeps its conversation: there is something to resume
 bool    KC_SessionHasConversation(const KC_Session *session);
@@ -198,7 +227,11 @@ bool    KC_SessionHasConversation(const KC_Session *session);
 const char *KC_ClaudePath(char *out, size_t size);
 // The argv to start Claude Code for it (resuming its conversation), in `store`
 int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
-void    KC_SessionProgress(const KC_Session *session, int *done, int *total);
+void    KC_SessionProgress(const KC_Session *session, int *done, int *total);   // Subtasks do not count
+int     KC_SessionPercent(const KC_Session *session);       // Of its tasks, with what their subtasks add; -1 without any
+float   KC_TaskPart(const KC_Session *session, int task);   // 0..1 done, by its subtasks while it is in progress
+int     KC_TaskSubs(const KC_Session *session, int task, int *done);
+const char *KC_TaskStateName(EKC_Task state);
 const char *KC_SessionCurrentTask(const KC_Session *session);
 bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
@@ -486,18 +519,56 @@ bool KC_SessionWaitsForUser(const KC_Session *session)
 
 void KC_SessionProgress(const KC_Session *session, int *done, int *total)
 {
+    *done = *total = 0;
+    for (int i = 0; i < session->task_count; i++) {
+        if (session->tasks[i].sub) continue;
+        *total += 1;
+        *done  += session->tasks[i].state == EKC_Task_Done;
+    }
+}
+
+int KC_TaskSubs(const KC_Session *session, int task, int *done)
+{
+    int count = 0;
     *done = 0;
-    *total = session->task_count;
-    for (int i = 0; i < session->task_count; i++) *done += session->tasks[i].state == EKC_Task_Done;
+    for (int i = task + 1; i < session->task_count && session->tasks[i].sub; i++, count++)
+        *done += session->tasks[i].state == EKC_Task_Done;
+    return count;
+}
+
+float KC_TaskPart(const KC_Session *session, int task)
+{
+    int done, count = KC_TaskSubs(session, task, &done);
+    if (session->tasks[task].state == EKC_Task_Done) return 1;
+    return session->tasks[task].state == EKC_Task_Active && count > 0 ? (float)done / count : 0;
+}
+
+int KC_SessionPercent(const KC_Session *session)
+{
+    int done, total;
+    float parts = 0;
+    KC_SessionProgress(session, &done, &total);
+    if (total == 0) return -1;
+    if (done == total) return 100;
+    for (int i = 0; i < session->task_count; i++)
+        if (!session->tasks[i].sub) parts += KC_TaskPart(session, i);
+    int percent = (int)(100 * parts / total + 0.01f);
+    return percent > 99 ? 99 : percent;
+}
+
+const char *KC_TaskStateName(EKC_Task state)
+{
+    static const char *names[] = { "PENDING", "IN PROGRESS", "OK", "FAILED" };
+    return names[state];
 }
 
 const char *KC_SessionCurrentTask(const KC_Session *session)
 {
     for (int i = 0; i < session->task_count; i++)
-        if (session->tasks[i].state == EKC_Task_Active)
+        if (session->tasks[i].state == EKC_Task_Active && !session->tasks[i].sub)
             return session->tasks[i].active[0] ? session->tasks[i].active : session->tasks[i].text;
     for (int i = 0; i < session->task_count; i++)
-        if (session->tasks[i].state == EKC_Task_Pending) return session->tasks[i].text;
+        if (session->tasks[i].state == EKC_Task_Pending && !session->tasks[i].sub) return session->tasks[i].text;
     return session->prompt;
 }
 
@@ -672,6 +743,7 @@ static void KC_SessionToolSummary(const char *tool, const char *input, char *out
 static void KC_SessionTasks(KC_Session *session, const char *tool, const char *input)
 {
     char text[160], status[32], id[16];
+    if (session->tasks_mtime != 0) return;      // It keeps its tasks.md: that one
     if (strcmp(tool, "TodoWrite") == 0) {
         session->task_count = 0;
         for (const char *item = KC_JsonFirst(KC_JsonGet(input, "todos")); item != NULL && session->task_count < KC_MAX_TASKS; item = KC_JsonNext(item)) {
@@ -739,7 +811,11 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         if (input != NULL) KC_SessionTasks(session, tool, input);
-        if (input != NULL) KC_SessionToolSummary(tool, input, session->activity, sizeof(session->activity));
+        // Its report is not what it is doing
+        char file[KC_PATH_MAX] = "";
+        if (input != NULL) KC_JsonField(input, "file_path", file, sizeof(file));
+        bool report = strstr(file, session->id) != NULL && strcmp(KC_Basename(file), "tasks.md") == 0;
+        if (input != NULL && !report) KC_SessionToolSummary(tool, input, session->activity, sizeof(session->activity));
     } else if (strcmp(event, "PostToolUse") == 0 || strcmp(event, "PostToolUseFailure") == 0) {
         if (session->state == EKC_Ship_Permission) session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
@@ -848,13 +924,114 @@ static void KC_SessionReadGit(KC_Session *session)
     }
 }
 
+// > TASKS
+void KC_SessionApplyTasks(KC_Session *session, const char *text)
+{
+    session->task_count = 0;
+    session->dirty      = true;
+    for (const char *line = text; *line != '\0' && session->task_count < KC_MAX_TASKS; ) {
+        const char *end = line + strcspn(line, "\r\n"), *p = line;
+        int indent = 0;
+        for (; *p == ' ' || *p == '\t'; p++) indent += *p == '\t' ? 4 : 1;
+        if ((*p == '-' || *p == '*') && p[1] == ' ') p += 2;        // As a Markdown list
+        if (end - p > 3 && p[0] == '[' && p[2] == ']') {
+            KC_Task *task = &session->tasks[session->task_count];
+            memset(task, 0, sizeof(*task));
+            task->sub   = indent >= 2 && session->task_count > 0;
+            task->state = p[1] == 'x' || p[1] == 'X' ? EKC_Task_Done : p[1] == '>' ? EKC_Task_Active
+                        : p[1] == '!' ? EKC_Task_Failed : EKC_Task_Pending;
+            for (p += 3; p < end && *p == ' '; p++) { }
+            size_t length = (size_t)(end - p);
+            if (length >= sizeof(task->text)) {
+                length = sizeof(task->text) - 1;
+                while (length > 0 && ((unsigned char)p[length] & 0xC0) == 0x80) length--;      // Whole characters
+            }
+            memcpy(task->text, p, length);
+            if (length > 0) session->task_count++;
+        }
+        line = end + strspn(end, "\r\n");
+    }
+}
+
+static long KC_FileMs(const struct stat *info)
+{
+    return (long)info->st_mtime * 1000 + info->st_mtim.tv_nsec / 1000000;
+}
+
+static void KC_SessionReadTasks(KC_Session *session)
+{
+    char name[96], path[KC_PATH_MAX], text[32768];
+    struct stat info;
+    snprintf(name, sizeof(name), "sessions/%s/tasks.md", session->id);
+    if (!KC_ConfigPath(name, path, sizeof(path)) || stat(path, &info) != 0 || KC_FileMs(&info) == session->tasks_mtime) return;
+    FILE *file = fopen(path, "r");
+    if (file == NULL) return;
+    size_t got = fread(text, 1, sizeof(text) - 1, file);
+    fclose(file);
+    text[got] = '\0';
+    session->tasks_mtime = KC_FileMs(&info);
+    KC_SessionApplyTasks(session, text);
+}
+
+// The hook that makes a ship report: `report.sh prompt|tool|after`, with the
+// hook's JSON on its stdin. From an instruction (.turn) until tasks.md is
+// written, what changes files is refused, and any tool from the eighth call;
+// three times at most, so that a ship that cannot write it still works. A
+// list that gets old in a long turn is reminded every 40 calls. Subagents
+// (agent_id) do not report.
+static const char *KC_REPORT_HOOK =
+    "#!/bin/sh\n"
+    "# Written by Kairos Commander: makes Claude Code report its tasks\n"
+    "cd \"$(dirname \"$0\")\" || exit 0\n"
+    "input=$(cat)\n"
+    "own=\"$(basename \"$PWD\")/tasks.md\"\n"
+    "case $input in *'\"agent_id\":\"'*) exit 0 ;; esac\n"
+    "count() { echo x >> \"$1\"; wc -l < \"$1\"; }\n"
+    "case $1 in\n"
+    "prompt)\n"
+    "    : > .turn; rm -f .calls .refused .since\n"
+    "    echo \"Kairos Commander: first write the task list of this instruction in $PWD/tasks.md, and keep it current as you go.\" ;;\n"
+    "tool)\n"
+    "    case $input in *\"$own\"*) exit 0 ;; esac\n"
+    "    [ -f .turn ] || exit 0\n"
+    "    [ tasks.md -nt .turn ] && exit 0\n"
+    "    calls=$(count .calls)\n"
+    "    case $input in\n"
+    "    *'\"tool_name\":\"Edit\"'*|*'\"tool_name\":\"Write\"'*|*'\"tool_name\":\"NotebookEdit\"'*) ;;\n"
+    "    *) [ \"$calls\" -ge 8 ] || exit 0 ;;\n"
+    "    esac\n"
+    "    [ \"$(count .refused)\" -le 3 ] || exit 0\n"
+    "    echo \"Report first: write your task list for this instruction in $PWD/tasks.md (a line per task: [ ] pending, [>] in progress, [x] done, [!] failed), then do this again.\" >&2\n"
+    "    exit 2 ;;\n"
+    "after)\n"
+    "    case $input in *\"$own\"*) rm -f .since; exit 0 ;; esac\n"
+    "    [ -f .turn ] || exit 0\n"
+    "    [ $(($(count .since) % 40)) -eq 0 ] || exit 0\n"
+    "    echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Kairos Commander: your tasks.md has not changed for a while. If it no longer says how things are, update it.\"}}' ;;\n"
+    "esac\n"
+    "exit 0\n";
+// < TASKS
+
 // > CONTEXT
-// The status line command of Claude Code gets, as JSON, its context window:
+// The status line command of Claude Code gets, as JSON, the limits of the
+// account's plan (rate_limits, in a subscription) and its context window:
 // context_window_size, used_percentage (null before the first answer) and
 // current_usage (the tokens of the last request). It writes it to
 // sessions/<id>/status.json; the ship is drawn from it.
+static void KC_LimitRead(const char *limits, const char *key, KC_Limit *out)
+{
+    const char *limit = limits != NULL ? KC_JsonGet(limits, key) : NULL;
+    double used = 0, resets = 0;
+    if (limit == NULL || !KC_JsonNumber(KC_JsonGet(limit, "used_percentage"), &used)) return;
+    KC_JsonNumber(KC_JsonGet(limit, "resets_at"), &resets);
+    *out = (KC_Limit){ true, used < 0 ? 0 : used > 100 ? 100 : (float)used, (long)resets };
+}
+
 void KC_SessionApplyStatus(KC_Session *session, const char *json)
 {
+    const char *limits = KC_JsonGet(json, "rate_limits");
+    KC_LimitRead(limits, "five_hour", &session->limit_hours);
+    KC_LimitRead(limits, "seven_day", &session->limit_week);
     const char *window = KC_JsonGet(json, "context_window");
     double size = 0, percent = 0, tokens = 0, part;
     if (window == NULL) return;
@@ -888,8 +1065,8 @@ static void KC_SessionReadStatus(KC_Session *session)
     char path[KC_PATH_MAX];
     struct stat info;
     if (!KC_SessionStatusPath(session, path, sizeof(path)) || stat(path, &info) != 0) return;
-    if ((long)info.st_mtime * 1000 + info.st_mtim.tv_nsec / 1000000 == session->status_mtime) return;
-    session->status_mtime = (long)info.st_mtime * 1000 + info.st_mtim.tv_nsec / 1000000;
+    if (KC_FileMs(&info) == session->status_mtime) return;
+    session->status_mtime = KC_FileMs(&info);
     FILE *file = fopen(path, "r");
     if (file == NULL) return;
     char json[16384];
@@ -919,6 +1096,7 @@ void KC_SessionPoll(KC_Session *session, double now)
         session->next_poll = now + KC_SESSION_POLL_S * rest;
         KC_SessionReadEvents(session, now);
         KC_SessionReadStatus(session);
+        KC_SessionReadTasks(session);
     }
     if (session->git.running) {
         if (KC_ProcPoll(&session->git)) {
@@ -1031,8 +1209,20 @@ const char *KC_ClaudePath(char *out, size_t size)
     return out;
 }
 
-// A commander's system prompt: the ships' own, then its protocol with its
-// directory in it. Its length, as snprintf
+// A text with the session's directory for each {SESSION}. Its length, as snprintf
+static size_t KC_WithDirectory(const char *text, const char *directory, char *out, size_t size)
+{
+    const char *mark = "{SESSION}", *next;
+    size_t at = 0;
+    for (const char *p = text; *p != '\0' && at < size; p = next != NULL ? next + strlen(mark) : "") {
+        next = strstr(p, mark);
+        int length = next != NULL ? (int)(next - p) : (int)strlen(p);
+        at += (size_t)snprintf(out + at, size - at, "%.*s%s", length, p, next != NULL ? directory : "");
+    }
+    return at;
+}
+
+// A commander's system prompt: the ships' own, then its protocol
 static size_t KC_CommanderSystem(const char *directory, char *out, size_t size)
 {
     static char protocol[KC_COMMANDER_MAX];
@@ -1045,13 +1235,7 @@ static size_t KC_CommanderSystem(const char *directory, char *out, size_t size)
     protocol[got] = '\0';
     if (got == 0) snprintf(protocol, sizeof(protocol), "%s", KC_COMMANDER_SYSTEM);
     size_t at = (size_t)snprintf(out, size, "%s\n\n", KC_SESSION_SYSTEM);
-    const char *mark = "{SESSION}", *next;
-    for (const char *p = protocol; *p != '\0' && at < size; p = next != NULL ? next + strlen(mark) : "") {
-        next = strstr(p, mark);
-        int length = next != NULL ? (int)(next - p) : (int)strlen(p);
-        at += (size_t)snprintf(out + at, size - at, "%.*s%s", length, p, next != NULL ? directory : "");
-    }
-    return at;
+    return at < size ? at + KC_WithDirectory(protocol, directory, out + at, size - at) : at;
 }
 
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
@@ -1064,27 +1248,44 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 12) return 0;
     KC_SessionHookCommand(events, command, sizeof(command));
     KC_JsonEscape(command, escaped, sizeof(escaped));
+    char status[KC_PATH_MAX];       // Its directory
+    snprintf(status, sizeof(status), "%s", events);
+    char *slash = strrchr(status, '/');
+    if (slash != NULL) *slash = '\0';
+    // The hook that makes it report its tasks, on these events; a commander does not
+    static const char *report_on[] = { NULL, NULL, "prompt", "tool", "after" };
+    char report[KC_PATH_MAX + 32];
+    snprintf(report, sizeof(report), "%s/report.sh", status);
+    bool reports = !session->commander && KC_WriteFileAtomic(report, KC_REPORT_HOOK);
     // store: the settings JSON, then the name, then the prompt
     size_t at = 0;
     int written = snprintf(store, size, "{\"hooks\":{");
     at = (size_t)written;
     for (size_t i = 0; i < sizeof(events_names) / sizeof(events_names[0]) && at < size; i++)
-        at += (size_t)snprintf(store + at, size - at, "%s\"%s\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"%s\"}]}]",
-            i ? "," : "", events_names[i], escaped);
-    // The status line: its JSON (the context window) into status.json; it shows nothing
-    char status[KC_PATH_MAX], status_command[KC_PATH_MAX + 200], status_escaped[2 * KC_PATH_MAX + 400];
-    snprintf(status, sizeof(status), "%s", events);
-    char *slash = strrchr(status, '/');
-    if (slash != NULL) *slash = '\0';
+    {
+        char also[2 * KC_PATH_MAX + 200] = "";
+        if (reports && i < sizeof(report_on) / sizeof(report_on[0]) && report_on[i] != NULL) {
+            char line[KC_PATH_MAX + 64], line_escaped[2 * KC_PATH_MAX + 128];
+            snprintf(line, sizeof(line), "sh '%s' %s", report, report_on[i]);
+            KC_JsonEscape(line, line_escaped, sizeof(line_escaped));
+            snprintf(also, sizeof(also), ",{\"type\":\"command\",\"command\":\"%s\"}", line_escaped);
+        }
+        at += (size_t)snprintf(store + at, size - at, "%s\"%s\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"%s\"}%s]}]",
+            i ? "," : "", events_names[i], escaped, also);
+    }
+    // The status line: its JSON (the context window, the plan's limits) into status.json; it shows nothing
+    char status_command[KC_PATH_MAX + 200], status_escaped[2 * KC_PATH_MAX + 400];
     snprintf(status_command, sizeof(status_command), "d='%s'; t=$(mktemp \"$d/.s.XXXXXX\") && cat > \"$t\" && mv \"$t\" \"$d/status.json\"", status);
     KC_JsonEscape(status_command, status_escaped, sizeof(status_escaped));
     if (at + 3 >= size) return 0;
     at += (size_t)snprintf(store + at, size - at, "},\"statusLine\":{\"type\":\"command\",\"command\":\"%s\"}", status_escaped);
-    // A commander reads its fleet.md and writes its orders without asking
+    // A ship writes its tasks.md, a commander reads its fleet.md and writes
+    // its orders, without asking
     char own[2 * KC_PATH_MAX];
     KC_JsonEscape(status, own, sizeof(own));
-    if (session->commander && at < size)
-        at += (size_t)snprintf(store + at, size - at, ",\"permissions\":{\"additionalDirectories\":[\"%s\"],\"allow\":[\"Edit(/%s/orders/**)\"]}", own, own);
+    if (at < size)
+        at += (size_t)snprintf(store + at, size - at, ",\"permissions\":{\"additionalDirectories\":[\"%s\"],\"allow\":[\"Edit(/%s/%s)\"]}",
+            own, own, session->commander ? "orders/**" : "tasks.md");
     if (at + 2 >= size) return 0;
     at += (size_t)snprintf(store + at, size - at, "}") + 1;
     char *settings = store;
@@ -1093,15 +1294,16 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     char *id = store + at;
     at += (size_t)snprintf(id, size - at, "%s", session->id) + 1;
     if (at >= size) return 0;
-    char *system = (char *)KC_SESSION_SYSTEM;
+    char *system = store + at;
     if (session->commander) {
         char orders[KC_PATH_MAX + 16];
         snprintf(orders, sizeof(orders), "%s/orders", status);
         mkdir(orders, 0700);
-        system = store + at;
         at += KC_CommanderSystem(status, system, size - at) + 1;
-        if (at >= size) return 0;
+    } else {
+        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_REPORT, status, system, size - at) + 1;
     }
+    if (at >= size) return 0;
     char *claude = store + at;
     KC_ClaudePath(claude, size - at);
     int count = 0;
@@ -1265,18 +1467,21 @@ bool KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int cou
     if (!KC_SessionOwnPath(commander, "fleet.md", path, sizeof(path))) return false;
     KC_Text out = { 0 };
     KC_TextAdd(&out, "# The fleet, as Kairos Commander knows it\n\n"
-        "| id | name | state | hangar | context | uncommitted | branch | directory | task |\n|---|---|---|---|---|---|---|---|---|\n");
+        "| id | name | state | hangar | context | tasks | uncommitted | branch | directory | task |\n|---|---|---|---|---|---|---|---|---|---|\n");
     for (int i = 0; i < count; i++) {
         const KC_Session *ship = &list[i];
-        char name[48], task[160], context[16] = "?", changes[64] = "?";
+        char name[48], task[160], context[16] = "?", tasks[32] = "?", changes[64] = "?";
+        int done, total;
         KC_FleetCell(ship->name, name, sizeof(name));
         KC_FleetCell(ship->prompt, task, sizeof(task));
         if (ship->ctx_known) snprintf(context, sizeof(context), "%d%%", (int)ship->ctx_percent);
+        KC_SessionProgress(ship, &done, &total);
+        if (total > 0) snprintf(tasks, sizeof(tasks), "%d/%d OK, %d%%", done, total, KC_SessionPercent(ship));
         if (ship->git_ok) snprintf(changes, sizeof(changes), "%d files +%d -%d", ship->files, ship->added, ship->deleted);
-        KC_TextAdd(&out, "| %.8s | %s%s | %s%s | %s | %s | %s | %s | %s | %s |\n", ship->id, name,
+        KC_TextAdd(&out, "| %.8s | %s%s | %s%s | %s | %s | %s | %s | %s | %s | %s |\n", ship->id, name,
             strcmp(ship->id, commander->id) == 0 ? " (you)" : ship->commander ? " (commander)" : "",
             KC_ShipStateName(ship->state), ship->message_count == 0 ? ", no conversation yet" : "",
-            ship->hangar ? "yes" : "no", context, changes, ship->branch, ship->dir, task);
+            ship->hangar ? "yes" : "no", context, tasks, changes, ship->branch, ship->dir, task);
     }
     KC_TextAdd(&out, "\n## Orders\n\n%s", commander->orders_done[0] ? commander->orders_done : "None yet\n");
     if (out.text == NULL) return false;
@@ -1433,7 +1638,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
-    else if (strcmp(key, "task") == 0 && session->task_count < KC_MAX_TASKS) {
+    else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
         char *fields[4] = { text, NULL, NULL, NULL };
@@ -1442,7 +1647,8 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
             if (fields[i] != NULL) *fields[i]++ = '\0';
         }
         int state = atoi(fields[0]);
-        task->state = state == EKC_Task_Done ? EKC_Task_Done : state == EKC_Task_Active ? EKC_Task_Active : EKC_Task_Pending;
+        task->state = state >= EKC_Task_Pending && state <= EKC_Task_Failed ? (EKC_Task)state : EKC_Task_Pending;
+        task->sub   = key[0] == 's';
         snprintf(task->id, sizeof(task->id), "%s", fields[1] ? fields[1] : "");
         snprintf(task->text, sizeof(task->text), "%s", fields[2] ? fields[2] : "");
         snprintf(task->active, sizeof(task->active), "%s", fields[3] ? fields[3] : "");
@@ -1501,7 +1707,7 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             size_t length = strlen(task_text);
             snprintf(task_text + length, sizeof(task_text) - length, "|%s", task->active);
             for (char *p = task_text + length + 1; *p; p++) if (*p == '|' || *p == '\n') *p = ' ';
-            KC_TextAdd(&out, "task = %d|%s|%s\n", (int)task->state, task->id, task_text);
+            KC_TextAdd(&out, "%s = %d|%s|%s\n", task->sub ? "subtask" : "task", (int)task->state, task->id, task_text);
         }
         for (int m = 0; m < session->message_count; m++) {
             text = KC_IniEscapeDup(session->messages[m].text);
