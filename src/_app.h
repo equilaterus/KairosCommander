@@ -19,6 +19,8 @@
 #include "_terminal.h"
 #include "_session.h"
 #include "_sync.h"
+#include "_backlog.h"
+#include "_gamepad.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
 #define KC_MAX_TERMS        48      // Of every project: a session's go on in the background
@@ -38,6 +40,7 @@
 #define KC_SLOT_ORBIT       2
 #define KC_SLOT_FOLDER      3
 #define KC_RENAME_ID        17              // A ship's new name
+#define KC_RULES_ID         18              // What agents are told, and the project checked (_ui_check.h)
 #define KC_SAVE_SESSIONS_S  2.0
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0
@@ -61,6 +64,7 @@ typedef enum {
 } EKC_Prompt;
 
 typedef enum {
+    EKC_ProjectTab_Home,        // The welcome, the first one at the start
     EKC_ProjectTab_Files,
     EKC_ProjectTab_Git,
     EKC_ProjectTab_Count
@@ -77,6 +81,14 @@ typedef enum {
     EKC_Restart_Cuts,           // The other version cannot take the running ships: the user decides
     EKC_Restart_Waits,          // Built; a ship's worktree is being made
 } EKC_Restart;
+
+// What a ship's first button runs (KC_AppShipRun)
+typedef enum {
+    EKC_ShipRun_Project,        // No branch of its own: the project, as F5
+    EKC_ShipRun_Version,        // Integrate off: its worktree
+    EKC_ShipRun_Integrated,     // Integrate on: the main checkout, where its work goes
+    EKC_ShipRun_Restart,        // Integrate off on Kairos Commander itself: the IDE restarts with its version
+} EKC_ShipRun;
 
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
 typedef struct {
@@ -95,6 +107,7 @@ typedef struct {
     char            project[KC_PATH_MAX];
     char            launch_dir[KC_PATH_MAX];
     KC_History      history;
+    KC_Backlog      backlog;            // The tasks kept for later, per project (backlog.ini)
     KC_Workspace    workspace;
     KC_Settings     settings;
     KC_Commands     commands;
@@ -157,6 +170,7 @@ typedef struct {
     int             session_count;
     int             session;                // The selected one, -1 if none
     double          next_sessions_save;
+    double          next_backlog;
     // Project commands
     EKC_Cmd         last_command;
     bool            command_active;                 // A command ran (status bar shows it)
@@ -233,6 +247,10 @@ void    KC_AppEnterSession(int index);
 void    KC_AppSetIntegrate(int index, bool integrate);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
+// Backlog: a task kept for later; launched as a new ship's (out of the list
+// once it is launched); false when it cannot be
+bool    KC_AppBacklogAdd(const char *repo, const char *text);
+bool    KC_AppBacklogLaunch(const char *repo, int index);
 // An instruction for a commander whose context has grown (settings' renew_at)
 // starts another with it, the last ship then, and the old one goes to the
 // hangar. Only an instruction does: nothing spends tokens by itself. False when
@@ -244,6 +262,13 @@ void    KC_AppSaveSessions(void);
 // ship's worktree), then quits and starts it; conflicts or a build that fails
 // leave the IDE as it was. Without a checkout, the executable on the disk again
 void    KC_AppRestart(void);
+bool    KC_AppIsItself(const char *root);   // A checkout of Kairos Commander, the IDE's own project
+EKC_ShipRun KC_AppShipRun(int index);
+// The main checkout of the open project (dev), built first: nobody built there
+// what was integrated. In a terminal of the open project, its run; of Kairos
+// Commander itself, the IDE restarts with it instead of opening a second one
+void    KC_AppRunIntegrated(void);
+bool    KC_AppMainBranch(char *out, size_t size);      // The one it runs; false without a project
 // The same with a ship's worktree: its version, without merging it to dev
 void    KC_AppRestartShip(int index);
 void    KC_AppRestartAsk(int index);        // The Restart window for it, anew
@@ -316,6 +341,7 @@ void KC_AppInit(void)
     APP.session         = -1;
     KC_SettingsLoad(&APP.settings);
     KC_HistoryLoad(&APP.history);
+    KC_BacklogLoad(&APP.backlog);
     KC_WorkspaceDefault(&APP.workspace);
 }
 
@@ -455,12 +481,23 @@ void KC_AppRestart(void)
     KC_AppRestartFrom(KC_AppBuilds(home) ? home : root, -1);
 }
 
-bool KC_AppShipRestarts(int index)
+bool KC_AppIsItself(const char *root)
 {
     char path[KC_PATH_MAX + 32];
-    if (index < 0 || index >= APP.session_count || !APP.sessions[index].worktree) return false;
-    snprintf(path, sizeof(path), "%s/src/_ui_desk.h", APP.sessions[index].dir);
-    return access(path, R_OK) == 0 && KC_AppBuilds(APP.sessions[index].dir);
+    snprintf(path, sizeof(path), "%s/src/_ui_desk.h", root);
+    return access(path, R_OK) == 0 && KC_AppBuilds(root);
+}
+
+bool KC_AppShipRestarts(int index)
+{
+    return index >= 0 && index < APP.session_count && APP.sessions[index].worktree && KC_AppIsItself(APP.sessions[index].dir);
+}
+
+EKC_ShipRun KC_AppShipRun(int index)
+{
+    if (index < 0 || index >= APP.session_count || !KC_SessionCanIntegrate(&APP.sessions[index])) return EKC_ShipRun_Project;
+    if (APP.sessions[index].integrate) return EKC_ShipRun_Integrated;
+    return KC_AppShipRestarts(index) ? EKC_ShipRun_Restart : EKC_ShipRun_Version;
 }
 
 void KC_AppRestartShip(int index)
@@ -843,17 +880,10 @@ int KC_AppCommandSlot(EKC_Cmd command)
     return -1;
 }
 
-// Build, run, test or clean, in its own terminal tab (reused next time).
-// Unsaved files are saved first.
-void KC_AppRunCommand(EKC_Cmd command)
+// `text` in `directory`, as the `command` of the open project: in its own
+// terminal tab (reused next time). Unsaved files are saved first.
+static void KC_AppRunIn(EKC_Cmd command, const char *name, const char *directory, const char *text)
 {
-    const char *text = KC_CommandText(command);
-    const char *name = KC_CommandName(command);
-    if (!APP.project_open) return;
-    if (text[0] == '\0') {
-        KC_AppStatus(true, "No %s command: add it to %s (Commands button)", name, KC_PROJECT_INI);
-        return;
-    }
     int slot = KC_AppCommandSlot(command);
     if (slot >= 0 && APP.terms[slot].running) {
         KC_AppSelectTermSlot(slot);
@@ -867,18 +897,21 @@ void KC_AppRunCommand(EKC_Cmd command)
         KC_TermInit(&APP.terms[slot], 24, 80);
         APP.term_view[slot] = 0;
         APP.term_sb_seen[slot] = 0;
-        if (!KC_TermSpawnCommand(&APP.terms[slot], name, APP.project, text)) {
+        if (!KC_TermSpawnCommand(&APP.terms[slot], name, directory, text)) {
             KC_AppStatus(true, "Cannot start %s", name);
             return;
         }
         KC_AppSelectTermSlot(slot);
     } else {
         char *argv[] = { "/bin/sh", "-c", (char *)text, NULL };
-        slot = KC_AppNewTerminal(name, argv);
+        slot = KC_AppSpawnTerminal(directory, name, argv);
         if (slot < 0) return;
+        APP.term_owner[slot] = APP.owner;       // Also when it runs somewhere else
+        KC_AppListTerminals();
+        KC_AppSelectTermSlot(slot);
         APP.term_command[slot] = command;
     }
-    char banner[KC_COMMAND_MAX + 64];
+    char banner[2 * KC_COMMAND_MAX + 200];
     snprintf(banner, sizeof(banner), "\033[7m %s \033[0m %s\r\n", name, text);
     KC_TermEcho(&APP.terms[slot], banner);
     APP.last_command        = command;
@@ -888,6 +921,47 @@ void KC_AppRunCommand(EKC_Cmd command)
     APP.term_started[slot]  = APP.command_started;
     APP.term_ended[slot]    = 0;
     KC_AppStatus(false, "Running %s: %s", name, text);
+}
+
+// Build, run, test or clean of the open project
+void KC_AppRunCommand(EKC_Cmd command)
+{
+    const char *text = KC_CommandText(command);
+    const char *name = KC_CommandName(command);
+    if (!APP.project_open) return;
+    if (text[0] == '\0') KC_AppStatus(true, "No %s command: add it to %s (Commands button)", name, KC_PROJECT_INI);
+    else KC_AppRunIn(command, name, APP.project, text);
+}
+
+bool KC_AppMainBranch(char *out, size_t size)
+{
+    char home[KC_PATH_MAX];
+    out[0] = '\0';
+    if (!APP.project_open) return false;
+    KC_SyncMainCheckout(APP.project, home, sizeof(home));
+    if (!KC_SyncBranch(home, out, size)) snprintf(out, size, "main checkout");
+    return true;
+}
+
+void KC_AppRunIntegrated(void)
+{
+    char home[KC_PATH_MAX], branch[96], name[110], text[2 * KC_COMMAND_MAX + 16];
+    KC_Commands commands;
+    if (!KC_AppMainBranch(branch, sizeof(branch))) { KC_AppStatus(true, "No project is open"); return; }
+    KC_SyncMainCheckout(APP.project, home, sizeof(home));
+    if (KC_AppIsItself(home)) {
+        if (!APP.rebuild.running) KC_AppRestartFrom(home, -1);
+        return;
+    }
+    KC_CommandsLoad(home, &commands);
+    if (commands.run[0] == '\0') {
+        KC_AppStatus(true, "No run command in %s: add it to its %s", home, KC_PROJECT_INI);
+        return;
+    }
+    if (commands.build[0] != '\0') snprintf(text, sizeof(text), "(%s) && (%s)", commands.build, commands.run);
+    else snprintf(text, sizeof(text), "%s", commands.run);
+    snprintf(name, sizeof(name), "run %s", branch);
+    KC_AppRunIn(EKC_Cmd_Run, name, home, text);
 }
 
 // Stops the last command if it runs, otherwise the selected terminal
@@ -1135,7 +1209,7 @@ bool KC_AppRelieveCommander(int index, const char *text)
     // A command of Claude Code's (/compact) is for the one there is
     if (index < 0 || index != KC_AppCommander() || text[0] == '\0' || text[0] == '/'
         || APP.session_count == KC_MAX_SESSIONS || strlen(text) >= sizeof(APP.sessions[0].prompt)
-        || !KC_SessionWorn(&APP.sessions[index], APP.settings.renew_at * 1000L)) return false;
+        || !KC_SessionWorn(&APP.sessions[index], APP.settings.renew_at * 1000L, APP.settings.renew_cold_at * 1000L, (long)time(NULL))) return false;
     KC_Session *old = &APP.sessions[index], *session = &APP.sessions[APP.session_count];
     // The same name, with the next number
     char base[sizeof(old->name)], name[sizeof(old->name)];
@@ -1205,8 +1279,59 @@ static const char *KC_AppTellShip(KC_Session *session, const char *text)
     return session->state == EKC_Ship_Dormant ? "its Claude Code does not start; the instruction is kept" : NULL;
 }
 
-// A commander's orders, `hangar <ship>`, `launch <ship>` or `tell <id> <text>`
-// a line each; what became of them goes to its fleet.md
+// Option wake_after_limit: a ship whose turn the plan's limit stopped (its
+// StopFailure) is told to go on once the limit resets, a little after the
+// time its status line gave; not one in the hangar
+#define KC_LIMIT_WAKE_S     60
+#define KC_LIMIT_WAKE_TEXT  "The plan's limit has reset: go on with your task where it stopped."
+static void KC_AppWakeAfterLimit(KC_Session *session)
+{
+    if (!APP.settings.wake_after_limit || session->limit_stop <= 0 || session->hangar) return;
+    if (session->state != EKC_Ship_Waiting && session->state != EKC_Ship_Dormant) return;
+    long wake = KC_SessionLimitWake(session, KC_SessionPlan(APP.sessions, APP.session_count));
+    if (wake <= 0 || (long)time(NULL) < wake + KC_LIMIT_WAKE_S) return;
+    if (KC_AppTellShip(session, KC_LIMIT_WAKE_TEXT) != NULL) return;     // Tried again later
+    session->limit_stop = 0;
+    session->dirty      = true;
+    KC_AppStatus(false, "%s: the plan's limit reset, it goes on", session->name);
+}
+
+// A done ship to the hangar, once: brought back, it stays until it works
+// again. Not the selected one, while the user may be reading it
+static void KC_AppPark(int index, bool any)
+{
+    KC_Session *session = &APP.sessions[index];
+    if (session->parked && KC_SessionWorksAgain(session)) { session->parked = false; session->dirty = true; }
+    if (!KC_SessionDone(session) || (session->parked && !any) || (index == APP.session && !any)) return;
+    bool away = session->hangar;
+    if (!away && !KC_SpaceSetHangar(index, true)) return;
+    if (!away) KC_AppStatus(false, "%s is done: in the hangar", session->name);
+    session->parked = true;
+    session->dirty  = true;
+}
+
+// A commander's `new <task>`: a ship on its project with that task. A full
+// orbit makes room with the ships that are done. What stopped it, NULL if nothing
+static const char *KC_AppOrderNew(int commander, const char *task)
+{
+    static char failed[200];
+    if (task[0] == '\0') return "no task";
+    if (strlen(task) >= sizeof(APP.sessions[0].prompt)) return "the task is too long";
+    for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
+        if (!APP.sessions[i].hangar) KC_AppPark(i, true);
+    if (KC_AppInOrbit() >= KC_MAX_ORBIT) {
+        snprintf(failed, sizeof(failed), "the orbit is full (%d ships) and none of them is done", KC_MAX_ORBIT);
+        return failed;
+    }
+    char repo[KC_PATH_MAX];
+    snprintf(repo, sizeof(repo), "%s", APP.sessions[commander].repo);
+    if (KC_AppNewSession(repo, "", task)) return NULL;
+    snprintf(failed, sizeof(failed), "%s", APP.status);
+    return failed;
+}
+
+// A commander's orders, `hangar <ship>`, `launch <ship>`, `tell <id> <text>` or
+// `new <task>`, a line each; what became of them goes to its fleet.md
 static void KC_AppPollCommander(int index, double now)
 {
     KC_Session *commander = &APP.sessions[index];
@@ -1220,10 +1345,17 @@ static void KC_AppPollCommander(int index, double now)
             if (*target != '\0') *target++ = '\0';
             target = KC_Trim(target);
             bool hangar = strcasecmp(order, "hangar") == 0, tell = strcasecmp(order, "tell") == 0;
+            if (strcasecmp(order, "new") == 0) {
+                const char *failed = KC_AppOrderNew(index, target);
+                commander = &APP.sessions[index];
+                if (failed != NULL) KC_SessionOrderDone(commander, "FAILED new %.40s: %s", target, failed);
+                else KC_SessionOrderDone(commander, "done: new %s (%.8s)", APP.sessions[APP.session_count - 1].name, APP.sessions[APP.session_count - 1].id);
+                continue;
+            }
             char *words = target + strcspn(target, " ");        // tell's instruction, after the id
             if (tell && *words != '\0') *words++ = '\0';
             int ship = KC_SessionFind(APP.sessions, APP.session_count, target);
-            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell)", order);
+            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell, new)", order);
             else if (ship < 0)      KC_SessionOrderDone(commander, "FAILED %s %.48s: no such ship, or more than one", order, target);
             else if (ship == index) KC_SessionOrderDone(commander, "FAILED %s %.48s: that is you", order, target);
             else {
@@ -1320,6 +1452,9 @@ static void KC_AppPollSessions(double now)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
         if (session->commander) KC_AppPollCommander(i, now);
+        session = &APP.sessions[i];
+        KC_AppPark(i, false);
+        KC_AppWakeAfterLimit(session);
         dirty |= session->dirty;
     }
     if (dirty && now >= APP.next_sessions_save) {
@@ -1525,6 +1660,49 @@ static void KC_AppPollCommands(double now)
     }
 }
 
+// > BACKLOG
+bool KC_AppBacklogAdd(const char *repo, const char *text)
+{
+    if (!KC_BacklogAdd(&APP.backlog, repo, text)) {
+        KC_AppStatus(true, repo[0] ? "The task is empty, or the list is full" : "Choose a project for the task first");
+        return false;
+    }
+    KC_BacklogSave(&APP.backlog);
+    return true;
+}
+
+bool KC_AppBacklogLaunch(const char *repo, int index)
+{
+    KC_BacklogProject *project = KC_BacklogProjectOf(&APP.backlog, repo, false);
+    if (project == NULL || index < 0 || index >= project->count) return false;
+    if (!KC_AppNewSession(repo, "", project->tasks[index])) return false;
+    KC_BacklogTake(&APP.backlog, repo, index, NULL, 0);
+    KC_BacklogSave(&APP.backlog);
+    return true;
+}
+
+// While the plan has room, a free ship of the project gets its next task, as
+// an instruction to its Claude Code: one at a time, it is busy with it after
+static void KC_AppPollBacklog(double now)
+{
+    if (now < APP.next_backlog) return;
+    APP.next_backlog = now + 1;
+    if (!KC_BacklogPlanRoom(KC_BacklogPlan(APP.sessions, APP.session_count), (long)time(NULL))) return;
+    for (int i = 0; i < APP.backlog.count; i++) {
+        KC_BacklogProject *project = &APP.backlog.projects[i];
+        if (project->manual || project->count == 0) continue;
+        int ship = KC_BacklogFreeShip(APP.sessions, APP.session_count, project->repo);
+        if (ship < 0) continue;
+        KC_Session *session = &APP.sessions[ship];
+        if (!KC_SessionOutboxPut(session, project->tasks[0])) continue;
+        session->dirty = true;
+        KC_AppStatus(false, "%s takes the next task: %.60s", session->name, project->tasks[0]);
+        KC_BacklogTake(&APP.backlog, project->repo, 0, NULL, 0);
+        KC_BacklogSave(&APP.backlog);
+    }
+}
+// < BACKLOG
+
 void KC_AppPoll(double now)
 {
     for (int i = 0; i < KC_MAX_TERMS; i++) {
@@ -1535,6 +1713,7 @@ void KC_AppPoll(double now)
     }
     KC_AppPollCommands(now);
     KC_AppPollSessions(now);
+    KC_AppPollBacklog(now);
     KC_AppPollRestart();
     if (!APP.project_open) return;
     if (now >= APP.next_disk_poll) {

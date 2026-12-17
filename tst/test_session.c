@@ -159,6 +159,34 @@ static void TestEvents(void)
     CHECK(session.state == EKC_Ship_Dormant);
 }
 
+// A turn the plan's limit stopped (StopFailure rate_limit) and when it may go
+// on: only after a reset Claude Code's status line tells, of the limit used up
+static void TestLimitStop(void)
+{
+    KC_Session session, plan;
+    memset(&session, 0, sizeof(session));
+    memset(&plan, 0, sizeof(plan));
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Go\"}");
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"server_error\",\"last_assistant_message\":\"API Error: overloaded\"}");
+    CHECK(session.state == EKC_Ship_Waiting && session.limit_stop == 0 && strcmp(session.activity, "Stopped: server_error") == 0);
+    long before = (long)time(NULL);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\",\"error_details\":\"429\",\"last_assistant_message\":\"API Error: Rate limit reached\"}");
+    CHECK(session.state == EKC_Ship_Waiting && session.limit_stop >= before);
+    CHECK(strcmp(session.messages[session.message_count - 1].text, "API Error: Rate limit reached") == 0);
+    long stop = session.limit_stop;
+    CHECK(KC_SessionLimitWake(&session, NULL) == 0);
+    CHECK(KC_SessionPlan(&plan, 1) == NULL);
+    plan.limit_hours = (KC_Limit){ true, 100, stop - 60 };
+    CHECK(KC_SessionPlan(&plan, 1) == &plan);
+    CHECK(KC_SessionLimitWake(&session, &plan) == 0);      // A window already over
+    plan.limit_hours.resets = stop + 3600;
+    CHECK(KC_SessionLimitWake(&session, &plan) == stop + 3600);
+    plan.limit_week = (KC_Limit){ true, 100, stop + 86400 };
+    CHECK(KC_SessionLimitWake(&session, &plan) == stop + 86400);   // The week's, used up
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Go on\"}");
+    CHECK(session.limit_stop == 0 && KC_SessionLimitWake(&session, &plan) == 0);
+}
+
 // Waits for the session's git commands (real processes) with a time limit
 static void PollUntil(KC_Session *session, bool (*done)(KC_Session *), double seconds)
 {
@@ -170,7 +198,9 @@ static void PollUntil(KC_Session *session, bool (*done)(KC_Session *), double se
 }
 
 static bool SetupDone(KC_Session *session) { return !session->setup.running && session->setup.pid <= 0; }
-static bool GitDone(KC_Session *session)   { return session->git_ok && session->files > 0; }
+// Both changes: a git already running may have seen only one of them
+static bool GitDone(KC_Session *session)   { return session->git_ok && session->files == 2; }
+static bool GitRead(KC_Session *session)    { return session->next_git > 0 && !session->git.running; }
 static bool EventsRead(KC_Session *session) { return session->events > 0; }
 
 // A hook of report.sh as Claude Code runs it; its exit code
@@ -282,6 +312,14 @@ static void TestWorktree(void)
     CHECK(argc == 11 && strcmp(argv[5], "--session-id") == 0 && strcmp(argv[6], session.id) == 0);
     CHECK(strcmp(argv[7], "--append-system-prompt") == 0 && strstr(argv[8], "image") != NULL && strstr(argv[8], "read the AGENTS.md") != NULL);
     CHECK(strcmp(argv[10], "Make it parse") == 0);
+    // Without an AGENTS.md it has the base instructions; with one, only that
+    CHECK(strstr(argv[8], "This project has no AGENTS.md") != NULL && strstr(argv[8], "Never push to `main`") != NULL);
+    static char other[16384];
+    char *other_argv[16];
+    snprintf(command, sizeof(command), "%s/AGENTS.md", session.dir);
+    CHECK(KC_WriteFileAtomic(command, "make\n") && KC_SessionClaudeArgs(&session, other, sizeof(other), other_argv, 16) == argc);
+    CHECK(strstr(other_argv[8], "This project has no AGENTS.md") == NULL && strcmp(other_argv[10], "Make it parse") == 0);
+    unlink(command);
     const char *hook = strstr(argv[2], "\"command\":\"");
     CHECK(hook != NULL);
     char hook_command[4096];
@@ -302,6 +340,27 @@ static void TestWorktree(void)
     KC_SessionEventsDir(&session, events, sizeof(events));
     snprintf(command, sizeof(command), "test -z \"$(ls -A '%s')\"", events);
     CHECK(Run(command) == 0);       // Read and deleted
+
+    // Done only when its work is committed and in the development branch
+    // (the main checkout's): it waits, it has a conversation, its tasks are done
+    CHECK(!KC_SessionDone(&session) && KC_SessionWorksAgain(&session));     // Uncommitted
+    snprintf(command, sizeof(command), "cd '%s' && git add -A && git -c user.email=t@t -c user.name=t commit -qm work", session.dir);
+    CHECK(Run(command) == 0);
+    session.next_git = 0;
+    PollUntil(&session, GitRead, 10);
+    CHECK(session.files == 0 && session.own == 1 && !KC_SessionDone(&session) && KC_SessionWorksAgain(&session));
+    snprintf(command, sizeof(command), "cd '%s' && git merge -q --ff-only '%s'", repo, session.branch);
+    CHECK(Run(command) == 0);
+    session.next_git = 0;
+    PollUntil(&session, GitRead, 10);
+    CHECK(session.own == 0 && KC_SessionDone(&session) && !KC_SessionWorksAgain(&session));
+    KC_SessionApplyTasks(&session, "[x] Parse\n[ ] Test it\n");
+    CHECK(!KC_SessionDone(&session));
+    KC_SessionApplyTasks(&session, "[x] Parse\n");
+    session.commander = true;
+    CHECK(!KC_SessionDone(&session));
+    session.commander = false;
+    CHECK(KC_SessionDone(&session));
 
     // The status line command, run as Claude Code runs it with its JSON:
     // the context window into the ship
@@ -358,7 +417,7 @@ static void TestWorktree(void)
     CHECK(file != NULL);
     if (file == NULL) return;
     #define ANSWER "{\"message\":{\"id\":\"%s\",\"content\":[{\"text\":\"the \\\"usage\\\" }\"}],\"usage\":{\"input_tokens\":2," \
-        "\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":5000,\"output_tokens\":30}},\"type\":\"assistant\"}"
+        "\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":5000,\"output_tokens\":30}},\"type\":\"assistant\",\"timestamp\":\"2026-12-17T14:55:30.265Z\"}"
     fprintf(file, "{\"type\":\"user\",\"message\":{\"usage\":{\"output_tokens\":9}}}\n" ANSWER "\n" ANSWER "\n{\"type\":\"user\",\"x\":\"", "a", "a");
     for (int i = 0; i < KC_USAGE_CHUNK; i++) fputc('x', file);
     fprintf(file, "\"}\n" ANSWER, "b");
@@ -369,6 +428,20 @@ static void TestWorktree(void)
     fclose(file);
     while (KC_SessionReadUsage(&session)) { }
     CHECK(session.usage.out == 60 && session.usage.fresh == 204 && session.usage.cached == 10000 && strcmp(session.usage.last, "b") == 0);
+    // Its subagents' count too, also those of a directory inside
+    snprintf(transcript, sizeof(transcript), "mkdir -p '%s/projects/%s/%s/subagents/more'", command, mangled, session.id);
+    CHECK(Run(transcript) == 0);
+    static const char *agents[] = { "agent-1.jsonl", "more/agent-2.jsonl", "agent-1.meta.json" };
+    for (int i = 0; i < 3; i++) {
+        snprintf(transcript, sizeof(transcript), "%s/projects/%s/%s/subagents/%s", command, mangled, session.id, agents[i]);
+        file = fopen(transcript, "w");
+        CHECK(file != NULL);
+        if (file == NULL) return;
+        fprintf(file, ANSWER "\n" ANSWER "\n", "c", "c");
+        fclose(file);
+    }
+    while (KC_SessionReadUsage(&session)) { }
+    CHECK(session.agent_count == 2 && session.usage.out == 120 && session.usage.fresh == 408 && session.usage.cached == 20000);
 
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
@@ -383,6 +456,7 @@ static void TestWorktree(void)
     KC_SessionApplyEvent(&session, long_json);
     CHECK(KC_SessionOutboxPut(&session, "do it\nnow"));
     session.hangar = true;
+    session.limit_stop = 1700000000;
     CHECK(KC_SessionsSave(&session, 1));
     static KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
@@ -394,10 +468,11 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
-    CHECK(loaded[0].hangar && !loaded[0].integrate);
+    CHECK(loaded[0].hangar && !loaded[0].integrate && loaded[0].limit_stop == 1700000000);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
-    CHECK(loaded[0].usage.out == 60 && loaded[0].usage.cached == 10000 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
+    CHECK(loaded[0].usage.answered == 1797519330);
+    CHECK(loaded[0].usage.out == 120 && loaded[0].usage.cached == 20000 && loaded[0].agent_count == 2 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
     // Told the same again after a restart of the IDE: not a run more
     KC_SessionApplyStatus(&loaded[0], "{\"cost\":{\"total_cost_usd\":0.1234567}}");
     CHECK(KC_SessionCost(&loaded[0]) == 2 + 0.1234567);
@@ -499,6 +574,20 @@ static void TestCommander(void)
     snprintf(ships[1].name, sizeof(ships[1].name), "Commander button");
     snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commander button does not open");
     CHECK(!KC_SessionCalledCommander(&ships[1]));
+    // Time for another: its context grown, or half that when its cache is gone
+    KC_Session *worn = &ships[0];
+    snprintf(worn->dir, sizeof(worn->dir), "/tmp");
+    worn->state = EKC_Ship_Waiting; worn->ctx_known = true; worn->ctx_tokens = 60000; worn->usage.answered = 1000000;
+    KC_ProcFree(&worn->setup);
+    KC_SessionOutboxClear(worn);
+    for (int i = 0; i < 2; i++) KC_SessionApplyEvent(worn, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"status\"}");
+    worn->state = EKC_Ship_Waiting;
+    CHECK(!KC_SessionWorn(worn, 100000, 50000, 1000000 + KC_CACHE_S));
+    CHECK(KC_SessionWorn(worn, 100000, 50000, 1000001 + KC_CACHE_S));
+    CHECK(!KC_SessionWorn(worn, 100000, 0, 9000000) && !KC_SessionWorn(worn, 0, 50000, 9000000) && !KC_SessionWorn(worn, 100000, 70000, 9000000));
+    CHECK(KC_SessionWorn(worn, 60000, 50000, 1000001));
+    worn->usage.answered = 0;
+    CHECK(!KC_SessionWorn(worn, 100000, 50000, 9000000));
     for (int i = 0; i < 2; i++) { KC_SessionFree(&ships[i]); KC_SessionFree(&loaded[i]); }
 }
 
@@ -635,6 +724,7 @@ int main(void)
 
     TestJson();
     TestEvents();
+    TestLimitStop();
     TestOutbox();
     TestAutoName();
     TestClaudePath();

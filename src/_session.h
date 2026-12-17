@@ -43,6 +43,7 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include "_project.h"
+#include "_check.h"
 
 #define KC_MAX_ORBIT        24          // Ships out of the hangar
 #define KC_MAX_SESSIONS     200         // Kept in all: those in the hangar do not count against the orbit's
@@ -53,6 +54,9 @@
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
 #define KC_SESSION_ASLEEP   20          // Times less often, both, in the hangar without Claude Code
 #define KC_USAGE_CHUNK      262144      // Of a transcript, read at a time
+#define KC_CACHE_S          3600        // Claude Code's context is cached this long: later all of it is paid again
+#define KC_USAGE_ID         64
+#define KC_USAGE_NAME       160         // Of a subagent's transcript
 #define KC_USAGE_LINE       67108864    // A longer line of it is not read
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
 // Added to Claude Code's system prompt in a ship: how its images reach the user
@@ -138,14 +142,21 @@ typedef struct {
     long            resets;         // When it starts again, Unix time
 } KC_Limit;
 
-// What a session has used in all. The tokens from its transcript (those of its
-// subagents, in others, are not in it); the cost from its status line
+// What a session has used in all, its subagents too: the tokens from its
+// transcript and theirs, the cost from its status line
 typedef struct {
     long            offset;         // Of the transcript, read up to here
-    char            last[64];       // The last answer counted: each of its blocks is a line that repeats it
+    char            last[KC_USAGE_ID];      // The last answer counted: each of its blocks is a line that repeats it
     long            fresh, cached, out;     // Tokens in, new or from the cache, and out
     double          cost_before, cost;      // Dollars: of its runs before, if the count began again, and of this one
+    long            answered;       // When its last answer came (not a subagent's), Unix time; 0 not known
 } KC_Usage;
+
+typedef struct {
+    char            name[KC_USAGE_NAME];    // Under the session's subagents/
+    long            offset;
+    char            last[KC_USAGE_ID];
+} KC_UsageAgentFile;
 
 typedef enum {
     EKC_Ship_Dormant,       // Claude Code is not running: it resumes when selected
@@ -214,9 +225,12 @@ typedef struct {
     long            ctx_tokens, ctx_size;
     char            model[48];
     KC_Usage        usage;
+    KC_UsageAgentFile *agents;              // Its subagents' transcripts, on the heap (KC_SessionFree)
+    int             agent_count, agent_room;
     long            status_mtime;           // Milliseconds
     KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week
     long            limits_at;              // When they were told, milliseconds
+    long            limit_stop;             // When its turn ended at the plan's limit (StopFailure rate_limit), Unix time; 0 not
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -225,6 +239,8 @@ typedef struct {
     // git, in the worktree
     bool            git_ok;
     int             files, untracked, added, deleted;     // Files in `git status`, lines in the diff
+    int             own;                    // Its commits not in the development branch (nor its upstream); -1 not known
+    bool            parked;                 // Sent to the hangar once done: not again until it works again
     int             changed_count;
     char            changed[KC_MAX_CHANGED][128];   // "M src/a.c", as git status
     KC_Proc         git;
@@ -254,8 +270,10 @@ bool    KC_SessionNew(KC_Session *session, const char *repo, const char *name, c
 // A commander in the place of another, in its same directory: it starts with
 // `prompt` and an empty context, the end of the old conversation in previous.md
 bool    KC_SessionRelieve(KC_Session *session, const KC_Session *old, const char *name, const char *prompt);
-// Its context has grown to `tokens` and it is doing nothing: time for another
-bool    KC_SessionWorn(const KC_Session *session, long tokens);
+// It is doing nothing and its context has grown to `tokens`, or to `cold` when
+// its last answer is older than KC_CACHE_S: time for another. 0 is never;
+// without `tokens`, neither
+bool    KC_SessionWorn(const KC_Session *session, long tokens, long cold, long now);
 void    KC_SessionPoll(KC_Session *session, double now);
 void    KC_SessionApplyEvent(KC_Session *session, const char *json);
 bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
@@ -263,7 +281,7 @@ bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
 void    KC_SessionApplyTasks(KC_Session *session, const char *text);
 // Claude Code's status line JSON (its context window, the plan's limits), as it gives it
 void    KC_SessionApplyStatus(KC_Session *session, const char *json);
-// The next piece of its transcript (KC_USAGE_CHUNK, or a whole line if longer)
+// The next piece of its transcript and its subagents' (KC_USAGE_CHUNK, or a whole line if longer)
 // into its usage; false when there was nothing new
 bool    KC_SessionReadUsage(KC_Session *session);
 double  KC_SessionCost(const KC_Session *session);      // Dollars, as Claude Code estimates it at the API's prices
@@ -275,6 +293,12 @@ const char *KC_ClaudePath(char *out, size_t size);
 // Its work is on a branch of its own, which Integrate is about: not a
 // commander's, nor without a worktree
 bool    KC_SessionCanIntegrate(const KC_Session *session);
+// Done: a ship (not a commander) in a worktree, not working, with a conversation,
+// its tasks done, no instruction on its way, nothing uncommitted and its commits
+// in the development branch. As git last told it
+bool    KC_SessionDone(const KC_Session *session);
+// It works again: a turn, an instruction, changes or commits of its own
+bool    KC_SessionWorksAgain(const KC_Session *session);
 // What its Integrate says, where its hook reads it: a Claude Code already running knows too
 bool    KC_SessionTellIntegrate(const KC_Session *session);
 // The argv to start Claude Code for it (resuming its conversation), in `store`
@@ -292,6 +316,11 @@ void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
+// The plan's limits as last told, by any of them; NULL if none told them
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count);
+// When the limit that stopped it starts again, as `plan` tells it: the week's
+// if that is used up, else the five hours'; 0 if no reset after its stop is known
+long    KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan);
 bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
 void    KC_SessionOutboxClear(KC_Session *session);
 EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
@@ -708,7 +737,12 @@ bool KC_SessionEventsDir(const KC_Session *session, char *out, size_t size)
 
 static void KC_SessionStartGit(KC_Session *session)
 {
-    char *argv[] = { "sh", "-c", "git status --porcelain=v1 -b && echo '##KC##' && git diff --numstat HEAD", NULL };
+    // Then its commits not in the main checkout's branch (dev) nor in where that was pushed
+    char *argv[] = { "sh", "-c", "git status --porcelain=v1 -b && echo '##KC##' && git diff --numstat HEAD || exit 1\n"
+        "exec 2>/dev/null; base=$(git --git-dir=\"$(git rev-parse --path-format=absolute --git-common-dir)\" symbolic-ref --short -q HEAD) "
+        "&& [ \"$base\" != \"$(git symbolic-ref --short -q HEAD)\" ] "
+        "&& own=$(git rev-list --count HEAD --not \"$base\" $(git rev-parse -q --verify \"$base@{upstream}\") --) && echo \"##KC-OWN## $own\"\n"
+        "exit 0", NULL };
     KC_ProcStart(&session->git, session->dir, argv);
 }
 
@@ -719,6 +753,7 @@ static void KC_SessionInit(KC_Session *session, const char *repo, const char *na
     session->git.pid    = -1;
     session->setup.pid  = -1;
     session->integrate  = true;
+    session->own        = -1;
     KC_SessionUuid(session->id, sizeof(session->id));
     snprintf(session->name, sizeof(session->name), "%s", name[0] ? name : KC_Basename(repo));
     snprintf(session->repo, sizeof(session->repo), "%s", repo);
@@ -862,6 +897,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         free(prompt);
         // The instruction on its way arrived
         if (session->outbox_state == EKC_Outbox_Sent || session->outbox_state == EKC_Outbox_Failed) KC_SessionOutboxClear(session);
+        session->limit_stop = 0;    // It goes on: not waiting for the limit any more
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
@@ -898,6 +934,21 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Waiting;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
+    } else if (strcmp(event, "StopFailure") == 0) {
+        // The turn ended at an error of the API: Claude Code says which
+        char error[48] = "";
+        KC_JsonField(json, "error", error, sizeof(error));
+        char *answer = KC_JsonFieldDup(json, "last_assistant_message");
+        KC_SessionMessage(session, false, answer);
+        free(answer);
+        session->state = EKC_Ship_Waiting;
+        session->permission[0] = '\0';
+        if (strcmp(error, "rate_limit") == 0) {
+            session->limit_stop = (long)time(NULL);
+            snprintf(session->activity, sizeof(session->activity), "Stopped at the plan's limit");
+        } else {
+            snprintf(session->activity, sizeof(session->activity), "Stopped: %s", error[0] ? error : "an error of the API");
+        }
     } else if (strcmp(event, "SessionEnd") == 0) {
         session->state          = EKC_Ship_Dormant;
         session->claude_ready   = false;
@@ -961,10 +1012,12 @@ static void KC_SessionReadGit(KC_Session *session)
     session->untracked      = 0;
     session->added          = 0;
     session->deleted        = 0;
+    session->own            = -1;
     if (!session->git_ok) return;
     bool numstat = false;
     for (char *line = strtok(session->git.out, "\n"); line != NULL; line = strtok(NULL, "\n")) {
         if (strcmp(line, "##KC##") == 0) { numstat = true; continue; }
+        if (strncmp(line, "##KC-OWN## ", 11) == 0) { session->own = atoi(line + 11); continue; }
         if (numstat) {
             int added = 0, deleted = 0;
             if (sscanf(line, "%d %d", &added, &deleted) >= 1) { session->added += added; session->deleted += deleted; }
@@ -1172,15 +1225,38 @@ double KC_SessionCost(const KC_Session *session)
     return session->usage.cost_before + session->usage.cost;
 }
 
-// A line of the transcript: an answer of Claude's has the tokens it took
-static void KC_UsageLine(KC_Usage *usage, const char *line)
+// Its place is good until the next one is added
+static KC_UsageAgentFile *KC_UsageAddAgent(KC_Session *session, const char *name)
 {
-    char text[64];
+    if (session->agent_count == session->agent_room) {
+        int room = session->agent_room > 0 ? 2 * session->agent_room : 8;
+        KC_UsageAgentFile *agents = realloc(session->agents, (size_t)room * sizeof(*agents));
+        if (agents == NULL) return NULL;
+        session->agents     = agents;
+        session->agent_room = room;
+    }
+    KC_UsageAgentFile *agent = &session->agents[session->agent_count++];
+    *agent = (KC_UsageAgentFile){ 0 };
+    snprintf(agent->name, sizeof(agent->name), "%s", name);
+    return agent;
+}
+
+// A line of the transcript: an answer of Claude's has the tokens it took
+static void KC_UsageLine(KC_Usage *usage, char last[KC_USAGE_ID], const char *line)
+{
+    char text[KC_USAGE_ID];
     if (strstr(line, "\"usage\"") == NULL || !KC_JsonField(line, "type", text, sizeof(text)) || strcmp(text, "assistant") != 0) return;
     const char *message = KC_JsonGet(line, "message");
     const char *tokens  = message != NULL ? KC_JsonGet(message, "usage") : NULL;
-    if (tokens == NULL || !KC_JsonField(message, "id", text, sizeof(text)) || strcmp(text, usage->last) == 0) return;
-    snprintf(usage->last, sizeof(usage->last), "%s", text);
+    if (tokens == NULL || !KC_JsonField(message, "id", text, sizeof(text)) || strcmp(text, last) == 0) return;
+    snprintf(last, KC_USAGE_ID, "%s", text);
+    struct tm when = { 0 };
+    if (last == usage->last && KC_JsonField(line, "timestamp", text, sizeof(text))      // 2026-12-17T14:55:30.265Z
+        && sscanf(text, "%d-%d-%dT%d:%d:%d", &when.tm_year, &when.tm_mon, &when.tm_mday, &when.tm_hour, &when.tm_min, &when.tm_sec) == 6) {
+        when.tm_year -= 1900;
+        when.tm_mon  -= 1;
+        usage->answered = (long)timegm(&when);
+    }
     double value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "input_tokens"), &value))                  usage->fresh  += (long)value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "cache_creation_input_tokens"), &value))   usage->fresh  += (long)value;
@@ -1188,14 +1264,9 @@ static void KC_UsageLine(KC_Usage *usage, const char *line)
     if (KC_JsonNumber(KC_JsonGet(tokens, "output_tokens"), &value))                 usage->out    += (long)value;
 }
 
-bool KC_SessionReadUsage(KC_Session *session)
+// The next piece of a transcript from `offset`; `last` is the last answer counted in it
+static bool KC_UsageRead(KC_Usage *usage, const char *path, long *offset, char last[KC_USAGE_ID])
 {
-    char path[3 * KC_PATH_MAX];
-    struct stat info;
-    KC_Usage *usage = &session->usage;
-    if (!KC_SessionTranscript(session, path, sizeof(path)) || stat(path, &info) != 0 || info.st_size == usage->offset) return false;
-    // Another file than the one it read: from its start
-    if (info.st_size < usage->offset) *usage = (KC_Usage){ .cost_before = usage->cost_before, .cost = usage->cost };
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     char *text = NULL, *end = NULL;
@@ -1204,7 +1275,7 @@ bool KC_SessionReadUsage(KC_Session *session)
         char *bigger = realloc(text, size + 1);
         if (bigger == NULL) { got = 0; break; }
         text = bigger;
-        got  = pread(fd, text, size, usage->offset);
+        got  = pread(fd, text, size, *offset);
         if (got <= 0) break;
         for (end = text + got - 1; end >= text && *end != '\n'; end--) { }
         if (end < text) end = NULL;
@@ -1219,12 +1290,70 @@ bool KC_SessionReadUsage(KC_Session *session)
         for (char *line = text, *next; line != NULL; line = next) {
             next = strchr(line, '\n');
             if (next != NULL) *next++ = '\0';
-            KC_UsageLine(usage, line);
+            KC_UsageLine(usage, last, line);
         }
-        usage->offset  += end + 1 - text;
-        session->dirty  = true;
+        *offset += end + 1 - text;
     }
     free(text);
+    return read;
+}
+
+// Another file than the one it read: all of them again, from their start
+static void KC_UsageAgain(KC_Session *session)
+{
+    KC_Usage *usage = &session->usage;
+    *usage = (KC_Usage){ .cost_before = usage->cost_before, .cost = usage->cost };
+    session->agent_count = 0;
+}
+
+// The transcript of one of its subagents, `name` under their directory: from
+// where it was left, from its start when it is new
+static bool KC_UsageAgent(KC_Session *session, const char *path, const char *name, long size)
+{
+    KC_UsageAgentFile *agent = NULL;
+    for (int i = 0; i < session->agent_count && agent == NULL; i++)
+        if (strcmp(session->agents[i].name, name) == 0) agent = &session->agents[i];
+    if (agent == NULL) agent = KC_UsageAddAgent(session, name);
+    if (agent == NULL || size == agent->offset) return false;
+    if (size < agent->offset) { KC_UsageAgain(session); return true; }
+    return KC_UsageRead(&session->usage, path, &agent->offset, agent->last);
+}
+
+static bool KC_UsageAgents(KC_Session *session, const char *directory, const char *under, int depth)
+{
+    DIR *dir = opendir(directory);
+    if (dir == NULL) return false;
+    bool read = false;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        char path[4 * KC_PATH_MAX], name[KC_USAGE_NAME];
+        struct stat info;
+        size_t length = strlen(entry->d_name);
+        if (entry->d_name[0] == '.' || snprintf(name, sizeof(name), "%s%s", under, entry->d_name) >= (int)sizeof(name)
+            || snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path) || lstat(path, &info) != 0) continue;
+        if (S_ISDIR(info.st_mode) && depth > 0 && length + strlen(under) + 1 < sizeof(name)) {
+            strcat(name, "/");
+            read |= KC_UsageAgents(session, path, name, depth - 1);
+        } else if (S_ISREG(info.st_mode) && length > 6 && strcmp(entry->d_name + length - 6, ".jsonl") == 0)
+            read |= KC_UsageAgent(session, path, name, (long)info.st_size);
+    }
+    closedir(dir);
+    return read;
+}
+
+bool KC_SessionReadUsage(KC_Session *session)
+{
+    char path[3 * KC_PATH_MAX + 16];
+    struct stat info;
+    KC_Usage *usage = &session->usage;
+    if (!KC_SessionTranscript(session, path, 3 * KC_PATH_MAX) || stat(path, &info) != 0) return false;
+    if (info.st_size < usage->offset) KC_UsageAgain(session);
+    bool read = info.st_size != usage->offset && KC_UsageRead(usage, path, &usage->offset, usage->last);
+    // <id>/subagents/, beside <id>.jsonl
+    char *extension = strrchr(path, '.');
+    snprintf(extension, (size_t)(path + sizeof(path) - extension), "/subagents");
+    read |= KC_UsageAgents(session, path, "", 3);
+    session->dirty |= read;
     return read;
 }
 // < CONTEXT
@@ -1383,6 +1512,22 @@ bool KC_SessionCanIntegrate(const KC_Session *session)
     return session->worktree && !session->commander;
 }
 
+bool KC_SessionDone(const KC_Session *session)
+{
+    int done, total;
+    KC_SessionProgress(session, &done, &total);
+    bool idle = session->state == EKC_Ship_Dormant || session->state == EKC_Ship_Ready || session->state == EKC_Ship_Waiting;
+    return session->worktree && !session->commander && idle && session->message_count > 0 && done == total
+        && session->limit_stop <= 0
+        && session->outbox_state == EKC_Outbox_Empty && session->git_ok && session->files == 0 && session->own == 0;
+}
+
+bool KC_SessionWorksAgain(const KC_Session *session)
+{
+    return session->state == EKC_Ship_Working || session->state == EKC_Ship_Permission
+        || session->outbox_state != EKC_Outbox_Empty || (session->git_ok && (session->files > 0 || session->own > 0));
+}
+
 bool KC_SessionTellIntegrate(const KC_Session *session)
 {
     char path[KC_PATH_MAX], file[KC_PATH_MAX + 16];
@@ -1399,7 +1544,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
 {
     static const char *events_names[] = {
         "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-        "PermissionRequest", "Notification", "Stop",
+        "PermissionRequest", "Notification", "Stop", "StopFailure",
     };
     char events[KC_PATH_MAX], command[KC_PATH_MAX + 200], escaped[2 * KC_PATH_MAX + 400];
     if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 12) return 0;
@@ -1459,7 +1604,14 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
         mkdir(orders, 0700);
         at += KC_CommanderSystem(status, system, size - at) + 1;
     } else {
-        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_RULES "\n\n" KC_SESSION_REPORT, status, system, size - at) + 1;
+        at += KC_WithDirectory(KC_SESSION_SYSTEM "\n\n" KC_SESSION_RULES "\n\n" KC_SESSION_REPORT, status, system, size - at);
+        // A project without its own instructions: the base ones
+        char path[KC_PATH_MAX];
+        char *base = !KC_AgentsPath(session->dir, path, sizeof(path)) && KC_BasePath(path, sizeof(path), NULL) ? KC_ReadText(path, KC_BASE_MAX) : NULL;
+        if (base != NULL && at < size)
+            at += (size_t)snprintf(store + at, size - at, "\n\nThis project has no AGENTS.md. The user's base instructions for their projects, until it has one:\n\n%s", base);
+        free(base);
+        at++;
     }
     if (at >= size) return 0;
     char *claude = store + at;
@@ -1487,6 +1639,9 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
 
 void KC_SessionFree(KC_Session *session)
 {
+    free(session->agents);
+    session->agents = NULL;
+    session->agent_count = session->agent_room = 0;
     KC_ProcFree(&session->git);
     KC_ProcFree(&session->setup);
     for (int m = 0; m < session->message_count; m++) free(session->messages[m].text);
@@ -1538,6 +1693,24 @@ int KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max
 // < IMAGES
 
 // > OUTBOX
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count)
+{
+    const KC_Session *best = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!list[i].limit_hours.known && !list[i].limit_week.known) continue;
+        if (best == NULL || list[i].limits_at > best->limits_at) best = &list[i];
+    }
+    return best;
+}
+
+long KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan)
+{
+    if (session->limit_stop <= 0 || plan == NULL) return 0;
+    const KC_Limit *limit = plan->limit_week.known && plan->limit_week.used >= 99.5f ? &plan->limit_week : &plan->limit_hours;
+    // A reset from before the stop is of a window already over: not this one
+    return limit->known && limit->resets > session->limit_stop ? limit->resets : 0;
+}
+
 bool KC_SessionOutboxPut(KC_Session *session, const char *text)
 {
     if (session->outbox_state != EKC_Outbox_Empty && session->outbox_state != EKC_Outbox_Failed) return false;
@@ -1700,8 +1873,9 @@ void KC_SessionOrderDone(KC_Session *commander, const char *format, ...)
     commander->next_fleet = 0;
 }
 
-bool KC_SessionWorn(const KC_Session *session, long tokens)
+bool KC_SessionWorn(const KC_Session *session, long tokens, long cold, long now)
 {
+    if (tokens > 0 && cold > 0 && cold < tokens && session->usage.answered > 0 && now - session->usage.answered > KC_CACHE_S) tokens = cold;
     // Two instructions at least: one whose context starts that big is not relieved at each
     int told = 0;
     for (int m = 0; m < session->message_count; m++) told += session->messages[m].from_user;
@@ -1811,6 +1985,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         session->setup.fd   = -1;
         session->state      = EKC_Ship_Dormant;
         session->integrate  = true;
+        session->own        = -1;
     }
     KC_Session *session = &reading->list[reading->count - 1];
     size_t size = strlen(value) + 1;
@@ -1829,6 +2004,8 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
     else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
+    else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
+    else if (strcmp(key, "limit_stop") == 0) session->limit_stop = atol(text);
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -1857,6 +2034,19 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         KC_Usage usage = { 0 };
         if (sscanf(text, "%ld|%ld|%ld|%ld|%lf|%lf|%63s", &usage.offset, &usage.fresh, &usage.cached, &usage.out,
                 &usage.cost_before, &usage.cost, usage.last) >= 6) session->usage = usage;
+    } else if (strcmp(key, "answered") == 0) {
+        session->usage.answered = atol(text);      // After usage
+    } else if (strcmp(key, "subagent") == 0) {
+        // offset|the last answer (- without one)|file
+        long offset;
+        char last[KC_USAGE_ID], name[KC_USAGE_NAME];
+        if (sscanf(text, "%ld|%63[^|]|%159[^\n]", &offset, last, name) == 3) {
+            KC_UsageAgentFile *agent = KC_UsageAddAgent(session, name);
+            if (agent != NULL) {
+                agent->offset = offset;
+                if (strcmp(last, "-") != 0) snprintf(agent->last, sizeof(agent->last), "%s", last);
+            }
+        }
     } else if (strcmp(key, "outbox") == 0 && text[0] != '\0') {
         // An instruction that had not arrived: it goes the next time
         KC_SessionOutboxPut(session, text);
@@ -1891,9 +2081,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\nparked = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander);
+            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander, session->parked);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];
@@ -1910,12 +2100,18 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             if (text != NULL) KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
             free(text);
         }
+        if (session->limit_stop > 0) KC_TextAdd(&out, "limit_stop = %ld\n", session->limit_stop);
         if (session->ctx_known)
             KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         const KC_Usage *usage = &session->usage;
         if (usage->offset > 0 || KC_SessionCost(session) > 0)
             KC_TextAdd(&out, "usage = %ld|%ld|%ld|%ld|%.17g|%.17g|%s\n", usage->offset, usage->fresh, usage->cached, usage->out,
                 usage->cost_before, usage->cost, usage->last);
+        if (usage->answered > 0) KC_TextAdd(&out, "answered = %ld\n", usage->answered);
+        for (int a = 0; a < session->agent_count; a++) {
+            const KC_UsageAgentFile *agent = &session->agents[a];
+            KC_TextAdd(&out, "subagent = %ld|%s|%s\n", agent->offset, agent->last[0] ? agent->last : "-", agent->name);
+        }
         if (session->outbox_state != EKC_Outbox_Empty) {
             text = KC_IniEscapeDup(session->outbox);
             if (text != NULL) KC_TextAdd(&out, "outbox = %s\n", text);

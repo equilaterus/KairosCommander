@@ -4,12 +4,16 @@
 // its implementation. Modules, from the bottom up:
 //
 //   _project.h _explorer.h _terminal.h                         no drawing, tested in tst/
+//   _check.h                                                    the project against the others (tested)
 //   _app.h                                                      state and actions
 //   _ui_text.h _ui_editor.h _ui_terminal.h _ui_project.h        the windows
 //   _session.h                                                  agent sessions: hooks, worktrees (tested)
 //   _git.h                                                      branch, commits and diffs (tested)
 //   _sync.h                                                     a checkout synced before a restart (tested)
+//   _backlog.h                                                  the tasks kept for later, per project (tested)
 //   _ui_diff.h _ui_space.h                                      the Git tab and the Diff window; Orbital and Cockpit views
+//   _ui_check.h                                                 the Instructions window
+//   _gamepad.h                                                  Steam Input and the gamepad (tested)
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts
@@ -142,6 +146,9 @@ int main(int argc, char **argv)
     }
     APP.mono.pixel = APP.settings.pixel_font;
     APP.splash      = LoadTexture(BROKY_AI_ROOT "/commander.png");
+    // Much smaller in the Project window's Home tab
+    GenTextureMipmaps(&APP.splash);
+    SetTextureFilter(APP.splash, TEXTURE_FILTER_TRILINEAR);
     // At half the size, drawn twice as big: its pixels are the art's
     Image wallpaper = KC_WallpaperImage(((int)screen_max.x + 1) / 2, ((int)screen_max.y + 1) / 2, (unsigned)GetRandomValue(0, 0xffff));
     APP.wallpaper   = LoadTextureFromImage(wallpaper);
@@ -204,6 +211,7 @@ int main(int argc, char **argv)
     KC_KeyboardUnload();
     KC_SpaceUnload();
     KC_HistorySave(&APP.history);
+    KC_BacklogFree(&APP.backlog);
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);
     if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);

@@ -32,7 +32,7 @@ KC_SCRIPT='wait 2; shot /tmp/a.png; quit' sh run/run-linux.sh <project>    # the
 - `_keyboard.h` and `_keyboard_input.h` (the on-screen keyboard) will move to
   ImKairos: only raylib and the GUI in them, nothing of the IDE.
 - Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`,
-  `_session.h`, `_git.h`, `_sync.h`) have
+  `_session.h`, `_git.h`, `_sync.h`, `_check.h`, `_backlog.h`, `_gamepad.h`) have
   tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.
@@ -74,6 +74,9 @@ KC_SCRIPT='wait 2; shot /tmp/a.png; quit' sh run/run-linux.sh <project>    # the
   goes there, not in code nor in a memory of one machine; nothing in it of this
   project or of one user. A new order goes in `KC_AppPollCommander`, that file and
   the tests. Keep in it the texts of the Orbit's buttons (`KC_COMMANDER_*`).
+- What every C project of the user must be (folders, unity build, tests) is
+  checked by `_check.h`, and told to ships by `assets/project.md`: when one
+  changes, the other too. This project passes its own check (`tst/test_check.c`).
 - Unsaved text must survive anything: keep the `unsaved/` copies working.
 - Configuration is human-readable INI outside the project. A project never needs
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.

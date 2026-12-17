@@ -15,6 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
+//   run dev                  Project > Run dev
 //   restart [N]              File > Build and restart, or ship N's version (synced and built first); the commands after it run in the new one
 //   layout                   Options > Reset layout
 //   tasks text               the selected ship's tasks.md (\n: a new line)
@@ -26,14 +27,18 @@
 //   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   integrate on|off         the selected ship's Integrate
-//   menu file|recent|options a menu of the menu bar, open
+//   menu file|recent|options|project a menu of the menu bar, open
+//   project dir              File > Change project, with that one
+//   rules agents|structure|tests|base|commander [y]   the Instructions window; y: scrolled, in pixels
 //   image N                  the selected ship's N-th image, in the image window
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
+//   files                    the Project window's Files tab (Home at the start)
 //   git [N]                  the Project window's Git tab; N: its N-th commit in the Diff window, 0 what is not committed
 //   hangar N | launch N      ship N to the hangar, or back in orbit
-//   view active|hangar|stats [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
+//   view active|hangar|stats|tasks [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
+//   backlog text             a task kept in the Tasks tab's project (\n: a new line)
 //   front                    the orbit window in front
-//   talk [ship]              New ship's Talk, or its Stop; ship: the selected cockpit's
+//   talk [ship|tasks]        New ship's Talk, or its Stop; ship: the selected cockpit's; tasks: the Tasks tab's
 //   input text               the selected cockpit's field (\n: a new line)
 //   say text                 an instruction to the ship's Claude Code
 //   event {json}             a hook event, as Claude Code would send it
@@ -126,7 +131,7 @@ static void KC_ScriptRun(char *command)
         if (system(argument) != 0) fprintf(stderr, "KC_SCRIPT sh failed\n");
     }
     else if (strcmp(command, "build") == 0)     KC_AppRunCommand(EKC_Cmd_Build);
-    else if (strcmp(command, "run") == 0)       KC_AppRunCommand(EKC_Cmd_Run);
+    else if (strcmp(command, "run") == 0)       { if (strcmp(argument, "dev") == 0) KC_AppRunIntegrated(); else KC_AppRunCommand(EKC_Cmd_Run); }
     else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);
     else if (strcmp(command, "stop") == 0)      KC_AppStop();
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();
@@ -153,12 +158,29 @@ static void KC_ScriptRun(char *command)
         out[at] = '\0';
     }
     else if (strcmp(command, "front") == 0)     { GUI_SetFocus(NULL); GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID); }
-    else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : KC_TALK_NEW_SHIP);
-    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
+    else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : strcmp(argument, "tasks") == 0 ? KC_TALK_BACKLOG : KC_TALK_NEW_SHIP);
+    else if (strcmp(command, "backlog") == 0) {
+        char text[KC_BACKLOG_TEXT];
+        size_t at = 0;
+        for (const char *p = argument; *p && at + 1 < sizeof(text); p++) {
+            if (p[0] == '\\' && p[1] == 'n') { text[at++] = '\n'; p++; }
+            else text[at++] = *p;
+        }
+        text[at] = '\0';
+        KC_AppBacklogAdd(KC_BacklogRepo(), text);
+    }
+    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : strncmp(argument, "tasks", 5) == 0 ? 3 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "recent") == 0 ? &KC_MenuRecentOwner
-                       : strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner : &KC_MenuFileOwner;
+                       : strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner
+                       : strcmp(argument, "project") == 0 ? &KC_MenuProjectOwner : &KC_MenuFileOwner;
+    }
+    else if (strcmp(command, "project") == 0)   KC_DeskShowProject(argument);
+    else if (strcmp(command, "rules") == 0) {
+        static const char *names[EKC_Rules_Count] = { "agents", "structure", "tests", "base", "commander" };
+        for (int i = 0; i < EKC_Rules_Count; i++)
+            if (strncmp(argument, names[i], strlen(names[i])) == 0) { KC_RulesOpen((EKC_Rules)i); KC_RULES.scroll = (float)atof(argument + strlen(names[i])); }
     }
     else if (strcmp(command, "float") == 0) {
         for (int i = 0; i < EKC_Win_Count; i++)
@@ -179,6 +201,7 @@ static void KC_ScriptRun(char *command)
         if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
     else if (strcmp(command, "commander") == 0) KC_SpaceTalkCommander(strcmp(argument, "status") == 0 ? KC_COMMANDER_PROMPT : strcmp(argument, "clean") == 0 ? KC_COMMANDER_CLEAN : NULL);
+    else if (strcmp(command, "files") == 0)     APP.project_tab = EKC_ProjectTab_Files;
     else if (strcmp(command, "git") == 0) {
         int commit = atoi(argument);
         APP.project_tab = EKC_ProjectTab_Git;

@@ -46,7 +46,8 @@ them.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
   column, or takes the place of the one in front less recently (that session
   goes on); maximize one for the full view. In a column it is compact: the
-  buttons in two rows, the worktree and the systems under the conversation.
+  buttons in two rows, the ship's progress under the conversation, big: its
+  percentage, its tasks OK (and failed), their blocks and the tasks themselves.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;
@@ -66,7 +67,12 @@ them.
   Claude Code is up and without a dialog, and stays there until Claude Code
   says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
-  run's output). The buttons act on that ship's worktree: **Run**, **Stop**
+  run's output). The buttons, in two rows, act on that ship's worktree:
+  **Integrate** · **Run** · **Stop**, then **Terminal** · **Diff** · **Rename** · **Hangar**.
+  **Run** runs its worktree with **Integrate** off, or with it on the main checkout,
+  where its work goes, built first; on a ship of Kairos Commander itself it is
+  **Build and restart**, without **Stop**: with Integrate on the IDE restarts with
+  the main checkout, with it off with the ship's version (below); **Stop**
   (its build, run or test; never Claude Code),
   **Diff** (the ship's work: what its branch has and the
   development branch does not, committed or not, new files too; once integrated,
@@ -76,7 +82,7 @@ them.
   rules name, else `dev`, else the main one); a click turns it **off** and the work
   stays committed on the ship's branch. Claude Code is told with each instruction,
   and in the middle of one when it changes; a ship without a worktree, or a
-  commander, has no such button. The cockpit brought to the front is the
+  commander, has no such button (a commander has only **Hangar**). The cockpit brought to the front is the
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
   back to the orbit); Escape only puts the cockpit away. **Rename** changes the
@@ -93,7 +99,7 @@ them.
   **Hangar** and **Launch**. **Stats**: what each ship has used in all, the one
   that cost most first: its cost (Claude Code's own estimate, at the API's
   prices; a plan does not bill it), its tokens out, in and read from the cache, from its
-  conversation's file (its subagents count in the cost only).
+  conversation's file and its subagents'.
 - **Commander**: a ship that watches over the others. **Commander**,
   under the Orbit's tabs (or `C`), launches one on the selected ship's project and
   it reports on the fleet; then the button is **Talk to commander**: its cockpit,
@@ -101,7 +107,8 @@ them.
   send those that are done to the hangar (without a commander, they launch it
   with that). While there is one, the three use it, and launch no other until its
   context grows to 100K tokens (`renew_at` in `settings.ini`, in thousands; 0
-  never): then your next instruction, from those buttons or the cockpit's Send,
+  never), or to 50K when it has not answered for an hour (`renew_cold_at`: its
+  context is no longer cached, and going on would pay all of it again): then your next instruction, from those buttons or the cockpit's Send,
   starts a new one with a clean context, in the same worktree, and the old one goes
   to the hangar. Nothing is launched by itself, only by an instruction of yours; the new one can
   read the end of the old conversation (`sessions/<id>/previous.md`). What you type
@@ -115,7 +122,11 @@ them.
   outlined in gold; its cockpit's title bar is gold too. The IDE keeps every ship's state for it in
   `sessions/<id>/fleet.md` and carries out the files it writes in
   `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
-  `tell <id> <instruction>`).
+  `tell <id> <instruction>`, `new <task>`: a new ship with that task, making room
+  in a full orbit with the ships that are done). A ship that is done (not working,
+  with a conversation, its tasks done, nothing uncommitted and its commits in the
+  development branch) goes to the hangar by itself, unless it is the selected one;
+  brought back, it stays until it works again. Its worktree and branch are kept.
   Its protocol (what it may do, when a ship is done, how the work is integrated,
   how it speaks) is [`assets/commander.md`](assets/commander.md): it comes with
   the repository, every commander loads it when its Claude Code starts, and you
@@ -143,8 +154,26 @@ them.
   open again. A version of the IDE from before this cannot take them: it asks
   before cutting a ship in the middle of a turn, and tells it to go on once
   back. The same if the new version falls before it is up.
-- **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
-  itself) tries that ship's version **without merging it to `dev`**: it merges
+- **Project** (menu bar): **Run dev** builds and runs the project's main checkout
+  (the item says its branch), also from a ship's worktree; when the project is
+  Kairos Commander itself the IDE restarts with it, as Build and restart, instead
+  of opening a second one. The rest opens the **Instructions** window: what agents are told,
+  and whether the project in the Project window is ready for them. What is missing
+  comes first, then what is to look at, then what is OK.
+  **AGENTS.md**: the project's own (or its CLAUDE.md), and whether it says how to
+  build, test, commit, integrate and where things go; **Edit** opens it in the editor,
+  **Create from Base** writes one where there is none. **Structure**: the usual
+  folders, `src/main.c` as the one translation unit, modules as ImKairos's,
+  the scripts in `run/`. **Tests**: one command, small C programs, that open no window
+  on the desktop nor other programs, make no sound and do not sleep. It only
+  reads text (words and names: a hint, not a verdict) and runs nothing; **Review** or
+  **Fix with a ship** opens New ship with the prompt and what was found written, for you to
+  launch. **Base**: the instructions of a ship whose project has no AGENTS.md,
+  also what a new one starts from ([`assets/project.md`](assets/project.md));
+  **Edit** makes your copy, `project.md` in the configuration directory (delete it
+  to go back). **Commander**: its protocol, only to read.
+- **Build and restart on a ship** (the cockpit's button, instead of Run, on ships of Kairos Commander
+  itself; with **Integrate** on it restarts with `dev`: integrated work is there already) with it off tries that ship's version **without merging it to `dev`**: it merges
   `dev` (the main checkout's branch) and its upstream into the ship's branch,
   builds its worktree, uncommitted changes too, and restarts with it. `dev` does
   not change and nothing is pushed. The menu bar says which version is being
@@ -176,8 +205,31 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
-  real keyboard types. `[steam_deck] mode, keyboard_opacity` in `settings.ini`.
-- **Talk** (New ship and every cockpit): dictates instead of typing; a second
+  real keyboard types (until another field is written). **R1** turns it on and
+  off, and so does a click on the input's state in the menu bar, beside the
+  clock: the mode, and what is between the gamepad and the IDE, read from the
+  system (Steam Input's Desktop layout, Steam Input with a game's layout, a
+  gamepad without Steam Input, no gamepad). `[steam_deck] mode, keyboard_opacity`
+  in `settings.ini`.
+- **On a Steam Deck, Steam Input**: the IDE started from the desktop gets Steam's
+  **Desktop layout**, which turns the buttons into keys: A Enter, **B Esc**,
+  **X opens Steam's own keyboard** (B closes it), Y Space, L1 Ctrl, **R1 Alt**,
+  R2 a click. The IDE takes an Alt pressed and released alone as R1 there. To
+  keep X and the others from doing that, add the IDE to Steam as a non-Steam
+  game, start it from Steam, and give it a layout where X sends nothing (or the
+  gamepad's X) and R1 the gamepad's R1: the bar then says "game layout".
+- **Tasks** (a tab of the Orbit): tasks kept for later, per project, which stay
+  when no plan is left (`backlog.ini` in the configuration, never in the
+  project). **Keep** (or Enter) adds one, **^** moves it up, **Edit** takes it back
+  into the field, **Launch** makes a new ship with it. With **Auto: on**, while
+  the plan has room (both limits under 90%), the next one goes to a free ship of
+  the project: its turn ended with its tasks done and nothing uncommitted.
+- **Wake ships when the limit resets** (Options, off by default): a ship whose
+  turn ended at the plan's limit (Claude Code's `StopFailure` hook, `rate_limit`)
+  is told to go on with its task a minute after the reset its status line gave.
+  Not one in the hangar; nothing happens before that reset is known.
+  `[plan] wake_after_limit` in `settings.ini`.
+- **Talk** (New ship, every cockpit and the Tasks tab): dictates instead of typing; a second
   click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you
   do: **Launch**, or the **Send** beside Talk at the bottom of the cockpit.
@@ -201,7 +253,8 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   raylib's pixel font by choice: **Pixel / Unifont** in the Orbit window, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in
   `settings.ini`).
-- **Project window**, two tabs. **Git**: the branch, what is to push or pull, what
+- **Project window**, three tabs. **Home**, the one at the start: the welcome,
+  with the picture of Kairos Commander. **Git**: the branch, what is to push or pull, what
   is not committed and the latest commits (no merges), the ones only in this
   branch apart from the history. A click on one opens the **Diff** window beside
   it: the files it changed at the left; at the right the selected one's lines,
@@ -241,7 +294,7 @@ clean = make clean
 
 What the IDE remembers lives in `~/.config/kairos-commander/` (or
 `$XDG_CONFIG_HOME`): `settings.ini`, `history.ini`, `sessions.ini` (the ships),
-`sessions/` (hook events not read yet), `worktrees/` (the ships' worktrees, never
+`project.md` (your base instructions, if you edited them), `sessions/` (hook events not read yet), `worktrees/` (the ships' worktrees, never
 deleted by the IDE), `workspaces/` (open files, layout, expanded directories per
 project) and `unsaved/`. An optional
 `gui.ini` there changes ImKairos's settings (shadows, borders, scroll speed,
