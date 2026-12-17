@@ -59,6 +59,12 @@ typedef enum {
     EKC_Prompt_CloseDoc,        // Close a document with unsaved changes
 } EKC_Prompt;
 
+typedef enum {
+    EKC_ProjectTab_Files,
+    EKC_ProjectTab_Git,
+    EKC_ProjectTab_Count
+} EKC_ProjectTab;
+
 // A restart: the checkout synced, built, then its executable started
 typedef enum {
     EKC_Restart_None,
@@ -88,6 +94,7 @@ typedef struct {
     KC_Workspace    workspace;
     KC_Settings     settings;
     KC_Commands     commands;
+    int             project_tab;        // EKC_ProjectTab of the Project window
     KC_Explorer     explorer;
     char            explorer_selected[KC_PATH_MAX];
     float           explorer_scroll;
@@ -153,6 +160,7 @@ typedef struct {
     // Layout
     Rectangle       limits;
     // Where the tree, the editor text and the terminal screen were drawn
+    Rectangle       shape_project_tabs;
     Rectangle       shape_tree, shape_text, shape_screen;
     // Text, status
     KC_Mono         mono;

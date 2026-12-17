@@ -887,13 +887,7 @@ static void KC_SpaceOpenTerminal(void)
 
 static void KC_SpaceOpenDiff(void)
 {
-    GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_DIFF_ID, KC_DiffContents);
-    opt.title           = "Diff";
-    opt.colors          = KC_LOOK_TITLE_DARK;
-    opt.shape           = (Rectangle){ GetScreenWidth() * 0.12f, GetScreenHeight() * 0.08f, GetScreenWidth() * 0.76f, GetScreenHeight() * 0.72f };
-    GUI_OpenWindowOpt(opt);
-    GUI_RaiseWindow(KC_DIFF_ID);
-    KC_DiffRefresh();
+    KC_DiffShow("");
 }
 
 // The buttons act on their ship: it becomes the selected one (its worktree
@@ -920,7 +914,10 @@ void KC_SpaceButton(int index, EKC_Button button)
         if (editor != NULL && !editor->minimized) APP.editor_focus_request = APP.doc_count > 0;
         break;
     }
-    case EKC_Button_Diff:   KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff); break;
+    case EKC_Button_Diff:
+        if (KC_DIFF.hash[0] != '\0') KC_SpaceOpenDiff();       // It has a commit: the ship's changes
+        else KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff);
+        break;
     case EKC_Button_Terminal: {
         // Claude Code's screen is here already: the ship's shells then
         if (SPACE.cockpits[index].embedded && session->term >= 0) {

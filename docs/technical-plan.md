@@ -90,6 +90,16 @@ A clean document reloads as an undoable edit; a dirty one gets a conflict banner
 (Reload disk, also undoable, or Keep mine). The explorer rescans the expanded
 directories every second.
 
+## Git
+
+`_git.h` (no drawing, `tst/test_git.c`) runs git as `KC_Proc` and only reads:
+`GIT_OPTIONAL_LOCKS=0`, so it never takes the index's lock from Claude Code. The
+log's base is the main checkout's branch in a worktree, the upstream otherwise;
+merges are left out. A diff is one `git show` (or `git diff HEAD` and each new
+file against `/dev/null`), up to 8 MB, parsed once into files and lines that
+point into git's output. `_ui_diff.h` wraps and draws only the rows in sight, with
+ImKairos's `GUI_HighlightLine`.
+
 ## Storage
 
 Outside the project, in `$XDG_CONFIG_HOME/kairos-commander`: `settings.ini`,

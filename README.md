@@ -67,7 +67,7 @@ them.
   added and deleted) and the systems (build, test, run, running processes, the
   run's output). The buttons act on that ship's worktree: **Run**, **Stop**
   (its build, run or test; never Claude Code), **Code** (the Editor window),
-  **Diff** (`git diff HEAD`), **Terminal** (Claude Code's own screen and the
+  **Diff** (what is not committed, new files too), **Terminal** (Claude Code's own screen and the
   shells); F7 builds and F6 tests. The cockpit brought to the front is the
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
@@ -164,7 +164,14 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   raylib's pixel font by choice: **Pixel / Unifont** in the Orbit window, `F`
   there, or the button in the Terminal window (`font = unifont | pixel` in
   `settings.ini`).
-- **Project window**: click a directory to expand it, a file to open it. **+File**,
+- **Project window**, two tabs. **Git**: the branch, what is to push or pull, what
+  is not committed and the latest commits (no merges), the ones only in this
+  branch apart from the history. A click on one opens the **Diff** window beside
+  it: the files it changed at the left; at the right the selected one's lines,
+  numbered, with what was deleted in red, what was added in green and the changed
+  part of each line marked. **Open** shows the file as it is now. What is not
+  committed is read again by itself. It only reads the repository. **Files**:
+  click a directory to expand it, a file to open it. **+File**,
   **+Dir**, **Rename** and **Delete** ask first; Delete removes one file or one empty
   directory, never a tree. The tree follows changes made outside the IDE.
 - **Editor**: tabs (right-click closes one), Ctrl+S save, Ctrl+Shift+S save all,

@@ -1,7 +1,7 @@
 #pragma once
 // > MODULE: UI PROJECT
-// The Project window (the explorer: the tree and the file operations, each
-// confirmed in a prompt row) and the Launcher window (open a directory,
+// The Project window, with two tabs (Files, the explorer: the tree and the file
+// operations, each confirmed in a prompt row; Git, in _ui_diff.h) and the Launcher window (open a directory,
 // recent projects, a folder browser).
 #include "_ui_terminal.h"
 
@@ -11,6 +11,7 @@
 void    KC_ExplorerContents(GUI_Window *window);
 void    KC_LauncherContents(GUI_Window *window);
 
+void    KC_GitContents(void);                   // _ui_diff.h
 void    KC_SpaceOpenNewShip(const char *repo);  // _ui_space.h
 void    KC_DeskShowProject(const char *path);   // _ui_desk.h
 void    KC_SpaceOpenImagePath(const char *path); // _ui_space.h
@@ -226,6 +227,15 @@ void KC_ExplorerContents(GUI_Window *window)
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "Click a ship in the Orbit: its worktree shows here." : "Launch one: its worktree shows here.");
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "New ship...", NULL))
             KC_SpaceOpenNewShip(NULL);
+        return;
+    }
+    static const GUI_Tab tabs[EKC_ProjectTab_Count] = { { .label = "Files" }, { .label = "Git" } };
+    static GUI_Tabs strip = { .selected = &APP.project_tab, .count = EKC_ProjectTab_Count, .tabs = tabs };
+    GUI_GridForXY(0, GUI_TabStripHeight(GUI_GetFont()), 0);
+    APP.shape_project_tabs = GUI_GridNextY();
+    GUI_TabStrip(GUI_MakeBox(APP.shape_project_tabs), &strip);
+    if (APP.project_tab == EKC_ProjectTab_Git) {
+        KC_GitContents();
         return;
     }
     GUI_GridForXY(0, KC_ROW_H, 0);

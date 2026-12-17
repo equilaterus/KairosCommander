@@ -376,6 +376,56 @@ static bool ClaudeShows(const char *text, double seconds)
     return false;
 }
 
+static bool GitRead(void)      { return KC_GIT.log.loaded && strcmp(KC_GIT.dir, APP.project) == 0; }
+static bool DiffTwoFiles(void) { return KC_DIFF.loaded && KC_DIFF.diff.file_count == 2; }
+static bool DiffThreeFiles(void) { return KC_DIFF.loaded && KC_DIFF.diff.file_count == 3; }
+
+static void Click(Rectangle button);
+
+// The Project window's Git tab: the branch, its commits, and a click on one
+// shows what it changed in the Diff window, file by file
+static void TestGitTab(KC_Session *session)
+{
+    char command[2048];
+    snprintf(command, sizeof(command), "cd '%s' && echo 'int more;' >> main.c && echo new > new.txt && git add main.c new.txt && git commit -qm 'feat: of the ship' && echo 'int pending;' >> main.c", session->dir);
+    TEST_Expect("the ship commits", system(command) == 0);
+    GUI_MinimizeWindow(KC_DIFF_ID);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
+    bool terminal = !GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal))->minimized;
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Terminal));      // Over the Project window
+    KC_GIT.next = 0;
+    GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Explorer)); GUI_RaiseWindow(KC_WIN_ID(EKC_Win_Explorer)); Frames(2);
+    Rectangle tab = APP.shape_project_tabs;
+    tab.x += GUI_TabWidth(&(GUI_Tab){ .label = "Files" }, tab.height, GUI_GetFont());
+    tab.width = 20;
+    Click(tab);
+    TEST_Expect("a click on Git shows its tab", APP.project_tab == EKC_ProjectTab_Git);
+    TEST_Expect("git is read", WaitFor(GitRead, 10));
+    TEST_ExpectString("it says the branch", KC_GIT.log.branch, session->branch);
+    TEST_Expect("the ship's commit first, apart from the project's", KC_GIT.log.own == 1 && KC_GIT.log.count == 2 && KC_GIT.log.changes == 2);
+
+    Click((Rectangle){ KC_GIT.area.x, KC_GIT.area.y + KC_GitRowY(0), 100, APP.mono.ch });
+    TEST_Expect("a click on a commit opens the Diff window", GUI_GetWindow(KC_DIFF_ID) != NULL && !GUI_GetWindow(KC_DIFF_ID)->minimized
+        && strcmp(KC_DIFF.hash, KC_GIT.log.commits[0].hash) == 0);
+    TEST_Expect("with its files", WaitFor(DiffTwoFiles, 10) && KC_DIFF.file == 0 && KC_DIFF.diff.added == 2);
+    TEST_ExpectString("and its message", KC_DIFF.diff.subject, "feat: of the ship");
+    Frames(2);
+    float row = (APP.mono.ch + 4) * 2;
+    Click((Rectangle){ KC_DIFF.area_files.x, KC_DIFF.area_files.y + row, 100, row });
+    TEST_Expect("a click on a file shows its lines", KC_DIFF.file == 1 && strcmp(KC_DIFF.diff.files[1].path, "new.txt") == 0 && KC_DIFF.rows == 2);
+    TEST_Expect("the Diff window leaves the commits in sight", KC_DIFF.area_lines.x + KC_DIFF.area_lines.width <= KC_GIT.area.x);
+
+    Click((Rectangle){ KC_GIT.area.x, KC_GIT.area.y + KC_GitRowY(-1), 100, APP.mono.ch });
+    TEST_Expect("what is not committed too", KC_DIFF.hash[0] == '\0' && WaitFor(DiffTwoFiles, 10) && KC_DIFF.diff.files[1].binary && KC_DIFF.diff.added == 1);
+    snprintf(command, sizeof(command), "echo other > '%s/other.txt'", session->dir);
+    TEST_Expect("it follows the disk", system(command) == 0 && WaitFor(DiffThreeFiles, 10) && strcmp(KC_DIFF.diff.files[KC_DIFF.file].path, "main.c") == 0);
+    APP.project_tab = EKC_ProjectTab_Files;
+    GUI_MinimizeWindow(KC_DIFF_ID); Frame();
+    snprintf(command, sizeof(command), "cd '%s' && git reset -q --hard HEAD~1 && rm -f other.txt", session->dir);
+    TEST_Expect("the ship as it was", system(command) == 0);
+    if (terminal) GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Terminal));
+}
+
 static void RestartEnds(void)
 {
     for (double until = RealTime() + 10; APP.rebuild.running && RealTime() < until;) Frame();
@@ -686,8 +736,10 @@ static void TestShips(void)
     KC_SpaceButton(0, EKC_Button_Code); Frame();
     GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
     TEST_Expect("CODE shows the editor", editor != NULL && !editor->minimized);
+    GUI_RestoreWindow(KC_WIN_ID(EKC_Win_Explorer)); Frame();
     KC_SpaceButton(0, EKC_Button_Diff); Frame();
     TEST_Expect("DIFF opens the diff window", GUI_GetWindow(KC_DIFF_ID) != NULL && !GUI_GetWindow(KC_DIFF_ID)->minimized);
+    TestGitTab(session);
 
     // The hangar: a ship sent there leaves the orbit and its cockpit is put
     // away; launched, it is back in its lane. The desk's right windows have
