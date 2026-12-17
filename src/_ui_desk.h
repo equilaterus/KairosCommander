@@ -113,8 +113,77 @@ void KC_DeskToggleDeckMode(void)
 {
     APP.settings.deck_mode = !APP.settings.deck_mode;
     KC_SettingsSave(&APP.settings);
-    KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard" : "Steam Deck mode off");
+    KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard (R1 turns it off)" : "Steam Deck mode off (R1 turns it on)");
 }
+
+// > GAMEPAD
+// R1 turns Steam Deck mode on and off: the gamepad's button when the IDE sees
+// one, and under Steam's Desktop layout, which sends R1 as Alt, an Alt pressed
+// and released alone. What is between the gamepad and the IDE is read again
+// every few seconds (_gamepad.h)
+#define KC_PAD_PROBE_S  2.0
+
+static struct {
+    KC_Gamepad  probe;
+    double      probed_at;
+    bool        probed;
+    bool        alt_down;
+    bool        alt_alone;      // Nothing else pressed since Alt went down
+} KC_PAD;
+
+static bool KC_PadButtonR1(void)
+{
+    for (int i = 0; i < 4; i++)
+        if (IsGamepadAvailable(i) && IsGamepadButtonPressed(i, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) return true;
+    return false;
+}
+
+static bool KC_PadAnyGamepad(void)
+{
+    for (int i = 0; i < 4; i++)
+        if (IsGamepadAvailable(i)) return true;
+    return false;
+}
+
+// Alt (R1 in Steam's Desktop layout) pressed and released with nothing else
+static bool KC_PadAltTap(void)
+{
+    bool down = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT), tapped = false;
+    if (down && !KC_PAD.alt_down) KC_PAD.alt_alone = true;
+    if (down) {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) KC_PAD.alt_alone = false;
+        for (int key = KEY_SPACE; key <= KEY_KB_MENU && KC_PAD.alt_alone; key++)
+            if (key != KEY_LEFT_ALT && key != KEY_RIGHT_ALT && IsKeyDown(key)) KC_PAD.alt_alone = false;
+    } else if (KC_PAD.alt_down) {
+        tapped = KC_PAD.alt_alone;
+    }
+    KC_PAD.alt_down = down;
+    return tapped;
+}
+
+static void KC_DeskGamepad(void)
+{
+    double now = GetTime();
+    if (!KC_PAD.probed || now - KC_PAD.probed_at >= KC_PAD_PROBE_S) {
+        KC_GamepadProbe(&KC_PAD.probe);
+        KC_PAD.probed       = true;
+        KC_PAD.probed_at    = now;
+    }
+    bool alt_tap = KC_PadAltTap() && KC_GamepadDesktopLayout(&KC_PAD.probe);
+    if (KC_PadButtonR1() || alt_tap) KC_DeskToggleDeckMode();
+}
+
+// What the menu bar says of the input: the mode, then what is in the middle
+static const char *KC_PadStatus(void)
+{
+    const char *pad = KC_GamepadDesktopLayout(&KC_PAD.probe) ? "Steam Input: Desktop layout"
+                    : KC_PAD.probe.steam_input  ? "Steam Input: game layout"
+                    : KC_PadAnyGamepad()        ? "Gamepad, no Steam Input"
+                    : KC_PAD.probe.deck         ? "Deck controls, no gamepad"
+                    : "No gamepad";
+    return TextFormat("%s  |  %s", APP.settings.deck_mode ? "Deck mode ON" : "Deck mode off", pad);
+}
+// < GAMEPAD
 
 // > FULLSCREEN
 #define KC_FOCUS_KEY_S      0.5     // Alt or Super this recently: the user changed the window
@@ -151,6 +220,14 @@ void KC_DeskToggleFullscreen(void)
     APP.settings.fullscreen = !APP.settings.fullscreen;
     KC_SettingsSave(&APP.settings);
     if (APP.settings.fullscreen) KC_AppStatus(false, "Fullscreen: F11 leaves it");
+}
+
+void KC_DeskToggleWakeAfterLimit(void)
+{
+    APP.settings.wake_after_limit = !APP.settings.wake_after_limit;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.wake_after_limit ? "The ships stopped at the plan's limit go on when it resets"
+                                                      : "The ships stopped at the plan's limit wait for you");
 }
 
 void KC_DeskToggleKeepFocus(void)
@@ -278,6 +355,7 @@ Rectangle KC_DeskLimits(void)
 #define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_CLOCK_TIME_W 56
 #define KC_CLOCK_HALF_W 48      // Its AM/PM button
+#define KC_PAD_W        410     // The input's state, before the clock
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
@@ -339,7 +417,7 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(8, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(9, KC_MENU_W);
     if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
     if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
@@ -348,6 +426,8 @@ static void KC_MenuOptions(void)
     bool sizing = KC_MenuTextSize(menu, 5);
     if (KC_MenuItem(menu, 6, "Reset layout  (3 columns)"))                                      KC_DeskResetLayout();
     if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    if (KC_MenuItem(menu, 8, APP.settings.wake_after_limit ? "Wake ships when the limit resets: on" : "Wake ships when the limit resets: off"))
+        KC_DeskToggleWakeAfterLimit();
     GUI_EndOverlay(menu, !sizing);
 }
 
@@ -406,8 +486,11 @@ static void KC_DeskMenuBar(void)
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", NULL, KC_MenuProject);
     KC_MenuClock(bar);
+    Rectangle input = { bar.width - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W, 0, KC_PAD_W, KC_MENU_H };
+    if (GUI_Button(GUI_MakeBoxColor(input, APP.settings.deck_mode ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Green) : KC_LOOK_MENU), KC_PadStatus(), NULL))
+        KC_DeskToggleDeckMode();
     // The last message, up to the clock
-    float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W;
+    float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
@@ -756,6 +839,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
         KC_DeskKeepFocus();
         KC_KeyboardBegin();
         KC_SpaceVoicePoll();
+        KC_DeskGamepad();
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
         KC_SpaceDraw();

@@ -39,11 +39,12 @@ WRAP="$WRAP,--wrap=IsMouseButtonDown,--wrap=IsMouseButtonPressed,--wrap=IsMouseB
 WRAP="$WRAP,--wrap=GetCharPressed,--wrap=IsKeyPressed,--wrap=IsKeyPressedRepeat,--wrap=IsKeyDown"
 WRAP="$WRAP,--wrap=GetClipboardText,--wrap=SetClipboardText,--wrap=InitWindow,--wrap=CloseWindow"
 WRAP="$WRAP,--wrap=SetTargetFPS,--wrap=GetTime,--wrap=GetFrameTime"
+WRAP="$WRAP,--wrap=IsGamepadAvailable,--wrap=IsGamepadButtonPressed"
 
 # Every test builds at once; the GUI test's build goes on while the module
 # tests run
 pids=""
-for test in project check terminal session git; do
+for test in project check terminal session git backlog gamepad; do
     # shellcheck disable=SC2086
     cc $CFLAGS $INCLUDES "tst/test_$test.c" bin/lib/libvterm.a -lutil \
         -o "bin/tests-linux/test-$test" &
@@ -57,7 +58,7 @@ cc $CFLAGS -Wno-unused-function -Wno-missing-field-initializers $INCLUDES -Ilib/
 gui_pid=$!
 for pid in $pids; do wait "$pid"; done
 
-for test in project check terminal session git; do
+for test in project check terminal session git backlog gamepad; do
     "bin/tests-linux/test-$test"
 done
 wait "$gui_pid"

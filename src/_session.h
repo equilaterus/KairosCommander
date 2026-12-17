@@ -230,6 +230,7 @@ typedef struct {
     long            status_mtime;           // Milliseconds
     KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week
     long            limits_at;              // When they were told, milliseconds
+    long            limit_stop;             // When its turn ended at the plan's limit (StopFailure rate_limit), Unix time; 0 not
     char            outbox[KC_OUTBOX_MAX];
     EKC_Outbox      outbox_state;
     int             outbox_enters;
@@ -238,6 +239,8 @@ typedef struct {
     // git, in the worktree
     bool            git_ok;
     int             files, untracked, added, deleted;     // Files in `git status`, lines in the diff
+    int             own;                    // Its commits not in the development branch (nor its upstream); -1 not known
+    bool            parked;                 // Sent to the hangar once done: not again until it works again
     int             changed_count;
     char            changed[KC_MAX_CHANGED][128];   // "M src/a.c", as git status
     KC_Proc         git;
@@ -290,6 +293,12 @@ const char *KC_ClaudePath(char *out, size_t size);
 // Its work is on a branch of its own, which Integrate is about: not a
 // commander's, nor without a worktree
 bool    KC_SessionCanIntegrate(const KC_Session *session);
+// Done: a ship (not a commander) in a worktree, not working, with a conversation,
+// its tasks done, no instruction on its way, nothing uncommitted and its commits
+// in the development branch. As git last told it
+bool    KC_SessionDone(const KC_Session *session);
+// It works again: a turn, an instruction, changes or commits of its own
+bool    KC_SessionWorksAgain(const KC_Session *session);
 // What its Integrate says, where its hook reads it: a Claude Code already running knows too
 bool    KC_SessionTellIntegrate(const KC_Session *session);
 // The argv to start Claude Code for it (resuming its conversation), in `store`
@@ -307,6 +316,11 @@ void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
+// The plan's limits as last told, by any of them; NULL if none told them
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count);
+// When the limit that stopped it starts again, as `plan` tells it: the week's
+// if that is used up, else the five hours'; 0 if no reset after its stop is known
+long    KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan);
 bool    KC_SessionOutboxPut(KC_Session *session, const char *text);   // False while another is on its way
 void    KC_SessionOutboxClear(KC_Session *session);
 EKC_OutboxStep KC_SessionOutboxStep(KC_Session *session, bool running, double now);
@@ -723,7 +737,12 @@ bool KC_SessionEventsDir(const KC_Session *session, char *out, size_t size)
 
 static void KC_SessionStartGit(KC_Session *session)
 {
-    char *argv[] = { "sh", "-c", "git status --porcelain=v1 -b && echo '##KC##' && git diff --numstat HEAD", NULL };
+    // Then its commits not in the main checkout's branch (dev) nor in where that was pushed
+    char *argv[] = { "sh", "-c", "git status --porcelain=v1 -b && echo '##KC##' && git diff --numstat HEAD || exit 1\n"
+        "exec 2>/dev/null; base=$(git --git-dir=\"$(git rev-parse --path-format=absolute --git-common-dir)\" symbolic-ref --short -q HEAD) "
+        "&& [ \"$base\" != \"$(git symbolic-ref --short -q HEAD)\" ] "
+        "&& own=$(git rev-list --count HEAD --not \"$base\" $(git rev-parse -q --verify \"$base@{upstream}\") --) && echo \"##KC-OWN## $own\"\n"
+        "exit 0", NULL };
     KC_ProcStart(&session->git, session->dir, argv);
 }
 
@@ -734,6 +753,7 @@ static void KC_SessionInit(KC_Session *session, const char *repo, const char *na
     session->git.pid    = -1;
     session->setup.pid  = -1;
     session->integrate  = true;
+    session->own        = -1;
     KC_SessionUuid(session->id, sizeof(session->id));
     snprintf(session->name, sizeof(session->name), "%s", name[0] ? name : KC_Basename(repo));
     snprintf(session->repo, sizeof(session->repo), "%s", repo);
@@ -877,6 +897,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         free(prompt);
         // The instruction on its way arrived
         if (session->outbox_state == EKC_Outbox_Sent || session->outbox_state == EKC_Outbox_Failed) KC_SessionOutboxClear(session);
+        session->limit_stop = 0;    // It goes on: not waiting for the limit any more
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
@@ -913,6 +934,21 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Waiting;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
+    } else if (strcmp(event, "StopFailure") == 0) {
+        // The turn ended at an error of the API: Claude Code says which
+        char error[48] = "";
+        KC_JsonField(json, "error", error, sizeof(error));
+        char *answer = KC_JsonFieldDup(json, "last_assistant_message");
+        KC_SessionMessage(session, false, answer);
+        free(answer);
+        session->state = EKC_Ship_Waiting;
+        session->permission[0] = '\0';
+        if (strcmp(error, "rate_limit") == 0) {
+            session->limit_stop = (long)time(NULL);
+            snprintf(session->activity, sizeof(session->activity), "Stopped at the plan's limit");
+        } else {
+            snprintf(session->activity, sizeof(session->activity), "Stopped: %s", error[0] ? error : "an error of the API");
+        }
     } else if (strcmp(event, "SessionEnd") == 0) {
         session->state          = EKC_Ship_Dormant;
         session->claude_ready   = false;
@@ -976,10 +1012,12 @@ static void KC_SessionReadGit(KC_Session *session)
     session->untracked      = 0;
     session->added          = 0;
     session->deleted        = 0;
+    session->own            = -1;
     if (!session->git_ok) return;
     bool numstat = false;
     for (char *line = strtok(session->git.out, "\n"); line != NULL; line = strtok(NULL, "\n")) {
         if (strcmp(line, "##KC##") == 0) { numstat = true; continue; }
+        if (strncmp(line, "##KC-OWN## ", 11) == 0) { session->own = atoi(line + 11); continue; }
         if (numstat) {
             int added = 0, deleted = 0;
             if (sscanf(line, "%d %d", &added, &deleted) >= 1) { session->added += added; session->deleted += deleted; }
@@ -1474,6 +1512,22 @@ bool KC_SessionCanIntegrate(const KC_Session *session)
     return session->worktree && !session->commander;
 }
 
+bool KC_SessionDone(const KC_Session *session)
+{
+    int done, total;
+    KC_SessionProgress(session, &done, &total);
+    bool idle = session->state == EKC_Ship_Dormant || session->state == EKC_Ship_Ready || session->state == EKC_Ship_Waiting;
+    return session->worktree && !session->commander && idle && session->message_count > 0 && done == total
+        && session->limit_stop <= 0
+        && session->outbox_state == EKC_Outbox_Empty && session->git_ok && session->files == 0 && session->own == 0;
+}
+
+bool KC_SessionWorksAgain(const KC_Session *session)
+{
+    return session->state == EKC_Ship_Working || session->state == EKC_Ship_Permission
+        || session->outbox_state != EKC_Outbox_Empty || (session->git_ok && (session->files > 0 || session->own > 0));
+}
+
 bool KC_SessionTellIntegrate(const KC_Session *session)
 {
     char path[KC_PATH_MAX], file[KC_PATH_MAX + 16];
@@ -1490,7 +1544,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
 {
     static const char *events_names[] = {
         "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-        "PermissionRequest", "Notification", "Stop",
+        "PermissionRequest", "Notification", "Stop", "StopFailure",
     };
     char events[KC_PATH_MAX], command[KC_PATH_MAX + 200], escaped[2 * KC_PATH_MAX + 400];
     if (!KC_SessionEventsDir(session, events, sizeof(events)) || max < 12) return 0;
@@ -1639,6 +1693,24 @@ int KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max
 // < IMAGES
 
 // > OUTBOX
+const KC_Session *KC_SessionPlan(const KC_Session *list, int count)
+{
+    const KC_Session *best = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!list[i].limit_hours.known && !list[i].limit_week.known) continue;
+        if (best == NULL || list[i].limits_at > best->limits_at) best = &list[i];
+    }
+    return best;
+}
+
+long KC_SessionLimitWake(const KC_Session *session, const KC_Session *plan)
+{
+    if (session->limit_stop <= 0 || plan == NULL) return 0;
+    const KC_Limit *limit = plan->limit_week.known && plan->limit_week.used >= 99.5f ? &plan->limit_week : &plan->limit_hours;
+    // A reset from before the stop is of a window already over: not this one
+    return limit->known && limit->resets > session->limit_stop ? limit->resets : 0;
+}
+
 bool KC_SessionOutboxPut(KC_Session *session, const char *text)
 {
     if (session->outbox_state != EKC_Outbox_Empty && session->outbox_state != EKC_Outbox_Failed) return false;
@@ -1913,6 +1985,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         session->setup.fd   = -1;
         session->state      = EKC_Ship_Dormant;
         session->integrate  = true;
+        session->own        = -1;
     }
     KC_Session *session = &reading->list[reading->count - 1];
     size_t size = strlen(value) + 1;
@@ -1931,6 +2004,8 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
     else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
+    else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
+    else if (strcmp(key, "limit_stop") == 0) session->limit_stop = atol(text);
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -2006,9 +2081,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\nparked = %d\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander);
+            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander, session->parked);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];
@@ -2025,6 +2100,7 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             if (text != NULL) KC_TextAdd(&out, "message = %c|%s\n", session->messages[m].from_user ? 'u' : 'a', text);
             free(text);
         }
+        if (session->limit_stop > 0) KC_TextAdd(&out, "limit_stop = %ld\n", session->limit_stop);
         if (session->ctx_known)
             KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         const KC_Usage *usage = &session->usage;

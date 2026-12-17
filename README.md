@@ -46,7 +46,8 @@ them.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
   column, or takes the place of the one in front less recently (that session
   goes on); maximize one for the full view. In a column it is compact: the
-  buttons in two rows, the worktree and the systems under the conversation.
+  buttons in two rows, the ship's progress under the conversation, big: its
+  percentage, its tasks OK (and failed), their blocks and the tasks themselves.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;
@@ -81,7 +82,7 @@ them.
   rules name, else `dev`, else the main one); a click turns it **off** and the work
   stays committed on the ship's branch. Claude Code is told with each instruction,
   and in the middle of one when it changes; a ship without a worktree, or a
-  commander, has no such button. The cockpit brought to the front is the
+  commander, has no such button (a commander has only **Hangar**). The cockpit brought to the front is the
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
   back to the orbit); Escape only puts the cockpit away. **Rename** changes the
@@ -121,7 +122,11 @@ them.
   outlined in gold; its cockpit's title bar is gold too. The IDE keeps every ship's state for it in
   `sessions/<id>/fleet.md` and carries out the files it writes in
   `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
-  `tell <id> <instruction>`).
+  `tell <id> <instruction>`, `new <task>`: a new ship with that task, making room
+  in a full orbit with the ships that are done). A ship that is done (not working,
+  with a conversation, its tasks done, nothing uncommitted and its commits in the
+  development branch) goes to the hangar by itself, unless it is the selected one;
+  brought back, it stays until it works again. Its worktree and branch are kept.
   Its protocol (what it may do, when a ship is done, how the work is integrated,
   how it speaks) is [`assets/commander.md`](assets/commander.md): it comes with
   the repository, every commander loads it when its Claude Code starts, and you
@@ -200,8 +205,31 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
-  real keyboard types. `[steam_deck] mode, keyboard_opacity` in `settings.ini`.
-- **Talk** (New ship and every cockpit): dictates instead of typing; a second
+  real keyboard types (until another field is written). **R1** turns it on and
+  off, and so does a click on the input's state in the menu bar, beside the
+  clock: the mode, and what is between the gamepad and the IDE, read from the
+  system (Steam Input's Desktop layout, Steam Input with a game's layout, a
+  gamepad without Steam Input, no gamepad). `[steam_deck] mode, keyboard_opacity`
+  in `settings.ini`.
+- **On a Steam Deck, Steam Input**: the IDE started from the desktop gets Steam's
+  **Desktop layout**, which turns the buttons into keys: A Enter, **B Esc**,
+  **X opens Steam's own keyboard** (B closes it), Y Space, L1 Ctrl, **R1 Alt**,
+  R2 a click. The IDE takes an Alt pressed and released alone as R1 there. To
+  keep X and the others from doing that, add the IDE to Steam as a non-Steam
+  game, start it from Steam, and give it a layout where X sends nothing (or the
+  gamepad's X) and R1 the gamepad's R1: the bar then says "game layout".
+- **Tasks** (a tab of the Orbit): tasks kept for later, per project, which stay
+  when no plan is left (`backlog.ini` in the configuration, never in the
+  project). **Keep** (or Enter) adds one, **^** moves it up, **Edit** takes it back
+  into the field, **Launch** makes a new ship with it. With **Auto: on**, while
+  the plan has room (both limits under 90%), the next one goes to a free ship of
+  the project: its turn ended with its tasks done and nothing uncommitted.
+- **Wake ships when the limit resets** (Options, off by default): a ship whose
+  turn ended at the plan's limit (Claude Code's `StopFailure` hook, `rate_limit`)
+  is told to go on with its task a minute after the reset its status line gave.
+  Not one in the hangar; nothing happens before that reset is known.
+  `[plan] wake_after_limit` in `settings.ini`.
+- **Talk** (New ship, every cockpit and the Tasks tab): dictates instead of typing; a second
   click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you
   do: **Launch**, or the **Send** beside Talk at the bottom of the cockpit.

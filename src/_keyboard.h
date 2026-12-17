@@ -290,6 +290,7 @@ void KC_KeyboardDraw(bool enabled)
         KC_KB.hidden    = KC_KB.moved = KC_KB.ctrl = KC_KB.accent = false;
         KC_KB.shift     = KC_KB.layer = 0;
         KC_KB.focus     = focus;
+        KC_KEYS.physical = false;       // A key typed in the field before (Steam's Space, its keyboard) does not hide it in this one
     }
     KC_KB.clicked   = false;
     KC_KB.shown     = enabled && focus != NULL && !KC_KB.hidden && !KC_KEYS.physical;

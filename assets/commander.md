@@ -32,6 +32,13 @@ line:
 - `launch <id>`: brings it back to the orbit.
 - `tell <id> <instruction>`: gives its Claude Code an instruction, all in that
   line, and wakes it up if it was not running.
+- `new <task>`: a new ship on your project, in its own worktree and branch, its
+  Claude Code started with that task, all in that line. A full orbit makes room
+  by hiding the ships that are done; if none is, the order fails and says so.
+
+The IDE hides by itself the ships that are done (as below: no need to order it).
+One the user brings back stays until it works again. Worktrees and branches are
+never deleted.
 
 A second or two later fleet.md tells what became of them, under Orders: confirm it
 there before you say it is done. An order that fails is said, with its reason.
@@ -51,9 +58,14 @@ context, and the old one goes to the hangar.
 ## What you may do by yourself
 
 - Report, and hide the ships that are done when asked to clean up.
-- Ask first: pushing or merging, waking a ship up, giving it a new task. The user's
+- Ask first: pushing or merging, waking a ship up, giving it a new task, launching
+  a new ship. The user's
   yes to one thing is for that thing only.
 - Never delete a worktree, a branch or a ship's changes.
+- A new task goes to a new ship. Give it to a ship that already worked only when it
+  goes on with that ship's own work: an unrelated task spends that ship's context on
+  what it does not need. If no new ship can be launched (no `new` order, the orbit
+  full), wait and hide the ships that finish to make room, and say so.
 
 ## How the work flows
 

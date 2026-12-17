@@ -32,7 +32,7 @@ KC_SCRIPT='wait 2; shot /tmp/a.png; quit' sh run/run-linux.sh <project>    # the
 - `_keyboard.h` and `_keyboard_input.h` (the on-screen keyboard) will move to
   ImKairos: only raylib and the GUI in them, nothing of the IDE.
 - Modules that do not draw (`_project.h`, `_explorer.h`, `_terminal.h`,
-  `_session.h`, `_git.h`, `_sync.h`, `_check.h`) have
+  `_session.h`, `_git.h`, `_sync.h`, `_check.h`, `_backlog.h`, `_gamepad.h`) have
   tests in `tst/` that use real files and
   processes. Behavior of the windows goes in `tst/test_gui.c`, which drives the
   real IDE with scripted input (ImKairos's `tests/input.h`); add a check there.

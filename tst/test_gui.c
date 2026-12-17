@@ -15,6 +15,11 @@
 #include "_script.h"
 #include "_wallpaper.h"
 
+// A gamepad, scripted as the rest of the input: there or not, its R1 this frame
+static bool TEST_PAD, TEST_PAD_R1;
+bool __wrap_IsGamepadAvailable(int gamepad)                 { return TEST_PAD && gamepad == 0; }
+bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_PAD && gamepad == 0 && TEST_PAD_R1 && button == GAMEPAD_BUTTON_RIGHT_TRIGGER_1; }
+
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
 
@@ -988,6 +993,12 @@ static void TestShips(void)
     int first = SPACE.cockpits[0].tasks_first;
     Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, tasks.width, task_row }); Frame();
     TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
+    // Under the conversation, no worktree nor systems: its progress, big
+    KC_Cockpit *seen = &SPACE.cockpits[0];
+    TEST_Expect("its progress: the tasks OK of all of them", seen->progress_rect.width > 0 && seen->progress_done == 1 && seen->progress_total == 4);
+    TEST_Expect("big: its percentage twice the text or more", seen->progress_scale >= 2);
+    TEST_Expect("beside the conversation, in the cockpit", !CheckCollisionRecs(seen->progress_rect, seen->tasks_rect)
+        && CheckCollisionRecs(seen->progress_rect, GUI_GetWindow(KC_SHIP_WIN_ID(0))->workspace));
     WriteTasks(session, "[>] Another\n"); Frames(40);
     TEST_Expect("another list: nobody asked for them", session->task_count == 1 && SPACE.cockpits[0].tasks_open == 0);
 
@@ -1110,11 +1121,59 @@ static void TestKeyboard(void)
     window->shape.y = y;
     TEST_Type("z"); Frames(2);
     TEST_Expect("typing on a real keyboard puts it away", !KC_KeyboardShown());
+    GUI_SetFocus(SPACE.new_name); Frames(2);
+    TEST_Expect("another field shows it again (Steam's Space or its keyboard typed before)", KC_KeyboardShown());
     KC_SettingsSave(&APP.settings);
     KC_Settings saved;
     KC_SettingsLoad(&saved);
     TEST_Expect("the mode is kept in settings.ini", saved.deck_mode && saved.keyboard_opacity == 0.75f);
     APP.settings.deck_mode = false; Frame();
+}
+
+// R1 turns Steam Deck mode on and off, and the menu bar tells what is between
+// the gamepad and the IDE. Under Steam's Desktop layout R1 arrives as Alt alone
+static void PadAlt(int other)
+{
+    TEST_IN.keys_held[0] = KEY_LEFT_ALT;
+    TEST_IN.keys_held[1] = other;
+    TEST_IN.key_held_count = other != 0 ? 2 : 1; Frame();
+    TEST_IN.key_held_count = 0; Frames(2);
+}
+
+static void TestGamepad(void)
+{
+    APP.settings.deck_mode = false;
+    KC_PAD.probe        = (KC_Gamepad){ .deck = true, .steam_input = true };
+    KC_PAD.probed       = true;
+    KC_PAD.probed_at    = 1e9;      // What the test says, not this machine's
+    Frame();
+    TEST_Expect("the bar tells Steam Input's Desktop layout", strstr(KC_PadStatus(), "Steam Input: Desktop layout") != NULL
+        && strstr(KC_PadStatus(), "Deck mode off") != NULL);
+    PadAlt(0);
+    TEST_Expect("R1 as Alt alone: Steam Deck mode on", APP.settings.deck_mode && strstr(KC_PadStatus(), "Deck mode ON") != NULL);
+    PadAlt(KEY_TAB);
+    TEST_Expect("Alt+Tab is not R1", APP.settings.deck_mode);
+    PadAlt(0);
+    TEST_Expect("R1 again: off", !APP.settings.deck_mode);
+    KC_PAD.probe.by_steam = true; Frame();
+    PadAlt(0);
+    TEST_Expect("started by Steam, its layout: Alt is Alt", !APP.settings.deck_mode && strstr(KC_PadStatus(), "game layout") != NULL);
+    KC_PAD.probe = (KC_Gamepad){ 0 };
+    TEST_PAD = true; Frame();
+    TEST_Expect("a gamepad without Steam Input", strstr(KC_PadStatus(), "Gamepad, no Steam Input") != NULL);
+    TEST_PAD_R1 = true; Frame();
+    TEST_PAD_R1 = false; Frame();
+    TEST_Expect("the gamepad's R1: on", APP.settings.deck_mode);
+    TEST_PAD = false; Frame();
+    TEST_Expect("no gamepad", strstr(KC_PadStatus(), "No gamepad") != NULL);
+    Vector2 state = { GetScreenWidth() - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W / 2.0f, KC_MENU_H / 2.0f };
+    TEST_IN.mouse = state; Frame();
+    TEST_Click(state); Frame();
+    TEST_Release(); Frame();
+    KC_Settings saved;
+    KC_SettingsLoad(&saved);
+    TEST_Expect("a click on the bar's state: off, kept", !APP.settings.deck_mode && !saved.deck_mode);
+    KC_PAD.probed = false;
 }
 
 // F11: the window manager's fullscreen, and the window as it was after it. The
@@ -1228,7 +1287,81 @@ static bool ClaudeRepeats(void)
     return first != NULL && strstr(first + 1, "Arregla el menú.") != NULL;
 }
 
+// Options > Wake ships when the limit resets: a ship whose turn the plan's
+// limit stopped is told to go on once its status line says it reset
+static bool LimitStopped(void) { return APP.sessions[0].limit_stop > 0; }
+static bool LimitWoken(void)   { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
+static void TestWakeAfterLimit(void)
+{
+    KC_Session *session = &APP.sessions[0];
+    KC_SessionOutboxClear(session);
+    session->hangar = false;
+    APP.settings.wake_after_limit = false;
+    HookEvent(session, "{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\",\"last_assistant_message\":\"API Error: Rate limit reached\"}");
+    TEST_Expect("StopFailure rate_limit: stopped at the limit", WaitFor(LimitStopped, 3) && session->state == EKC_Ship_Waiting);
+    // As if it had stopped an hour ago, and the five hours reset two minutes ago
+    long now = (long)time(NULL);
+    session->limit_stop = now - 3600;
+    char json[256];
+    snprintf(json, sizeof(json), "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":100,\"resets_at\":%ld},"
+        "\"seven_day\":{\"used_percentage\":40,\"resets_at\":%ld}}}", now - 120, now + 86400);
+    StatusLine(session, json);
+    FramesFor(0.6);
+    TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    TEST_IN.mouse = item; Frame();
+    TEST_Click(item); Frame();
+    TEST_Release(); Frame();
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options turns it on, kept in settings.ini", APP.settings.wake_after_limit && kept.wake_after_limit);
+    TEST_Expect("on: the reset wakes it", WaitFor(LimitWoken, 3));
+    TEST_ExpectString("to go on with its task", session->outbox, KC_LIMIT_WAKE_TEXT);
+    TEST_Expect("once", session->limit_stop == 0);
+    // A reset not told yet: nothing
+    KC_SessionOutboxClear(session);
+    session->limit_stop = now + 10;
+    FramesFor(0.3);
+    TEST_Expect("not before a reset after its stop", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
+    session->limit_stop = 0;
+    APP.settings.wake_after_limit = false;
+    KC_SettingsSave(&APP.settings);
+}
+
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
+
+// Talk in the Tasks tab: into its field, kept only with Keep
+static void TestTalkTasks(void)
+{
+    const char *repo = APP.sessions[0].repo;
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID);
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", repo);
+    SPACE.orbit_tab = 3; Frames(2);
+    KC_BacklogProject *list = KC_BacklogProjectOf(&APP.backlog, repo, true);
+    list->manual = true;            // Nothing goes to a ship by itself here
+    int count = list->count;
+    SPACE.backlog_input[0] = '\0';
+    Click(SPACE.backlog_talk_rect); Frames(2);
+    TEST_Expect("the Tasks tab's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == KC_TALK_BACKLOG);
+    FramesFor(0.15);
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("Keep waits for what is being said", list->count == count);
+    Click(SPACE.backlog_talk_rect);
+    TEST_Expect("again: it writes", WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("into the Tasks field", SPACE.backlog_input, "Arregla el menú.");
+    TEST_Expect("not kept until Keep", list->count == count);
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("Keep keeps it", list->count == count + 1 && strcmp(list->tasks[count], "Arregla el menú.") == 0);
+    KC_BacklogTake(&APP.backlog, repo, count, NULL, 0);
+    Click(SPACE.backlog_talk_rect); Frames(2);
+    SPACE.orbit_tab = 0; Frames(2);
+    TEST_Expect("another tab: nobody listens", VoiceIdle());
+    list->manual = false;
+    SPACE.backlog_repo[0] = '\0';
+}
 
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
 static void TestTalkCockpit(void)
@@ -1324,6 +1457,7 @@ static void TestTalk(void)
     TEST_ExpectString("and waits in the prompt", SPACE.new_prompt, "Arregla el menú.");
     SPACE.new_prompt[0] = '\0';
     TestTalkCockpit();
+    TestTalkTasks();
     unsetenv("KC_VOICE");
 }
 
@@ -1420,6 +1554,10 @@ static bool ShipAway(void)     { return APP.sessions[0].hangar; }
 static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
 static bool ShipTold(void)     { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
 
+static int  orders_before;
+static bool NewShipUp(void)    { int i = APP.session_count - 1; return i >= orders_before && APP.sessions[i].term >= 0; }
+static bool LastParked(void)   { const KC_Session *ship = &APP.sessions[orders_before]; return ship->hangar && ship->parked; }
+
 static void Order(const KC_Session *commander, const char *order)
 {
     char name[96], path[KC_PATH_MAX];
@@ -1430,6 +1568,79 @@ static void Order(const KC_Session *commander, const char *order)
     if (file == NULL) return;
     fprintf(file, "%s\n", order);
     fclose(file);
+}
+
+// The Tasks tab: tasks kept per project in backlog.ini, Launch makes a ship
+// of one, Auto gives the next to a free ship while the plan has room
+static KC_BacklogProject *Backlog(void) { return KC_BacklogProjectOf(&APP.backlog, APP.sessions[0].repo, false); }
+static bool BacklogTaken(void) { return Backlog() != NULL && Backlog()->count == 0; }
+
+static void TestBacklog(void)
+{
+    KC_Session *ship = &APP.sessions[0];
+    char path[600], text[600];
+    KC_SpaceCloseCockpit(0); Frames(2);
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID);
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", ship->repo);
+    SPACE.orbit_tab = 3; Frames(2);
+    Click(SPACE.backlog_auto_rect);
+    TEST_Expect("Auto off: the tasks wait", Backlog() != NULL && Backlog()->manual);
+    Click(SPACE.backlog_input_rect);
+    TEST_Type("Write the docs"); Frame();
+    TEST_Key(KEY_ENTER); Frame();
+    TEST_Expect("Enter keeps the task", Backlog()->count == 1 && strcmp(Backlog()->tasks[0], "Write the docs") == 0 && SPACE.backlog_input[0] == '\0');
+    TEST_Type("Fix the menu"); Frame();
+    Click(SPACE.backlog_add_rect);
+    TEST_Expect("and Keep", Backlog()->count == 2 && strcmp(Backlog()->tasks[1], "Fix the menu") == 0);
+    Click(SPACE.backlog_up_rect[1]);
+    TEST_ExpectString("^ moves it up", Backlog()->tasks[0], "Fix the menu");
+    Click(SPACE.backlog_edit_rect[1]);
+    TEST_Expect("Edit takes it back into the field", Backlog()->count == 1 && strcmp(SPACE.backlog_input, "Write the docs") == 0
+        && GUI_IsFocused(SPACE.backlog_input));
+    Click(SPACE.backlog_add_rect);
+    snprintf(path, sizeof(path), "%s/config/kairos-commander/backlog.ini", base);
+    FILE *file = fopen(path, "r");
+    size_t length = file != NULL ? fread(text, 1, sizeof(text) - 1, file) : 0;
+    if (file != NULL) fclose(file);
+    text[length] = '\0';
+    TEST_Expect("kept in the configuration, outside the project", strstr(text, "task = Fix the menu\ntask = Write the docs") != NULL
+        && strstr(text, "auto = 0") != NULL);
+
+    // A free ship: its turn ended, its tasks done, nothing uncommitted
+    KC_SessionOutboxClear(ship);
+    ship->state         = EKC_Ship_Waiting;
+    ship->hangar        = false;
+    ship->git_ok        = true;
+    ship->files         = 0;
+    ship->task_count    = 1;
+    ship->tasks[0]      = (KC_Task){ .text = "its task", .state = EKC_Task_Done };
+    FramesFor(1.2);
+    TEST_Expect("with Auto off, nothing goes by itself", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
+    Click(SPACE.backlog_auto_rect);
+    KC_Limit limit = ship->limit_hours;
+    long told = ship->limits_at;
+    ship->limit_hours = (KC_Limit){ true, 95, (long)time(NULL) + 3600 };
+    ship->limits_at   = 1L << 50;
+    FramesFor(1.2);
+    TEST_Expect("the plan without room: it waits", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
+    ship->limit_hours.used = 40;
+    FramesFor(1.2);
+    TEST_Expect("with room, the free ship gets the next", Backlog()->count == 1 && strcmp(ship->outbox, "Fix the menu") == 0);
+    FramesFor(1.2);
+    TEST_Expect("one at a time", Backlog()->count == 1);
+    ship->limit_hours = limit;
+    ship->limits_at   = told;
+    KC_SessionOutboxClear(ship);
+    ship->state = EKC_Ship_Working;
+
+    // Launch: a new ship with it
+    int count = APP.session_count;
+    Click(SPACE.backlog_launch_rect[0]);
+    TEST_Expect("Launch makes a ship of it", APP.session_count == count + 1 && strcmp(APP.sessions[count].prompt, "Write the docs") == 0
+        && WaitFor(BacklogTaken, 1));
+    SPACE.orbit_tab = 0;
+    SPACE.backlog_repo[0] = '\0';
+    Frames(2);
 }
 
 static void TestCommander(void)
@@ -1453,6 +1664,10 @@ static void TestCommander(void)
     TEST_Expect("its title bar is its own color", GUI_GetWindow(KC_SHIP_WIN_ID(count))->colors == KC_LOOK_TITLE_GOLD
         && GUI_GetWindow(KC_SHIP_WIN_ID(0))->colors == KC_LOOK_TITLE_LIGHT);
     TEST_Expect("with the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    KC_Cockpit *bridge = &SPACE.cockpits[count];
+    TEST_Expect("it talks and sends, it runs nothing nor changes code", bridge->talk_rect.width > 0 && bridge->send_rect.width > 0
+        && bridge->buttons[EKC_Button_Hangar].width > 0 && bridge->buttons[EKC_Button_Run].width == 0 && bridge->buttons[EKC_Button_Restart].width == 0
+        && bridge->buttons[EKC_Button_Stop].width == 0 && bridge->buttons[EKC_Button_Diff].width == 0 && bridge->buttons[EKC_Button_Terminal].width == 0);
     TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
         && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
 
@@ -1579,6 +1794,41 @@ static void TestCommander(void)
     TEST_Expect("the Stats tab: a row for each ship", SPACE.orbit_rect.width == 0 && SPACE.hangar_height >= KC_ROW_H * (APP.session_count + 3));
     SPACE.orbit_tab = 0; Frames(2);
     KC_SpaceCloseCockpit(count + 1); Frame();
+
+    // new: a ship on its project, with that task; done, it goes to the hangar by itself
+    orders_before = APP.session_count;
+    Order(fresh, "new Write the docs");
+    TEST_Expect("new: a ship is launched", WaitFor(NewShipUp, 10) && APP.session_count == orders_before + 1);
+    KC_Session *docs = &APP.sessions[orders_before];
+    TEST_Expect("in a worktree of its project", docs->worktree && strcmp(docs->repo, fresh->repo) == 0 && !docs->commander);
+    TEST_ExpectString("with its task", docs->prompt, "Write the docs");
+    TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
+    HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
+    TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
+    TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
+    KC_SpaceSetHangar(orders_before, false);
+    Frames(400);
+    TEST_Expect("brought back, it stays", !docs->hangar && docs->parked);
+    // A full orbit makes room with the ships that are done, or the order fails
+    int filled = APP.session_count;
+    while (KC_AppInOrbit() < KC_MAX_ORBIT)
+        APP.sessions[APP.session_count++] = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    Order(fresh, "new Test the docs");
+    orders_before = filled;
+    TEST_Expect("full: the done ship goes to the hangar for the new one", WaitFor(NewShipUp, 10) && docs->hangar
+        && strcmp(APP.sessions[APP.session_count - 1].prompt, "Test the docs") == 0);
+    Order(fresh, "new One more");
+    Frames(120);
+    TEST_Expect("and when none is done, it fails saying why", strstr(fresh->orders_done, "FAILED new One more: the orbit is full") != NULL);
+    // As it was for the next tests
+    for (int i = APP.session_count - 1; i >= orders_before - 1; i--) {
+        if (APP.sessions[i].term >= 0) KC_AppFreeTerminal(APP.sessions[i].term);
+        APP.sessions[i].term = -1;
+        KC_SessionFree(&APP.sessions[i]);
+    }
+    APP.session_count = orders_before - 1;
+    KC_AppListTerminals();
+    KC_AppSaveSessions();
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)
@@ -1710,11 +1960,14 @@ int main(void)
     TestDocking();
     TestShips();
     TestCommander();
+    TestBacklog();
     TestKeyboard();
+    TestGamepad();
     if (getenv("KC_TEST_NO_MANAGER") == NULL) TestFullscreen();
     TestTalk();
     TestNewShipEnter();
     TestRename();
+    TestWakeAfterLimit();
     TestRules();
 
     KC_AppCloseProject();
