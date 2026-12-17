@@ -72,6 +72,16 @@ void KC_DeskSetupLook(GUI_Setup *setup)
     setup->font                 = APP.settings.gui_unifont ? EGUI_Font_Default : EGUI_Font_ShareTech;
 }
 
+// The size of the text of the editor, the terminals, the explorer and the
+// cockpits: whole factors, 1x to 4x (Options, or Ctrl + and Ctrl -)
+static void KC_DeskSetScale(int scale)
+{
+    KC_MonoSetScale(&APP.mono, scale);
+    APP.settings.font_scale = APP.mono.scale;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
+}
+
 // The windows' chrome in ShareTech or in Unifont (ImKairos's default font)
 void KC_DeskToggleGuiFont(void)
 {
@@ -101,6 +111,7 @@ Rectangle KC_DeskLimits(void)
 // The menu bar at the top, ImKairos controls on the screen: File, Recent,
 // Options; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
+#define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
@@ -120,6 +131,21 @@ static bool KC_MenuItem(Rectangle menu, int row, const char *label)
 {
     Rectangle rect = { menu.x, menu.y + row * KC_ROW_H, menu.width, KC_ROW_H };
     return GUI_Button(GUI_MakeBoxColor(rect, GUI_OverlayColors()), label, NULL);
+}
+
+// "Text size: 1x" with its - and +; true with the mouse on it: the menu stays
+// open there, to press them until the text is right
+static bool KC_MenuTextSize(Rectangle menu, int row)
+{
+    Rectangle rect      = { menu.x, menu.y + row * KC_ROW_H, menu.width, KC_ROW_H };
+    Rectangle label     = { rect.x, rect.y, rect.width - 2 * KC_MENU_STEP_W, rect.height };
+    Rectangle less      = { label.x + label.width, rect.y, KC_MENU_STEP_W, rect.height };
+    Rectangle more      = { less.x + less.width, rect.y, KC_MENU_STEP_W, rect.height };
+    DrawRectangleRec(label, GUI_GetThemeColors(GUI_OverlayColors()).bg_color_1);     // GUI_Text has no background
+    GUI_Text(GUI_MakeBoxColor(label, GUI_OverlayColors()), TextFormat("Text size: %dx  (Ctrl +/-)", APP.mono.scale));
+    if (GUI_Button(GUI_MakeBoxColor(less, GUI_OverlayColors()), "-", NULL)) KC_DeskSetScale(APP.mono.scale - 1);
+    if (GUI_Button(GUI_MakeBoxColor(more, GUI_OverlayColors()), "+", NULL)) KC_DeskSetScale(APP.mono.scale + 1);
+    return CheckCollisionPointRec(GetMousePosition(), rect);
 }
 
 static void KC_MenuFile(void)
@@ -146,15 +172,16 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(6, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(7, KC_MENU_W);
     bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
     if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     ToggleBorderlessWindowed();
     if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
-    if (KC_MenuItem(menu, 4, "Dock the desk again"))                                            KC_DeskDockAll();
-    if (KC_MenuItem(menu, 5, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
-    GUI_EndOverlay(menu, true);
+    bool sizing = KC_MenuTextSize(menu, 4);
+    if (KC_MenuItem(menu, 5, "Dock the desk again"))                                            KC_DeskDockAll();
+    if (KC_MenuItem(menu, 6, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    GUI_EndOverlay(menu, !sizing);
 }
 
 // A project of the history in the Project window and the editor, no ship
@@ -372,14 +399,6 @@ static bool KC_DeskAnyWindowShown(void)
 // < DOCKING
 
 // > BARS
-static void KC_DeskSetScale(int scale)
-{
-    KC_MonoSetScale(&APP.mono, scale);
-    APP.settings.font_scale = APP.mono.scale;
-    KC_SettingsSave(&APP.settings);
-    KC_AppStatus(false, "Text scale %dx", APP.mono.scale);
-}
-
 static long KC_DeskMemoryKiB(void)
 {
     static double next_read;

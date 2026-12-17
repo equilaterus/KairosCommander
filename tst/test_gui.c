@@ -466,6 +466,30 @@ static void TestShips(void)
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
+    // Options > Text size: - and + leave the menu open, the size is kept
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 4.5f };
+    Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = more; Frame();
+        TEST_Click(more); Frame();
+        TEST_Release(); Frame();
+    }
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options > Text size + twice, the menu open", APP.mono.scale == 3 && kept.font_scale == 3);
+    for (int i = 0; i < 3; i++) {
+        TEST_IN.mouse = less; Frame();
+        TEST_Click(less); Frame();
+        TEST_Release(); Frame();
+    }
+    TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+
     // Claude Code's own screen in the cockpit: a click gives it the keyboard,
     // what is typed goes straight to it, once, Escape too
     KC_Cockpit *cockpit = &SPACE.cockpits[0];
