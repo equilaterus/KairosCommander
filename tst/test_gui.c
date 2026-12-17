@@ -1164,6 +1164,16 @@ static void TestRename(void)
     KC_AppRenameSession(0, old); Frame();
 }
 
+// cat repeats a line when its Enter arrives
+static bool ClaudeRepeats(void)
+{
+    static char screen[1 << 16];
+    KC_Terminal *term = &APP.terms[APP.sessions[0].term];
+    KC_TermText(term, -term->sb_count, 0, term->rows - 1, term->cols - 1, screen, sizeof(screen));
+    const char *first = strstr(screen, "Arregla el menú.");
+    return first != NULL && strstr(first + 1, "Arregla el menú.") != NULL;
+}
+
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
@@ -1187,17 +1197,24 @@ static void TestTalkCockpit(void)
 
     session->state = EKC_Ship_Waiting;
     KC_SpaceSetScreen(0, 2); Frames(3);
-    TEST_Expect("Claude Code's screen has Enter beside Talk", cockpit->embedded && cockpit->enter_rect.width > 0);
+    TEST_Expect("Claude Code's screen has Talk and Send under it", cockpit->embedded
+        && cockpit->talk_rect.y >= cockpit->screen_rect.y + cockpit->screen_rect.height && cockpit->send_rect.y == cockpit->talk_rect.y);
     Click(cockpit->talk_rect); FramesFor(0.15);
     Click(cockpit->talk_rect);
     TEST_Expect("what was said is in Claude Code's prompt", WaitFor(VoiceIdle, 3) && ClaudeShows("Arregla el menú.", 3));
     TEST_Expect("the field stays empty", cockpit->input[0] == '\0');
+    TEST_Expect("not sent yet", !ClaudeRepeats());
+    Click(cockpit->send_rect); Frames(2);
+    TEST_Expect("Send gives it its Enter", WaitFor(ClaudeRepeats, 3));
     session->state = EKC_Ship_Permission;
     Click(cockpit->talk_rect); FramesFor(0.15);
     Click(cockpit->talk_rect);
     TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
-    cockpit->input[0] = '\0';
+    Click(cockpit->send_rect); Frames(2);
+    TEST_Expect("Send queues it, the question not answered", cockpit->input[0] == '\0' && session->outbox_state == EKC_Outbox_Queued
+        && strcmp(session->outbox, "Arregla el menú.") == 0);
+    KC_SessionOutboxClear(session);
     session->state = EKC_Ship_Waiting;
     Click(cockpit->talk_rect); Frames(2);
     KC_SpaceCloseCockpit(0); Frames(2);

@@ -116,7 +116,7 @@ typedef struct {
     Rectangle       integrate_rect;     // Where its Integrate was drawn
     Rectangle       talk_rect;          // Where its Talk was drawn
     Rectangle       rename_rect;        // And its Rename
-    Rectangle       enter_rect;         // And its Enter, with Claude Code's screen
+    Rectangle       send_rect;          // And its Send, beside it
 } KC_Cockpit;
 
 // Where a ship is drawn, and the Earth its cockpit sees
@@ -1327,34 +1327,6 @@ static void KC_ImagesRow(int index)
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), KC_Basename(images[i]), NULL)) KC_SpaceOpenImage(index, i);
 }
 
-// The rest of the main monitor with Claude Code's own screen: what is
-// written goes straight to it, its dialogs are answered there. Under it, an
-// instruction of the conversation's field not there yet, and the images
-static void KC_CockpitTerminal(int index)
-{
-    KC_Session *session = &APP.sessions[index];
-    KC_Cockpit *cockpit = &SPACE.cockpits[index];
-    float row = APP.mono.ch + 2;
-    char probe[1][KC_PATH_MAX];
-    bool with_images = KC_SessionImages(session, probe, 1) > 0;
-    bool queued = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed;
-    bool unsent = queued || cockpit->input[0] != '\0';
-    GUI_GridForXY(0, -row, (with_images ? row + 6 : 0) + (unsent ? row : 0) + 2);
-    cockpit->screen_rect = GUI_GridNextY();
-    if (cockpit->screen_focus) {
-        GUI_CTX.temp->control_focus_ptr = KC_TERMINAL_FOCUS(session->term);
-        cockpit->screen_focus = false;
-    }
-    KC_TerminalScreen(session->term, cockpit->screen_rect);
-    if (unsent) {
-        GUI_GridForXY(0, row, 0);
-        Rectangle line = GUI_GridNextY();
-        KC_ScreenText(queued ? TextFormat("[waits for Claude Code] %s", session->outbox) : TextFormat("[not sent, in Screen: Chat] %s", cockpit->input),
-            line.x, line.y, line.x + line.width, KC_CRT_DIM);
-    }
-    KC_ImagesRow(index);
-}
-
 // > TALK
 // The music waits while the microphone is open
 static void KC_TalkListening(bool listening)
@@ -1441,27 +1413,56 @@ static void KC_TalkButton(int index, Rectangle shape)
         KC_SpaceTalk(index);
 }
 
-// A cockpit's: with Claude Code's screen, Enter beside it sends what was
-// said, so that no keyboard is needed
-static void KC_CockpitTalk(int index, Rectangle shape)
+// < TALK
+
+// Send with Claude Code's screen: what waits in the conversation's field, or
+// Enter for what is in its prompt. Never the answer to an authorization.
+static void KC_CockpitSend(int index)
 {
     KC_Session *session = &APP.sessions[index];
     KC_Cockpit *cockpit = &SPACE.cockpits[index];
-    cockpit->talk_rect  = shape;
-    cockpit->enter_rect = (Rectangle){ 0 };
-    if (cockpit->embedded && session->term >= 0) {
-        float half          = floorf(shape.width / 2);
-        cockpit->talk_rect  = (Rectangle){ shape.x, shape.y, half - 1, shape.height };
-        cockpit->enter_rect = (Rectangle){ shape.x + half + 1, shape.y, shape.width - half - 1, shape.height };
-        if (GUI_Button(GUI_MakeBox(cockpit->enter_rect), "Enter", NULL)) {
-            if (KC_TalkState(index) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
-            else KC_TermKey(&APP.terms[session->term], VTERM_KEY_ENTER, VTERM_MOD_NONE);
-            cockpit->screen_focus = true;
-        }
+    cockpit->screen_focus = true;
+    if (KC_TalkState(index) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
+    else if (cockpit->input[0] != '\0') {
+        KC_AppEnterSession(index);
+        if (KC_AppSendToClaude(cockpit->input)) cockpit->input[0] = '\0';
     }
-    KC_TalkButton(index, cockpit->talk_rect);
+    else if (session->state == EKC_Ship_Permission) KC_AppStatus(true, "%s asks something: answer it in its screen", session->name);
+    else KC_TermKey(&APP.terms[session->term], VTERM_KEY_ENTER, VTERM_MOD_NONE);
 }
-// < TALK
+
+// The rest of the main monitor with Claude Code's own screen: what is
+// written goes straight to it, its dialogs are answered there. Under it, an
+// instruction of the conversation's field not there yet, the images, Talk and Send
+static void KC_CockpitTerminal(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    float row = APP.mono.ch + 2;
+    char probe[1][KC_PATH_MAX];
+    bool with_images = KC_SessionImages(session, probe, 1) > 0;
+    bool queued = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed;
+    bool unsent = queued || cockpit->input[0] != '\0';
+    GUI_GridForXY(0, -row, (with_images ? row + 6 : 0) + (unsent ? row : 0) + KC_ROW_H + 4);
+    cockpit->screen_rect = GUI_GridNextY();
+    if (cockpit->screen_focus) {
+        GUI_CTX.temp->control_focus_ptr = KC_TERMINAL_FOCUS(session->term);
+        cockpit->screen_focus = false;
+    }
+    KC_TerminalScreen(session->term, cockpit->screen_rect);
+    if (unsent) {
+        GUI_GridForXY(0, row, 0);
+        Rectangle line = GUI_GridNextY();
+        KC_ScreenText(queued ? TextFormat("[waits for Claude Code] %s", session->outbox) : TextFormat("[not sent, in Screen: Chat] %s", cockpit->input),
+            line.x, line.y, line.x + line.width, KC_CRT_DIM);
+    }
+    KC_ImagesRow(index);
+    GUI_GridForCols(2, KC_ROW_H);
+    cockpit->talk_rect = GUI_GridNextX();
+    KC_TalkButton(index, cockpit->talk_rect);
+    cockpit->send_rect = GUI_GridNextX();
+    if (GUI_Button(GUI_MakeBoxColor(cockpit->send_rect, EGUI_ThemeColor_Green), "Send", NULL)) KC_CockpitSend(index);
+}
 
 static void KC_ScreenButton(int index, Rectangle shape)
 {
@@ -1693,11 +1694,14 @@ static void KC_MainScreen(int index, Rectangle screen)
     // The text as it was before Enter put its new line in it (wherever the caret is)
     static char before[sizeof(((KC_Cockpit *)0)->input)];
     if (typed_enter) snprintf(before, sizeof(before), "%s", cockpit->input);
-    GUI_Box input_box   = GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor);
+    GUI_Box input_box   = GUI_MakeBoxColor(GUI_GridNextXn(4), EGUI_ThemeColor_KairosEditor);
     input_box.opt.font  = EGUI_Font_Default;        // A text, not chrome: Unifont, as the editor
     GUI_Input(input_box, cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
     bool pending = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent;
-    bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), pending ? EGUI_ThemeColor_Orange : EGUI_ThemeColor_Abstractica), pending ? "Sending\n(take back)" : "Send", NULL);
+    cockpit->talk_rect = GUI_GridNextX();
+    KC_TalkButton(index, cockpit->talk_rect);
+    cockpit->send_rect = GUI_GridNextX();
+    bool send = GUI_Button(GUI_MakeBoxColor(cockpit->send_rect, pending ? EGUI_ThemeColor_Orange : EGUI_ThemeColor_Green), pending ? "Sending\n(take back)" : "Send", NULL);
     if (send && pending) {
         // Back into the field, before or after what is there
         char back[sizeof(cockpit->input)];
@@ -1902,12 +1906,9 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
     // The window's title has its name, the monitor its state: the branch, the view
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow || integrates ? 2 : 3)), session->branch[0] ? session->branch : session->dir);
-    if (!narrow) {
-        if (integrates) KC_IntegrateButton(index, GUI_GridNextX());
-        KC_RenameButton(index, GUI_GridNextX());
-        KC_CockpitTalk(index, GUI_GridNextXn(2));
-    }
+    GUI_Text(GUI_MakeBox(narrow && !integrates ? GUI_GridNextX() : GUI_GridNextXn(narrow ? 2 : integrates ? 4 : 5)), session->branch[0] ? session->branch : session->dir);
+    if (!narrow && integrates) KC_IntegrateButton(index, GUI_GridNextX());
+    if (!narrow || !integrates) KC_RenameButton(index, GUI_GridNextX());
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
     EKC_Button buttons[KC_SOCKETS];
@@ -1928,10 +1929,9 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
                 b == EKC_Button_Hangar && session->hangar ? "Launch" : labels[b], NULL))
             KC_SpaceButton(index, b);
     }
-    if (narrow) {
-        GUI_GridForCols(6, KC_ROW_H);
-        if (integrates) KC_IntegrateButton(index, GUI_GridNextXn(2));
-        KC_CockpitTalk(index, GUI_GridNextXn(integrates ? 3 : 5));
+    if (narrow && integrates) {
+        GUI_GridForCols(2, KC_ROW_H);
+        KC_IntegrateButton(index, GUI_GridNextX());
         KC_RenameButton(index, GUI_GridNextX());
     }
     GUI_GridForXY(0, -120, 0);
@@ -2022,9 +2022,6 @@ void KC_CockpitContents(GUI_Window *window)
             KC_IntegrateButton(index, mode);
             mode.x += mode.width + 4;
         }
-        mode.width = 200;
-        KC_CockpitTalk(index, mode);
-        mode.x += mode.width + 4;
         mode.width = 80;
         KC_RenameButton(index, mode);
     }
