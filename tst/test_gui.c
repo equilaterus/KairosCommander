@@ -713,6 +713,18 @@ static void TestShips(void)
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
+    // The clock at the right of the bar: its AM/PM changes to 24 hours and back
+    Vector2 half = { GetScreenWidth() - KC_CLOCK_HALF_W / 2.0f, KC_MENU_H / 2.0f };
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = half; Frame();
+        TEST_Click(half); Frame();
+        TEST_Release(); Frame();
+        KC_Settings clock;
+        KC_SettingsLoad(&clock);
+        TEST_Expect(i == 0 ? "the clock's AM/PM: 24 hours, kept" : "its 24H: AM/PM again",
+            APP.settings.clock_24h == (i == 0) && clock.clock_24h == (i == 0));
+    }
+
     // Options > Text size: - and + leave the menu open, the size is kept
     Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
     Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
