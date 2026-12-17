@@ -68,7 +68,7 @@ them.
   says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
   run's output). The buttons act on that ship's worktree: **Run**, **Stop**
-  (its build, run or test; never Claude Code), **Code** (the Editor window),
+  (its build, run or test; never Claude Code),
   **Diff** (what is not committed, new files too), **Terminal** (Claude Code's own screen and the
   shells); F7 builds and F6 tests. **Integrate: on** (at first) has the ship take
   its finished work to the development branch by itself (the one the project's

@@ -23,7 +23,7 @@
 //             conversation as the hooks tell it, with an instruction field
 //             and the authorizations; a button changes it. Eight buttons act on the ship's worktree. Two
 //             docked in the desk's columns (more floating), or one maximized
-//             for the full view. CODE, DIFF and TERMINAL open the IDE windows
+//             for the full view. DIFF and TERMINAL open the IDE windows
 //             on the ship's worktree; Escape or BACK put the cockpit away.
 //
 // The art is in assets/space (docs/art.md, run/build-art.sh); its layout in
@@ -242,11 +242,12 @@ void    KC_MusicToggle(void);
 #ifdef IMPLEMENT_ALL
 
 static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART" };
-// The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and scripts);
+// The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and
+// scripts, CODE for scripts: a file of the Project window opens the editor);
 // HANGAR sends the ship to the hangar and puts its cockpit away, its session
 // goes on; a ship in the hangar has LAUNCH there (Escape only puts it away)
-static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
-#define KC_COCKPIT_BUTTON_COUNT 6
+static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
+#define KC_COCKPIT_BUTTON_COUNT 5
 
 // Those of a ship, RESTART after STOP when it has one; how many
 static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
@@ -1879,7 +1880,7 @@ static void KC_CockpitNextMode(int index)
 }
 
 // A compact cockpit, docked or in a window: only ImKairos controls on the
-// grid, in the IDE's colors. The ship and its state, the eight buttons, the
+// grid, in the IDE's colors. The ship and its state, its buttons, the
 // main monitor's contents at the left, the worktree and the systems at the
 // right.
 static void KC_CockpitCompact(GUI_Window *window, int index)
@@ -1982,7 +1983,7 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    // Six or seven buttons in the eight sockets: the middle ones
+    // Five or six buttons in the eight sockets: the middle ones
     EKC_Button buttons[KC_SOCKETS];
     int count = KC_CockpitButtons(index, buttons);
     for (int k = 0; k < count; k++) {

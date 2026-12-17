@@ -843,9 +843,9 @@ static void TestShips(void)
     KC_AppAnswerPermission(true);
     TEST_Expect("answered, it works again", session->state == EKC_Ship_Working && session->permission[0] == '\0');
 
-    // The cockpit shows Run, Stop, Code, Diff, Terminal, Hide; Build (F7)
+    // The cockpit shows Run, Stop, Diff, Terminal, Hangar; Build (F7)
     // runs the worktree's build; CODE and DIFF open their windows
-    TEST_Expect("no Build or Test button in the cockpit", SPACE.cockpits[0].buttons[EKC_Button_Build].width == 0
+    TEST_Expect("no Build, Test or Code button in the cockpit", SPACE.cockpits[0].buttons[EKC_Button_Code].width == 0 && SPACE.cockpits[0].buttons[EKC_Button_Build].width == 0
         && SPACE.cockpits[0].buttons[EKC_Button_Test].width == 0 && SPACE.cockpits[0].buttons[EKC_Button_Run].width > 0);
     KC_SpaceButton(0, EKC_Button_Build); Frame();
     char built[128];
