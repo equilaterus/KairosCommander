@@ -37,6 +37,7 @@
 #define KC_SLOT_AGENT_B     1
 #define KC_SLOT_ORBIT       2
 #define KC_SLOT_FOLDER      3
+#define KC_RENAME_ID        17              // A ship's new name
 #define KC_SAVE_SESSIONS_S  2.0
 #define KC_DISK_POLL_S      0.5
 #define KC_SCAN_S           1.0
@@ -224,7 +225,9 @@ int     KC_AppStopCommands(void);
 bool    KC_AppNewSession(const char *repo, const char *name, const char *prompt);
 // A ship that watches over the others: without a prompt, it reports first
 bool    KC_AppNewCommander(const char *repo, const char *name, const char *prompt);
+bool    KC_AppRenameSession(int index, const char *name);   // false: it cannot have it, the status says why
 int     KC_AppInOrbit(void);            // Ships out of the hangar: up to KC_MAX_ORBIT
+bool    KC_AppRenameSession(int index, const char *name);   // false: not a name for it (the status says why)
 int     KC_AppCommander(void);          // The selected ship's project's, or the last one; -1 if none
 void    KC_AppEnterSession(int index);
 KC_Session *KC_AppSession(void);
@@ -1112,6 +1115,36 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
 bool KC_AppNewCommander(const char *repo, const char *name, const char *prompt)
 {
     return KC_AppLaunch(repo, name, prompt[0] != '\0' ? prompt : KC_COMMANDER_PROMPT, true);
+}
+
+// Only its name: its branch, its worktree and its Claude Code session stay.
+// Claude Code is told it (-n) the next time it starts
+bool KC_AppRenameSession(int index, const char *name)
+{
+    if (index < 0 || index >= APP.session_count) return false;
+    KC_Session *session = &APP.sessions[index];
+    char text[sizeof(session->name)];
+    snprintf(text, sizeof(text), "%s", name);
+    char *trimmed = KC_Trim(text);
+    if (trimmed[0] == '\0') { KC_AppStatus(true, "A ship needs a name"); return false; }
+    // A commander's orders find the ships by their names
+    for (int i = 0; i < APP.session_count; i++)
+        if (i != index && strcasecmp(APP.sessions[i].name, trimmed) == 0) {
+            KC_AppStatus(true, "Another ship is called %s", APP.sessions[i].name);
+            return false;
+        }
+    // That name makes a commander of a ship when the sessions are read
+    char old[sizeof(session->name)];
+    snprintf(old, sizeof(old), "%s", session->name);
+    snprintf(session->name, sizeof(session->name), "%s", trimmed);
+    if (!session->commander && KC_SessionCalledCommander(session)) {
+        snprintf(session->name, sizeof(session->name), "%s", old);
+        KC_AppStatus(true, "%s is the name of a commander", trimmed);
+        return false;
+    }
+    session->dirty = true;
+    KC_AppStatus(false, "%s is now %s", old, session->name);
+    return true;
 }
 
 int KC_AppCommander(void)

@@ -21,6 +21,7 @@
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
+//   rename [name]            the selected ship; without a name, its dialog
 //   maximize N               ship N's cockpit filling the screen
 //   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
@@ -182,6 +183,7 @@ static void KC_ScriptRun(char *command)
         APP.project_tab = EKC_ProjectTab_Git;
         if (argument[0] != '\0' && commit <= KC_GIT.log.count) KC_DiffShow(commit > 0 ? KC_GIT.log.commits[commit - 1].hash : "");
     }
+    else if (strcmp(command, "rename") == 0)    { if (argument[0] != '\0') KC_AppRenameSession(APP.session, argument); else KC_SpaceOpenRename(APP.session); }
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
     else if (strcmp(command, "screen") == 0 && APP.session >= 0) KC_SpaceSetScreen(APP.session, strcmp(argument, "chat") == 0 ? 1 : 2);
     else if (strcmp(command, "maximize") == 0) {

@@ -1097,6 +1097,42 @@ static void TestNewShipEnter(void)
     if (APP.session_count > count) TEST_ExpectString("with the prompt, without that Enter", APP.sessions[count].prompt, "one\ntwo!");
 }
 
+// Rename, in a cockpit: the ship's name, nothing else of it
+static void TestRename(void)
+{
+    KC_Session *session = &APP.sessions[0];
+    char old[sizeof(session->name)], branch[sizeof(session->branch)];
+    snprintf(old, sizeof(old), "%s", session->name);
+    snprintf(branch, sizeof(branch), "%s", session->branch);
+    KC_SpaceOpenCockpit(0); Frames(3);
+    Click(SPACE.cockpits[0].rename_rect); Frames(2);
+    TEST_Expect("Rename opens with the name, the keyboard in it", !GUI_GetWindow(KC_RENAME_ID)->minimized && GUI_IsFocused(SPACE.rename_text)
+        && strcmp(SPACE.rename_text, old) == 0);
+    snprintf(SPACE.rename_text, sizeof(SPACE.rename_text), "  ");
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("not without a name", !GUI_GetWindow(KC_RENAME_ID)->minimized && strcmp(session->name, old) == 0);
+    snprintf(SPACE.rename_text, sizeof(SPACE.rename_text), "%s", APP.sessions[1].name);
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("nor another ship's", !GUI_GetWindow(KC_RENAME_ID)->minimized && strcmp(session->name, old) == 0);
+    TEST_Expect("nor a commander's", !KC_AppRenameSession(0, "Comandante") && strcmp(session->name, old) == 0 && !session->commander);
+    snprintf(SPACE.rename_text, sizeof(SPACE.rename_text), " Menú nuevo ");
+    TEST_Click(Center(SPACE.rename_ok)); Frames(2);
+    TEST_ExpectString("renamed", session->name, "Menú nuevo");
+    TEST_Expect("the dialog away, its branch as it was", GUI_GetWindow(KC_RENAME_ID)->minimized && strcmp(session->branch, branch) == 0);
+    KC_AppSaveSessions();
+    static KC_Session saved[KC_MAX_SESSIONS];
+    int count = 0;
+    KC_SessionsLoad(saved, &count);
+    TEST_Expect("kept in sessions.ini", count > 0 && strcmp(saved[0].name, "Menú nuevo") == 0);
+    for (int i = 0; i < count; i++) KC_SessionFree(&saved[i]);
+    KC_SpaceOpenRename(0); Frames(2);
+    TEST_Type("x"); Frame();
+    TEST_ExpectString("what is written replaces the name", SPACE.rename_text, "x");
+    Press(0, KEY_ESCAPE); Frame();
+    TEST_Expect("Escape: as it was", GUI_GetWindow(KC_RENAME_ID)->minimized && strcmp(session->name, "Menú nuevo") == 0 && KC_SpaceCockpitShown(0));
+    KC_AppRenameSession(0, old); Frame();
+}
+
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
 // Talk in a cockpit, its field or Claude Code's prompt: written, not sent
@@ -1447,6 +1483,7 @@ int main(void)
     if (getenv("KC_TEST_NO_MANAGER") == NULL) TestFullscreen();
     TestTalk();
     TestNewShipEnter();
+    TestRename();
 
     KC_AppCloseProject();
     KC_AppCloseAllTerminals();

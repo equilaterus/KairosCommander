@@ -114,6 +114,7 @@ typedef struct {
     Rectangle       tasks_rect;         // Where its tasks were drawn
     Rectangle       screen_button;      // Where the button that changes it was drawn
     Rectangle       talk_rect;          // Where its Talk was drawn
+    Rectangle       rename_rect;        // And its Rename
     Rectangle       enter_rect;         // And its Enter, with Claude Code's screen
 } KC_Cockpit;
 
@@ -180,6 +181,11 @@ typedef struct {
     char            new_name[48];
     char            new_prompt[2048];
     bool            new_opened;     // Just now: the Enter that chose its project is not for it
+    // Rename window
+    char            rename_id[40];  // Whose: its session
+    char            rename_text[48];
+    bool            rename_opened;  // Just now: its text selected
+    Rectangle       rename_ok;      // Where its button was drawn
     // Dictation, one at a time: into New ship's prompt or a cockpit
     KC_Voice        voice;
     int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP
@@ -215,6 +221,8 @@ void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit bu
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
+void    KC_SpaceOpenRename(int session);
+void    KC_RenameContents(GUI_Window *window);
 // Dictate into a ship's cockpit (its field, or Claude Code's prompt when its
 // screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
 void    KC_SpaceTalk(int session);
@@ -618,6 +626,7 @@ typedef enum {
 } EKC_Block;
 
 static const Color KC_BLOCK_PANEL   = { 8, 22, 84, 235 };
+static const Color KC_LANE_PANEL    = { 4, 6, 16, 110 };      // A ship's in the orbit: the galaxy shows through
 static const Color KC_BLOCK_DONE    = { 84, 222, 226, 255 };
 static const Color KC_BLOCK_ACTIVE  = { 244, 206, 76, 255 };
 static const Color KC_BLOCK_FAILED  = { 226, 62, 48, 255 };
@@ -860,7 +869,7 @@ static void KC_ShipDraw(int index, bool hovered)
     Rectangle area  = KC_LanesArea();
     if (lane.y + lane.height < area.y || lane.y > area.y + area.height) return;
     bool waits = KC_SessionWaitsForUser(session), blink = waits && fmod(GetTime(), 1.0) < 0.5;
-    DrawRectangleRec(lane, KC_BLOCK_PANEL);
+    DrawRectangleRec(lane, KC_LANE_PANEL);
     DrawRectangleLinesEx(lane, 1, hovered ? WHITE : index == APP.session ? KC_BLOCK_ACTIVE : session->commander ? KC_GOLD : KC_BLOCK_PENDING);
     KC_ShipSprite(index);
 
@@ -1453,6 +1462,12 @@ static void KC_ScreenButton(int index, Rectangle shape)
     if (GUI_Button(GUI_MakeBox(shape), embedded ? "Screen: Claude" : "Screen: Chat", NULL)) KC_SpaceSetScreen(index, embedded ? 1 : 2);
 }
 
+static void KC_RenameButton(int index, Rectangle shape)
+{
+    SPACE.cockpits[index].rename_rect = shape;
+    if (GUI_Button(GUI_MakeBox(shape), "Rename", NULL)) KC_SpaceOpenRename(index);
+}
+
 // The map of its tasks and their percentage, then a row per task, "2 [IN
 // PROGRESS] its text"; a click on one with subtasks shows them. At most
 // `max_rows` in sight, the one in progress among them; the wheel moves them
@@ -1868,8 +1883,11 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
     // The window's title has its name, the monitor its state: the branch, the view
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 4)), session->branch[0] ? session->branch : session->dir);
-    if (!narrow) KC_CockpitTalk(index, GUI_GridNextXn(2));
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 3)), session->branch[0] ? session->branch : session->dir);
+    if (!narrow) {
+        KC_RenameButton(index, GUI_GridNextX());
+        KC_CockpitTalk(index, GUI_GridNextXn(2));
+    }
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
     EKC_Button buttons[KC_SOCKETS];
@@ -1891,8 +1909,9 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
             KC_SpaceButton(index, b);
     }
     if (narrow) {
-        GUI_GridForCols(1, KC_ROW_H);
-        KC_CockpitTalk(index, GUI_GridNextX());
+        GUI_GridForCols(4, KC_ROW_H);
+        KC_CockpitTalk(index, GUI_GridNextXn(3));
+        KC_RenameButton(index, GUI_GridNextX());
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -1980,6 +1999,9 @@ void KC_CockpitContents(GUI_Window *window)
         mode.x += mode.width + 4;
         mode.width = 200;
         KC_CockpitTalk(index, mode);
+        mode.x += mode.width + 4;
+        mode.width = 80;
+        KC_RenameButton(index, mode);
     }
     // Escape, while nothing in it has the keyboard, puts it away
     if (GUI_GetWindowZ(window->id) == 0 && GUI_CTX.temp->control_focus_ptr == NULL && IsKeyPressed(KEY_ESCAPE))
@@ -2169,6 +2191,59 @@ void KC_NewShipContents(GUI_Window *window)
 }
 
 // < NEW SHIP
+
+// > RENAME
+void KC_SpaceOpenRename(int index)
+{
+    if (index < 0 || index >= APP.session_count) return;
+    snprintf(SPACE.rename_id, sizeof(SPACE.rename_id), "%s", APP.sessions[index].id);
+    snprintf(SPACE.rename_text, sizeof(SPACE.rename_text), "%s", APP.sessions[index].name);
+    if (GUI_GetWindow(KC_RENAME_ID) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_RENAME_ID, KC_RenameContents);
+        opt.title           = "Rename ship";
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
+        opt.focused_face    = true;
+        float width = fminf(460, GetScreenWidth() - 40.0f), height = 150;
+        opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_RENAME_ID);
+    GUI_RaiseWindow(KC_RENAME_ID);
+    GUI_SetFocus(SPACE.rename_text);
+    SPACE.rename_opened = true;
+}
+
+void KC_RenameContents(GUI_Window *window)
+{
+    KC_WindowSurface(window);
+    int index = -1;
+    for (int i = 0; i < APP.session_count; i++)
+        if (strcmp(APP.sessions[i].id, SPACE.rename_id) == 0) index = i;
+    if (index < 0) { GUI_MinimizeWindow(KC_RENAME_ID); return; }
+    bool focused = GUI_IsFocused(SPACE.rename_text);
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_Text(GUI_MakeBox(GUI_GridNextY()), TextFormat("New name of %s:", APP.sessions[index].name));
+    Rectangle field = GUI_GridNextY();
+    KC_KeyboardField(SPACE.rename_text, field);
+    GUI_Input(GUI_MakeBox(field), SPACE.rename_text, SPACE.rename_text, sizeof(SPACE.rename_text), EGUI_Input_Text);
+    // All of it selected: what is written replaces it
+    if (SPACE.rename_opened && GUI_IsFocused(SPACE.rename_text)) {
+        GUI_CTX.temp->focus_status.select_anchor = 0;
+        GUI_CTX.temp->focus_status.blink_cursor  = (int)strlen(SPACE.rename_text);
+        SPACE.rename_opened = false;
+    }
+    GUI_GridForCols(2, KC_ROW_H);
+    bool cancel = GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL) || (focused && IsKeyPressed(KEY_ESCAPE));
+    SPACE.rename_ok = GUI_GridNextX();
+    bool rename = GUI_Button(GUI_MakeBoxColor(SPACE.rename_ok, EGUI_ThemeColor_Green), "Rename", NULL)
+               || (focused && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)));
+    // A name it cannot have: the dialog stays, the status says why
+    if (cancel || (rename && KC_AppRenameSession(index, SPACE.rename_text))) {
+        GUI_SetFocus(NULL);
+        GUI_MinimizeWindow(KC_RENAME_ID);
+    }
+}
+// < RENAME
 
 // > ORBITAL
 // The orbit is an ImKairos window (KC_ORBIT_ID), docked at the top of the

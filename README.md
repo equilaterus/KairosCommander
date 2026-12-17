@@ -73,7 +73,9 @@ them.
   shells); F7 builds and F6 tests. The cockpit brought to the front is the
   selected ship: the Project window shows its worktree. **Hangar** sends
   the ship to the hangar and puts its cockpit away (**Launch** there brings it
-  back to the orbit); Escape only puts the cockpit away. Every session keeps
+  back to the orbit); Escape only puts the cockpit away. **Rename** changes the
+  ship's name (not its branch nor its worktree; Claude Code's own list of
+  conversations has the new one the next time the ship starts). Every session keeps
   running in the background. Up to 24 ships in
   orbit (`KC_MAX_ORBIT`); those in the hangar do not count.
 - **Orbit and Project**: the right column is part of the desk: no title bar,
