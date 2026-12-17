@@ -62,6 +62,10 @@ context, and the old one goes to the hangar.
   a new ship. The user's
   yes to one thing is for that thing only.
 - Never delete a worktree, a branch or a ship's changes.
+- A new task goes to a new ship. Give it to a ship that already worked only when it
+  goes on with that ship's own work: an unrelated task spends that ship's context on
+  what it does not need. If no new ship can be launched (no `new` order, the orbit
+  full), wait and hide the ships that finish to make room, and say so.
 
 ## How the work flows
 
