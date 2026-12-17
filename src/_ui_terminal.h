@@ -1,18 +1,23 @@
 #pragma once
 // > MODULE: UI TERMINAL
 // The Terminal window: a tab per process (shells, Claude Code, project
-// commands) and the screen of the selected one.
+// commands) and the screen of the selected one. A ship's cockpit shows its
+// Claude Code's screen with the same control; a terminal is in one place at a
+// time (its size is the process's).
 //
 // While the screen has the focus every key goes to the process, Ctrl and Alt
 // combinations included, except Ctrl+Shift+C / Ctrl+Shift+V (copy, paste),
 // Shift+PageUp / Shift+PageDown (scrollback) and the IDE's F-keys.
 #include "_ui_editor.h"
+#include "_keyboard.h"
 
 #define KC_SCROLLBAR_W  12
 
 // > INDEX
 void    KC_TerminalContents(GUI_Window *window);
 void    KC_TerminalStartClaude(const char *mode);
+int     KC_SpaceCockpitOfTerm(int slot);        // _ui_space.h: the ship whose cockpit shows it, -1 if none
+void    KC_SpaceSetScreen(int session, int screen);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -33,9 +38,9 @@ static Color KC_TermColor(const uint8_t rgb[3])
 }
 
 // The selection, ordered, in terminal rows (negative: scrollback)
-static bool KC_TermSelected(int row, int col)
+static bool KC_TermSelected(int slot, int row, int col)
 {
-    if (!APP.term_has_selection) return false;
+    if (!APP.term_has_selection || APP.term_sel_slot != slot) return false;
     int r0 = APP.term_sel_row0, c0 = APP.term_sel_col0, r1 = APP.term_sel_row1, c1 = APP.term_sel_col1;
     if (r0 > r1 || (r0 == r1 && c0 > c1)) { int r = r0, c = c0; r0 = r1; c0 = c1; r1 = r; c1 = c; }
     if (row < r0 || row > r1) return false;
@@ -46,7 +51,7 @@ static bool KC_TermSelected(int row, int col)
 
 static void KC_TermCopySelection(const KC_Terminal *term)
 {
-    if (!APP.term_has_selection) return;
+    if (!APP.term_has_selection || term != &APP.terms[APP.term_sel_slot]) return;
     int r0 = APP.term_sel_row0, c0 = APP.term_sel_col0, r1 = APP.term_sel_row1, c1 = APP.term_sel_col1;
     if (r0 > r1 || (r0 == r1 && c0 > c1)) { int r = r0, c = c0; r0 = r1; c0 = c1; r1 = r; c1 = c; }
     size_t capacity = (size_t)(r1 - r0 + 1) * (size_t)(term->cols + 1) * 4 + 1;
@@ -153,18 +158,13 @@ static void KC_TerminalScreen(int slot, Rectangle area)
     rows = term->rows;
     cols = term->cols;
     Vector2 mouse = GUI_CTX.temp->cursor_current;
-    APP.shape_screen = screen;
 
     // Keep the view on the same lines while new ones arrive
     if (APP.term_view[slot] > 0) APP.term_view[slot] += term->sb_count - APP.term_sb_seen[slot];
     APP.term_sb_seen[slot] = term->sb_count;
     if (term->alt_screen) APP.term_view[slot] = 0;
 
-    if (APP.term_focus_request) {
-        GUI_CTX.temp->control_focus_ptr = KC_TERMINAL_FOCUS;
-        APP.term_focus_request = false;
-    }
-    GUI_BASE_CONTROL_FOCUSED(KC_TERMINAL_FOCUS, area, "Terminal", term->title,
+    GUI_BASE_CONTROL_FOCUSED(KC_TERMINAL_FOCUS(slot), area, "Terminal", term->title,
         ((GUI_Opt){ .colors = GUI_GetThemeColor(), .font = GUI_GetFont() }))
     (void)is_activable;
 
@@ -179,6 +179,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
             KC_TermMouse(term, mouse_row, mouse_col, 1, true, VTERM_MOD_NONE);
         } else {
             APP.term_selecting      = true;
+            APP.term_sel_slot       = slot;
             APP.term_has_selection  = false;
             APP.term_sel_row0 = APP.term_sel_row1 = mouse_row - view;
             APP.term_sel_col0 = APP.term_sel_col1 = mouse_col;
@@ -195,7 +196,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
             }
         }
     }
-    if (APP.term_selecting) {
+    if (APP.term_selecting && APP.term_sel_slot == slot) {
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             if (mouse.y < screen.y) APP.term_view[slot]++;
             if (mouse.y > screen.y + screen.height) APP.term_view[slot]--;
@@ -209,7 +210,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
     if (is_focused && to_program && IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
         KC_TermMouse(term, mouse_row, mouse_col, 1, false, VTERM_MOD_NONE);
     if (is_cursor_over && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
-        if (APP.term_has_selection) { KC_TermCopySelection(term); APP.term_has_selection = false; }
+        if (APP.term_has_selection && APP.term_sel_slot == slot) { KC_TermCopySelection(term); APP.term_has_selection = false; }
         else KC_TermPasteClipboard(term);
     }
     if (is_cursor_over) {
@@ -235,6 +236,9 @@ static void KC_TerminalScreen(int slot, Rectangle area)
         DrawRectangleRec(area, KC_COLOR_TERM_BG);
         int cursor_row, cursor_col;
         KC_TermCursor(term, &cursor_row, &cursor_col);
+        // The on-screen keyboard stays off the line being written
+        if (cursor_row + view < rows)
+            KC_KeyboardField(KC_TERMINAL_FOCUS(slot), (Rectangle){ screen.x, screen.y + (cursor_row + view) * ch, screen.width, ch });
         bool blink_on = fmod(GetTime(), 1.0) < 0.6 || term->output_bytes == 0;
         static KC_TermCell line[1024];
         for (int d = 0; d < rows; d++) {
@@ -245,7 +249,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
             for (int col = 0; col < count; col++) {
                 KC_TermCell cell = line[col];
                 bool reverse    = (cell.attr & KC_TERM_REVERSE) != 0;
-                bool selected   = KC_TermSelected(row, col);
+                bool selected   = KC_TermSelected(slot, row, col);
                 bool has_bg     = reverse || !(cell.attr & KC_TERM_DEFAULT_BG) || selected;
                 if (!has_bg) continue;
                 Color bg = reverse ? ((cell.attr & KC_TERM_DEFAULT_FG) ? KC_COLOR_TERM_FG : KC_TermColor(cell.fg))
@@ -348,8 +352,25 @@ void KC_TerminalContents(GUI_Window *window)
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No terminals: start a shell or Claude Code.");
         return;
     }
+    int slot = APP.term_order[APP.term_selected];
+    int ship = KC_SpaceCockpitOfTerm(slot);
+    if (ship >= 0) {
+        APP.term_focus_request = false;
+        GUI_GridForCols(4, KC_ROW_H);
+        GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), TextFormat("This screen is in %s's cockpit.", APP.sessions[ship].name));
+        if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Show it here", NULL)) {
+            KC_SpaceSetScreen(ship, 1);
+            APP.term_focus_request = true;
+        }
+        return;
+    }
+    if (APP.term_focus_request) {
+        GUI_CTX.temp->control_focus_ptr = KC_TERMINAL_FOCUS(slot);
+        APP.term_focus_request = false;
+    }
     GUI_GridForXY(0, -60, 0);
-    KC_TerminalScreen(APP.term_order[APP.term_selected], GUI_GridNextY());
+    APP.shape_screen = GUI_GridNextY();
+    KC_TerminalScreen(slot, APP.shape_screen);
 }
 // < WINDOW
 #endif

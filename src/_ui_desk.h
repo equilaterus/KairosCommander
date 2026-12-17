@@ -420,7 +420,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
 void KC_DeskShortcuts(void)
 {
     bool ctrl = KC_CtrlDown(), shift = KC_ShiftDown();
-    bool in_terminal = GUI_CTX.temp->control_focus_ptr == KC_TERMINAL_FOCUS;
+    bool in_terminal = KC_AppTerminalFocused();
     if (IsKeyPressed(KEY_F5) && shift)  KC_AppStop();
     else if (IsKeyPressed(KEY_F5))      KC_AppRunCommand(EKC_Cmd_Run);
     if (IsKeyPressed(KEY_F6))           KC_AppRunCommand(EKC_Cmd_Test);

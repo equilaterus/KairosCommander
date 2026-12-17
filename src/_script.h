@@ -19,6 +19,7 @@
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
 //   maximize N               ship N's cockpit filling the screen
+//   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HIDE    a button of the selected ship's cockpit
 //   menu file|recent|options a menu of the menu bar, open
 //   image N                  the selected ship's N-th image, in the image window
@@ -130,6 +131,7 @@ static void KC_ScriptRun(char *command)
         if (KC_AppNewSession(argument, name ? name : "", prompt ? prompt : "") && GUI_GetWindow(KC_NEW_SHIP_ID) != NULL) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     }
     else if (strcmp(command, "cockpit") == 0)   KC_SpaceOpenCockpit(atoi(argument) - 1);
+    else if (strcmp(command, "screen") == 0 && APP.session >= 0) KC_SpaceSetScreen(APP.session, strcmp(argument, "chat") == 0 ? 1 : 2);
     else if (strcmp(command, "maximize") == 0) {
         KC_SpaceOpenCockpit(atoi(argument) - 1);
         GUI_MaximizeWindow(KC_SHIP_WIN_ID(atoi(argument) - 1));

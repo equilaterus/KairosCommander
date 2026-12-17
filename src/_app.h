@@ -127,6 +127,7 @@ typedef struct {
     bool            term_focus_request;
     bool            term_selecting;
     bool            term_has_selection;
+    int             term_sel_slot;          // The terminal the selection is in
     int             term_sel_row0, term_sel_col0, term_sel_row1, term_sel_col1;
     // Sessions: Claude Code in a worktree each, the ships
     KC_Session      sessions[KC_MAX_SESSIONS];
@@ -156,7 +157,8 @@ typedef struct {
 
 static KC_App APP;
 
-#define KC_TERMINAL_FOCUS   ((void *)&APP.terms)
+// A terminal's screen with the keyboard: the Terminal window's or a cockpit's
+#define KC_TERMINAL_FOCUS(slot)     ((void *)&APP.terms[slot])
 
 // > INDEX
 void    KC_AppInit(void);
@@ -190,6 +192,7 @@ void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
+bool    KC_AppTerminalFocused(void);    // Any terminal's screen has the keyboard
 void    KC_AppPoll(double now);
 void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
@@ -403,6 +406,13 @@ KC_Terminal *KC_AppSelectedTerminal(void)
 {
     if (APP.term_selected < 0 || APP.term_selected >= APP.term_count) return NULL;
     return &APP.terms[APP.term_order[APP.term_selected]];
+}
+
+bool KC_AppTerminalFocused(void)
+{
+    for (int i = 0; i < KC_MAX_TERMS; i++)
+        if (GUI_CTX.temp->control_focus_ptr == KC_TERMINAL_FOCUS(i)) return true;
+    return false;
 }
 
 static int KC_AppTermSlot(void)

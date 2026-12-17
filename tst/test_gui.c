@@ -189,7 +189,7 @@ static void TestTerminal(void)
     TEST_Expect("a shell runs in the project", APP.term_count == 1 && KC_AppSelectedTerminal()->running);
     TEST_Click(Center(APP.shape_screen));
     Frame();
-    TEST_Expect("terminal has the focus", GUI_CTX.temp->control_focus_ptr == KC_TERMINAL_FOCUS);
+    TEST_Expect("terminal has the focus", KC_AppTerminalFocused());
     TEST_Type("echo kc-$((6*7)); pwd");
     TEST_Key(KEY_ENTER);
     Frame();
@@ -466,6 +466,39 @@ static void TestShips(void)
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
+    // Claude Code's own screen in the cockpit: a click gives it the keyboard,
+    // what is typed goes straight to it, once, Escape too
+    KC_Cockpit *cockpit = &SPACE.cockpits[0];
+    KC_Terminal *claude = &APP.terms[session->term];
+    TEST_Expect("with room, the cockpit shows Claude Code's screen", cockpit->embedded && cockpit->screen_rect.width >= KC_SCREEN_MIN_COLS * APP.mono.cw);
+    TEST_Expect("at the monitor's size", claude->cols == (int)((cockpit->screen_rect.width - KC_SCROLLBAR_W - 8) / APP.mono.cw));
+    TEST_IN.mouse = Center(cockpit->screen_rect); Frame();
+    TEST_Click(Center(cockpit->screen_rect)); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("a click on it gives it the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(session->term)));
+    TEST_Type("straight"); Frame();
+    TEST_Key(KEY_ENTER); Frame();
+    TEST_Expect("typing goes to Claude Code", ClaudeShows("straight", 3));
+    TEST_Key(KEY_ESCAPE); Frame();
+    TEST_Expect("Escape is Claude Code's, the cockpit stays", KC_SpaceCockpitShown(0) && ClaudeShows("^[", 3));
+    TEST_Key(KEY_ENTER); Frame();
+    // One place at a time: the Terminal window says where it is, and takes it
+    int cols = claude->cols;
+    KC_AppShowWindow(EKC_Win_Terminal); Frames(3);
+    TEST_Expect("the Terminal window leaves it in the cockpit", KC_AppSelectedTerminal() == claude && KC_SpaceCockpitOfTerm(session->term) == 0 && claude->cols == cols);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Terminal)); Frame();
+    KC_SpaceButton(0, EKC_Button_Terminal); Frames(2);
+    TEST_Expect("TERMINAL opens a shell of the worktree", APP.term_count == 2 && KC_AppSelectedTerminal() != claude
+        && strcmp(KC_AppSelectedTerminal()->cwd, session->dir) == 0 && cockpit->embedded);
+    KC_AppCloseTerminal(APP.term_selected);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Terminal)); Frame();
+    KC_SpaceOpenCockpit(0); Frame();
+    Rectangle change_screen = cockpit->screen_button;
+    TEST_IN.mouse = Center(change_screen); Frame();
+    TEST_Click(Center(change_screen)); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("its button changes to the conversation", !cockpit->embedded && cockpit->screen == 1 && KC_SpaceCockpitOfTerm(session->term) == -1);
+
     // The instruction field, an ImKairos input in the main monitor: Enter
     // sends it to Claude Code
     GUI_SetFocus(SPACE.cockpits[0].input); Frame();
@@ -491,6 +524,16 @@ static void TestShips(void)
     KC_SpaceOpenImage(0, 0); Frame(); Frame();
     GUI_Window *image = GUI_GetWindow(KC_IMAGE_ID);
     TEST_Expect("it opens in the image window", image != NULL && !image->minimized && IsTextureValid(SPACE.image) && SPACE.image.width == 40);
+    KC_SpaceSetScreen(0, 2); Frames(2);
+    TEST_Expect("over the images with Claude Code's screen", cockpit->embedded
+        && cockpit->screen_rect.y + cockpit->screen_rect.height + APP.mono.ch + 8 < GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.y + GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.height);
+    Vector2 listed = { cockpit->screen_rect.x + cockpit->screen_rect.width * 0.75f, cockpit->screen_rect.y + cockpit->screen_rect.height + 14 };
+    GUI_MinimizeWindow(KC_IMAGE_ID); Frame();
+    TEST_IN.mouse = listed; Frame();
+    TEST_Click(listed); Frame();
+    TEST_Release(); Frame();
+    TEST_Expect("where a click opens it too", !GUI_GetWindow(KC_IMAGE_ID)->minimized);
+    KC_SpaceSetScreen(0, 1); Frame();
     TEST_ExpectString("named in its title", image->title, "Image: look.png");
     GUI_MinimizeWindow(KC_IMAGE_ID); Frame();
     // With images listed the field stays where it is: a click on it, two

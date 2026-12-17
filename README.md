@@ -50,8 +50,16 @@ them.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;
-  **Art** always the art; **Compact** always the controls. Both show the ship's
-  tasks and progress, what it is doing, the conversation, pending
+  **Art** always the art; **Compact** always the controls. Its main monitor is
+  **Claude Code's own screen**, the terminal it runs in: its colors, its
+  markdown, its tools and its dialogs. Click it and write there; Escape is
+  Claude Code's while it has the keyboard. Over it are the ship's state, context
+  and tasks, under it the images. The **Screen** button changes it to the
+  conversation (**Chat**) and back; without Claude Code running, without room
+  (48 columns) or over the art it is the conversation at first. A terminal shows
+  in one place: the Terminal window says when a cockpit has it, and
+  **Terminal** opens a shell of the worktree then. The conversation shows the ship's
+  tasks and progress, what it is doing, Claude's answers, pending
   authorizations (**Allow** / **Deny**), the instruction field (Enter or
   **Send** sends it to Claude Code: it waits, shown in the conversation, until
   Claude Code is up and without a dialog, and stays there until Claude Code

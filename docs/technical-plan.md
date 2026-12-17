@@ -50,6 +50,12 @@ seconds, so children (a game started by `make run`) go too. libvterm is vendored
 because its development package is not installed by default; it is about 6,000
 lines of C99 and builds in a second.
 
+A ship's cockpit draws its Claude Code's terminal with the Terminal window's
+control (`KC_TerminalScreen`), so nothing of its output is drawn again by the
+IDE: the hooks only give the last message of each turn, as text. Each terminal
+has its own focus (`KC_TERMINAL_FOCUS(slot)`) and is drawn in one window at a
+time: two sizes would resize its process every frame.
+
 ## Claude Code
 
 The three integrations in the brief were compared:

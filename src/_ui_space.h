@@ -14,9 +14,12 @@
 //   Cockpit   an ImKairos window per ship: the cockpit art (its windshield
 //             showing the Earth where the ship is) scaled to the window, and
 //             over its monitors ImKairos controls laid out with the grid: the
-//             tasks, progress, activity and conversation, the instruction
-//             field, the authorizations, the worktree, the build, test, run
-//             and processes; eight buttons act on the ship's worktree. Two
+//             tasks, the progress, the images, the worktree, the build, test,
+//             run and processes, and Claude Code's own screen (the terminal it
+//             runs in: its colors, its markdown, its dialogs). Without room
+//             for it, over the art or without Claude Code running, the
+//             conversation as the hooks tell it, with an instruction field
+//             and the authorizations; a button changes it. Eight buttons act on the ship's worktree. Two
 //             docked in the desk's columns (more floating), or one maximized
 //             for the full view. CODE, DIFF and TERMINAL open the IDE windows
 //             on the ship's worktree; Escape or BACK put the cockpit away.
@@ -44,6 +47,7 @@
 #define KC_BUTTON_H         28
 #define KC_LIGHT_CELL       12
 #define KC_MAX_LIGHTS       16
+#define KC_SCREEN_MIN_COLS  48              // Claude Code's screen by itself from this width
 
 // The monitors' colors: a CRT in amber and petrol over the art, the IDE's
 // own (KairosEditor's) in a compact cockpit
@@ -95,6 +99,11 @@ typedef struct {
     bool            art;                // Drawn with its art, or compact
     int             mode;               // 0 auto, 1 art, 2 compact (settings' cockpit_art at first)
     bool            mode_set;
+    int             screen;             // 0 auto, 1 the conversation, 2 Claude Code's screen
+    bool            embedded;           // Claude Code's screen was drawn in it
+    bool            screen_focus;       // Give it the keyboard
+    Rectangle       screen_rect;        // Where it was drawn
+    Rectangle       screen_button;      // Where the button that changes it was drawn
 } KC_Cockpit;
 
 // Where a ship is drawn: follows its session's state smoothly
@@ -178,6 +187,8 @@ void    KC_SpaceDrawCursor(void);
 void    KC_SpaceOpenCockpit(int session);       // Its window, in front; it becomes the selected ship
 void    KC_SpaceCloseCockpit(int session);      // Minimized: the session goes on
 bool    KC_SpaceCockpitShown(int session);
+void    KC_SpaceSetScreen(int session, int screen);     // KC_Cockpit.screen; Claude Code's takes the keyboard
+int     KC_SpaceCockpitOfTerm(int slot);
 void    KC_SpaceOpenNewShip(const char *repo);
 void    KC_SpaceOpenOrbit(void);                // Its window, docked in its slot
 void    KC_OrbitContents(GUI_Window *window);
@@ -872,6 +883,17 @@ void KC_SpaceButton(int index, EKC_Button button)
     }
     case EKC_Button_Diff:   KC_SpaceToggleWindow(KC_DIFF_ID, KC_SpaceOpenDiff); break;
     case EKC_Button_Terminal: {
+        // Claude Code's screen is here already: the ship's shells then
+        if (SPACE.cockpits[index].embedded && session->term >= 0) {
+            GUI_Window *terminal = GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal));
+            bool shown = terminal != NULL && !terminal->minimized;
+            for (int i = 0; i < APP.term_count && KC_AppSelectedTerminal() == &APP.terms[session->term]; i++)
+                if (APP.term_order[i] != session->term) APP.term_selected = i;
+            if (!shown && KC_AppSelectedTerminal() == &APP.terms[session->term]) { KC_AppNewTerminal("shell", NULL); break; }
+            KC_SpaceToggleWindow(KC_WIN_ID(EKC_Win_Terminal), KC_SpaceOpenTerminal);
+            APP.term_focus_request = !shown;
+            break;
+        }
         KC_SpaceToggleWindow(KC_WIN_ID(EKC_Win_Terminal), KC_SpaceOpenTerminal);
         GUI_Window *window = GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal));
         for (int i = 0; window != NULL && !window->minimized && i < APP.term_count; i++)
@@ -892,6 +914,32 @@ bool KC_SpaceCockpitShown(int index)
 {
     GUI_Window *window = GUI_GetWindow(KC_SHIP_WIN_ID(index));
     return window != NULL && !window->minimized;
+}
+
+int KC_SpaceCockpitOfTerm(int slot)
+{
+    for (int i = 0; i < APP.session_count; i++)
+        if (APP.sessions[i].term == slot && SPACE.cockpits[i].embedded && KC_SpaceCockpitShown(i)) return i;
+    return -1;
+}
+
+void KC_SpaceSetScreen(int index, int screen)
+{
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    cockpit->screen         = screen;
+    cockpit->screen_focus   = screen == 2;
+    if (screen == 1) cockpit->embedded = false;
+    if (screen == 2) KC_AppEnterSession(index);     // Claude Code resumes if it was not running
+}
+
+// Claude Code's screen instead of the conversation: asked for, or by itself
+// when there is room for it
+static bool KC_CockpitEmbeds(int index, float width)
+{
+    const KC_Session *session = &APP.sessions[index];
+    const KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    if (session->term < 0 || !APP.terms[session->term].running || cockpit->screen == 1) return false;
+    return cockpit->screen == 2 || (!cockpit->art && width >= KC_SCREEN_MIN_COLS * APP.mono.cw);
 }
 
 // A cockpit into one of the two cockpit slots: a free one, or the one
@@ -1090,6 +1138,54 @@ static Color KC_ScreenTitle(Rectangle screen, const char *title)
 // < MONITOR TEXT
 
 // > MONITORS
+// The images its messages name: a click opens one in the image window
+static void KC_ImagesRow(int index)
+{
+    static char images[16][KC_PATH_MAX];
+    int count = KC_SessionImages(&APP.sessions[index], images, 16);
+    if (count == 0) return;
+    int shown = count < 4 ? count : 4;
+    GUI_GridForCols(shown + 1, APP.mono.ch + 8);
+    GUI_Text(GUI_MakeBox(GUI_GridNextX()), TextFormat("Images %d", count));
+    for (int i = 0; i < shown; i++)
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), KC_Basename(images[i]), NULL)) KC_SpaceOpenImage(index, i);
+}
+
+// The rest of the main monitor with Claude Code's own screen: what is
+// written goes straight to it, its dialogs are answered there. Under it, an
+// instruction of the conversation's field not there yet, and the images
+static void KC_CockpitTerminal(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    float row = APP.mono.ch + 2;
+    char probe[1][KC_PATH_MAX];
+    bool with_images = KC_SessionImages(session, probe, 1) > 0;
+    bool queued = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed;
+    bool unsent = queued || cockpit->input[0] != '\0';
+    GUI_GridForXY(0, -row, (with_images ? row + 6 : 0) + (unsent ? row : 0) + 2);
+    cockpit->screen_rect = GUI_GridNextY();
+    if (cockpit->screen_focus) {
+        GUI_CTX.temp->control_focus_ptr = KC_TERMINAL_FOCUS(session->term);
+        cockpit->screen_focus = false;
+    }
+    KC_TerminalScreen(session->term, cockpit->screen_rect);
+    if (unsent) {
+        GUI_GridForXY(0, row, 0);
+        Rectangle line = GUI_GridNextY();
+        KC_ScreenText(queued ? TextFormat("[waits for Claude Code] %s", session->outbox) : TextFormat("[not sent, in Screen: Chat] %s", cockpit->input),
+            line.x, line.y, line.x + line.width, KC_CRT_DIM);
+    }
+    KC_ImagesRow(index);
+}
+
+static void KC_ScreenButton(int index, Rectangle shape)
+{
+    bool embedded = SPACE.cockpits[index].embedded;
+    SPACE.cockpits[index].screen_button = shape;
+    if (GUI_Button(GUI_MakeBox(shape), embedded ? "Screen: Claude" : "Screen: Chat", NULL)) KC_SpaceSetScreen(index, embedded ? 1 : 2);
+}
+
 // The main monitor, laid out with the grid: the ship and its state, the
 // progress, the tasks, the activity, the conversation, the authorization and
 // the instruction field
@@ -1118,18 +1214,24 @@ static void KC_MainScreen(int index, Rectangle screen)
     int done, total;
     KC_SessionProgress(session, &done, &total);
     bool active = session->state == EKC_Ship_Working || session->state == EKC_Ship_Launching;
-    GUI_GridForCols(6, row);
-    KC_ScreenBar(GUI_GridNextXn(5), done, total, total == 0 && active);
-    Rectangle count = GUI_GridNextX();
-    KC_ScreenText(total > 0 ? TextFormat(" %d/%d", done, total) : active ? " ACTIVE" : " --", count.x, count.y, count.x + count.width, KC_CRT_TEXT);
+    // Claude Code's screen says by itself what it does: over it, only a task
+    // list when there is one
+    bool embedded = KC_CockpitEmbeds(index, screen.width);
+    cockpit->embedded = embedded;
+    if (!embedded || total > 0) {
+        GUI_GridForCols(6, row);
+        KC_ScreenBar(GUI_GridNextXn(5), done, total, total == 0 && active);
+        Rectangle count = GUI_GridNextX();
+        KC_ScreenText(total > 0 ? TextFormat(" %d/%d", done, total) : active ? " ACTIVE" : " --", count.x, count.y, count.x + count.width, KC_CRT_TEXT);
+    }
 
     // Tasks: up to a third of the screen, the active one in sight
-    int max_tasks = (int)fmaxf(1, screen.height * 0.3f / row);
+    int max_tasks = embedded ? 3 : (int)fmaxf(1, screen.height * 0.3f / row);
     int first = 0;
     for (int i = 0; i < session->task_count; i++)
         if (session->tasks[i].state == EKC_Task_Active && i >= max_tasks) first = i - max_tasks + 1;
     GUI_GridForXY(0, row, 0);
-    if (session->task_count == 0) {
+    if (session->task_count == 0 && !embedded) {
         Rectangle line = GUI_GridNextY();
         KC_ScreenText("No task list reported by Claude", line.x, line.y, line.x + line.width, KC_CRT_DIM);
     }
@@ -1140,6 +1242,15 @@ static void KC_MainScreen(int index, Rectangle screen)
         Color color = task->state == EKC_Task_Done ? KC_CRT_DIM : task->state == EKC_Task_Active ? KC_CRT_WHITE : KC_CRT_TEXT;
         KC_ScreenText(mark, line.x, line.y, line.x + 4 * cw, color);
         KC_ScreenText(task->state == EKC_Task_Active && task->active[0] ? task->active : task->text, line.x + 4 * cw, line.y, line.x + line.width, color);
+    }
+    // Not taken by Claude Code: back into the field, to send again or change
+    if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
+        snprintf(cockpit->input, sizeof(cockpit->input), "%s", session->outbox);
+        KC_SessionOutboxClear(session);
+    }
+    if (embedded) {
+        KC_CockpitTerminal(index);
+        return;
     }
     // Activity
     Rectangle activity = GUI_GridNextY();
@@ -1204,21 +1315,7 @@ static void KC_MainScreen(int index, Rectangle screen)
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "Allow", NULL)) { KC_AppEnterSession(index); KC_AppAnswerPermission(true); }
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Deny", NULL))    { KC_AppEnterSession(index); KC_AppAnswerPermission(false); }
     }
-    // The images its messages name: a click opens one in the image window
-    static char images[16][KC_PATH_MAX];
-    int image_count = KC_SessionImages(session, images, 16);
-    if (image_count > 0) {
-        int shown = image_count < 4 ? image_count : 4;
-        GUI_GridForCols(shown + 1, row + 6);
-        GUI_Text(GUI_MakeBox(GUI_GridNextX()), TextFormat("Images %d", image_count));
-        for (int i = 0; i < shown; i++)
-            if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosSky), KC_Basename(images[i]), NULL)) KC_SpaceOpenImage(index, i);
-    }
-    // Not taken by Claude Code: back into the field, to send again or change
-    if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
-        snprintf(cockpit->input, sizeof(cockpit->input), "%s", session->outbox);
-        KC_SessionOutboxClear(session);
-    }
+    KC_ImagesRow(index);
     // The instruction field, in lines: Enter sends it to this ship's Claude
     // Code, Shift+Enter is a new line. While one is on its way, the button
     // says so; a click takes it back into the field.
@@ -1437,7 +1534,8 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     // The window's title has its name: the state, the branch, the view
     GUI_Text(GUI_MakeBoxColor(narrow ? GUI_GridNextX() : GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), KC_ShipStateTheme(session->state))),
         total > 0 ? TextFormat("%s  %d/%d", KC_ShipStateName(session->state), done, total) : KC_ShipStateName(session->state));
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 5)), session->branch[0] ? session->branch : session->dir);
+    GUI_Text(GUI_MakeBox(narrow ? GUI_GridNextX() : GUI_GridNextXn(4)), session->branch[0] ? session->branch : session->dir);
+    KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
     int per_row = narrow ? KC_COCKPIT_BUTTON_COUNT / 2 : KC_COCKPIT_BUTTON_COUNT;
     GUI_GridForCols(per_row, KC_ROW_H);
@@ -1529,6 +1627,8 @@ void KC_CockpitContents(GUI_Window *window)
     if (with_art) {
         Rectangle mode = { area.x + 6, area.y + 6, 120, KC_ROW_H };
         if (GUI_Button(GUI_MakeBox(mode), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
+        mode.x += mode.width + 4;
+        KC_ScreenButton(index, mode);
     }
     // Escape, while nothing in it has the keyboard, puts it away
     if (GUI_GetWindowZ(window->id) == 0 && GUI_CTX.temp->control_focus_ptr == NULL && IsKeyPressed(KEY_ESCAPE))
