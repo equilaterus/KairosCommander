@@ -268,11 +268,13 @@ static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop
 #define KC_COCKPIT_BUTTON_COUNT 5
 
 // Those of a ship, RESTART instead of RUN when that is how its version is
-// tried; how many
+// tried; how many. A commander neither runs the project nor changes code: it
+// talks and gives orders, so only HANGAR
 static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
 {
     int count = 0;
     for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
+        if (APP.sessions[index].commander && KC_COCKPIT_BUTTONS[k] != EKC_Button_Hangar) continue;
         bool restarts = KC_COCKPIT_BUTTONS[k] == EKC_Button_Run && KC_AppShipRun(index) == EKC_ShipRun_Restart;
         out[count++] = restarts ? EKC_Button_Restart : KC_COCKPIT_BUTTONS[k];
     }

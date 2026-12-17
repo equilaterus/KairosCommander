@@ -1653,6 +1653,10 @@ static void TestCommander(void)
     TEST_Expect("its title bar is its own color", GUI_GetWindow(KC_SHIP_WIN_ID(count))->colors == KC_LOOK_TITLE_GOLD
         && GUI_GetWindow(KC_SHIP_WIN_ID(0))->colors == KC_LOOK_TITLE_LIGHT);
     TEST_Expect("with the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
+    KC_Cockpit *bridge = &SPACE.cockpits[count];
+    TEST_Expect("it talks and sends, it runs nothing nor changes code", bridge->talk_rect.width > 0 && bridge->send_rect.width > 0
+        && bridge->buttons[EKC_Button_Hangar].width > 0 && bridge->buttons[EKC_Button_Run].width == 0 && bridge->buttons[EKC_Button_Restart].width == 0
+        && bridge->buttons[EKC_Button_Stop].width == 0 && bridge->buttons[EKC_Button_Diff].width == 0 && bridge->buttons[EKC_Button_Terminal].width == 0);
     TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
         && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
 
