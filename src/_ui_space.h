@@ -45,6 +45,7 @@
 #define KC_SHIP_CELL        48
 #define KC_BUTTON_W         64
 #define KC_BUTTON_H         28
+#define KC_SOCKETS          8       // For buttons in the cockpit's art
 #define KC_LIGHT_CELL       12
 #define KC_MAX_LIGHTS       16
 #define KC_SCREEN_MIN_COLS  48              // Claude Code's screen by itself from this width
@@ -86,6 +87,7 @@ typedef enum {
     EKC_Button_Diff,
     EKC_Button_Terminal,
     EKC_Button_Back,
+    EKC_Button_Restart,     // Only on a ship of Kairos Commander itself
     EKC_Button_Count
 } EKC_Button;
 
@@ -94,7 +96,7 @@ typedef struct {
     RenderTexture2D scene;
     char            input[1024];        // The instruction field
     float           scroll;             // Conversation lines scrolled back
-    Rectangle       buttons[8];         // Where its buttons were drawn
+    Rectangle       buttons[EKC_Button_Count];         // Where its buttons were drawn
     Rectangle       input_rect;         // Where its instruction field was drawn
     bool            art;                // Drawn with its art, or compact
     int             mode;               // 0 auto, 1 art, 2 compact (settings' cockpit_art at first)
@@ -127,7 +129,7 @@ typedef struct {
     // Layout of cockpit.png
     Rectangle       windshield, main_screen, screens[3];
     int             screen_count;
-    Vector2         button_at[EKC_Button_Count];
+    Vector2         button_at[KC_SOCKETS];
     Vector2         light_at[KC_MAX_LIGHTS];
     int             light_count;
     Vector2         monitor_main_at, monitor_small_at[3];
@@ -212,13 +214,25 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HIDE" };
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HIDE", "RESTART" };
 // The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and scripts);
 // HIDE puts the cockpit away, its session goes on
 static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Back };
 #define KC_COCKPIT_BUTTON_COUNT 6
+
+// Those of a ship, RESTART after STOP when it has one; how many
+static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
+{
+    int count = 0;
+    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
+        out[count++] = KC_COCKPIT_BUTTONS[k];
+        if (KC_COCKPIT_BUTTONS[k] == EKC_Button_Stop && KC_AppShipRestarts(index)) out[count++] = EKC_Button_Restart;
+    }
+    return count;
+}
+
 // Colorway of each button in buttons.png: gray, petrol, orange, red
-static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2 };
+static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 1 };
 
 // > ART
 static Texture2D KC_SpaceTexture(const char *name)
@@ -246,7 +260,7 @@ static void KC_LayoutEntry(const char *section, const char *key, const char *val
     }
     if (strcmp(section, "buttons") == 0 && key[0] == 'b' && count >= 2) {
         int index = atoi(key + 1) - 1;
-        if (index >= 0 && index < EKC_Button_Count) SPACE.button_at[index] = at;
+        if (index >= 0 && index < KC_SOCKETS) SPACE.button_at[index] = at;
     }
     if (strcmp(section, "lights") == 0 && key[0] == 'l' && count >= 2) {
         int index = atoi(key + 1) - 1;
@@ -288,7 +302,7 @@ void KC_SpaceLoad(void)
     SPACE.screens[0]    = (Rectangle){ 12, 250, 150, 110 };
     SPACE.screens[1]    = (Rectangle){ 478, 250, 150, 110 };
     SPACE.screen_count  = 2;
-    for (int i = 0; i < EKC_Button_Count; i++) SPACE.button_at[i] = (Vector2){ 6.0f + i * 79, 448 };
+    for (int i = 0; i < KC_SOCKETS; i++) SPACE.button_at[i] = (Vector2){ 6.0f + i * 79, 448 };
     KC_IniRead(KC_SPACE_DIR "/cockpit.ini", KC_LayoutEntry, NULL);
     // Four Earths in a row, each its diameter and 8 px wide
     static const int diameters[4] = { 48, 96, 192, 320 };
@@ -904,6 +918,7 @@ void KC_SpaceButton(int index, EKC_Button button)
         break;
     }
     case EKC_Button_Back:   KC_SpaceCloseCockpit(index); break;
+    case EKC_Button_Restart: KC_AppRestartAsk(index); break;
     default: break;
     }
 }
@@ -1537,15 +1552,18 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     GUI_Text(GUI_MakeBox(narrow ? GUI_GridNextX() : GUI_GridNextXn(4)), session->branch[0] ? session->branch : session->dir);
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
-    int per_row = narrow ? KC_COCKPIT_BUTTON_COUNT / 2 : KC_COCKPIT_BUTTON_COUNT;
+    EKC_Button buttons[KC_SOCKETS];
+    int count   = KC_CockpitButtons(index, buttons);
+    int per_row = narrow ? (count + 1) / 2 : count;
     GUI_GridForCols(per_row, KC_ROW_H);
     static const EGUI_ThemeColor colors[EKC_Button_Count] = {
         EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red,
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
+        EGUI_ThemeColor_Orange,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hide" };
-    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        EKC_Button b = KC_COCKPIT_BUTTONS[k];
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hide", "Restart" };
+    for (int k = 0; k < count; k++) {
+        EKC_Button b = buttons[k];
         if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
         if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]), labels[b], NULL)) KC_SpaceButton(index, b);
@@ -1604,10 +1622,12 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    // Six buttons in the eight sockets: the middle ones
-    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        EKC_Button b = KC_COCKPIT_BUTTONS[k];
-        int at = k + (EKC_Button_Count - KC_COCKPIT_BUTTON_COUNT) / 2;
+    // Six or seven buttons in the eight sockets: the middle ones
+    EKC_Button buttons[KC_SOCKETS];
+    int count = KC_CockpitButtons(index, buttons);
+    for (int k = 0; k < count; k++) {
+        EKC_Button b = buttons[k];
+        int at = k + (KC_SOCKETS - count) / 2;
         Rectangle socket = { SPACE.button_at[at].x, SPACE.button_at[at].y, KC_BUTTON_W, KC_BUTTON_H };
         cockpit->buttons[b] = KC_ART(socket);
         bool lit = false;

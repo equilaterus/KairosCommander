@@ -127,7 +127,8 @@ static void KC_MenuFile(void)
     Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
     if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, "Build and restart"))      KC_AppRestart();
+    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+                                                        KC_AppRestart();
     if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
@@ -180,11 +181,85 @@ static void KC_DeskMenuBar(void)
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
+    } else if (APP.version[0] != '\0') {
+        // Never forgotten which version it is
+        Rectangle version = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
+        GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
+            TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
 }
 // < MENU
 
 // > RESTART
+// A ship's version of the IDE tried without merging it to dev: what it will do
+// and its button; then, for any restart, what stopped the sync and the button
+// that sends it to a new ship
+static Rectangle KC_RESTART_GO, KC_RESTART_SEND;    // Where its buttons were drawn
+
+static void KC_RestartLine(EGUI_ThemeColor color, const char *text)
+{
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), color), text);
+}
+
+static void KC_RestartContents(GUI_Window *window)
+{
+    (void)window;
+    EGUI_ThemeColor plain = KC_LOOK_WINDOWS, red = KC_TextTheme(KC_LOOK_WINDOWS, EGUI_ThemeColor_Red);
+    bool stopped    = APP.restart_step == EKC_Restart_Conflicts || APP.restart_step == EKC_Restart_Blocked;
+    bool of_ship    = APP.restart_ship >= 0 && APP.restart_ship < APP.session_count;
+    KC_RESTART_GO   = KC_RESTART_SEND = (Rectangle){ 0 };
+    if (stopped) {
+        bool conflicts = APP.restart_step == EKC_Restart_Conflicts;
+        KC_RestartLine(red, TextFormat(conflicts ? "%s and %s have conflicts in:" : "git does not merge %s into %s:", APP.restart_ref, APP.restart_branch));
+        const char *line = APP.restart_detail;
+        for (int i = 0; i < 8 && *line != '\0'; i++) {
+            int length = (int)strcspn(line, "\n");
+            KC_RestartLine(plain, TextFormat("    %.*s", length < 200 ? length : 200, line));
+            line += (int)strcspn(line, "\n");
+            if (*line == '\n') line++;
+        }
+        if (*line != '\0') KC_RestartLine(plain, "    ...");
+        KC_RestartLine(plain, "Nothing was merged and the IDE did not restart. A new ship can solve it in its own worktree.");
+    } else if (of_ship) {
+        const KC_Session *session = &APP.sessions[APP.restart_ship];
+        KC_RestartLine(plain, TextFormat("Tries the version of %s (%s) without merging it to %s.", session->name, session->branch, APP.restart_base));
+        KC_RestartLine(plain, TextFormat("1. Sync: fetches, and merges %s into the ship's branch. %s does not change, nothing is pushed.", APP.restart_base, APP.restart_base));
+        KC_RestartLine(plain, "2. Builds its worktree, with its uncommitted changes.");
+        KC_RestartLine(plain, "3. Restarts the IDE with it. The ships resume; what they were doing is cut.");
+        KC_RestartLine(plain, "To go back: File > Build and restart.");
+        if (APP.restart_step == EKC_Restart_Failed) KC_RestartLine(red, TextFormat("%.300s", APP.restart_detail));
+    }
+    if (APP.rebuild.running) KC_RestartLine(plain, APP.restart_step == EKC_Restart_Sync ? "Syncing..." : "Building...");
+    GUI_GridForCols(4, KC_ROW_H);
+    if (stopped) {
+        KC_RESTART_SEND = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_SEND, EGUI_ThemeColor_Green), "Send to a new ship", NULL) && KC_AppRestartSend()) {
+            GUI_MinimizeWindow(KC_RESTART_ID);
+            KC_SpaceOpenCockpit(APP.session_count - 1);
+        }
+    } else if (of_ship && !APP.rebuild.running) {
+        KC_RESTART_GO = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_GO, EGUI_ThemeColor_Green), "Sync, build and restart", NULL)) KC_AppRestartShip(APP.restart_ship);
+    }
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Close", NULL)) GUI_MinimizeWindow(KC_RESTART_ID);
+}
+
+void KC_DeskOpenRestart(void)
+{
+    if (GUI_GetWindow(KC_RESTART_ID) == NULL) {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_RESTART_ID, KC_RestartContents);
+        opt.title           = "Restart";
+        opt.colors          = KC_LOOK_WINDOWS;
+        opt.focused_face    = true;
+        float width = fminf(820, GetScreenWidth() - 40.0f), height = fminf(400, GetScreenHeight() - 80.0f);
+        opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_RESTART_ID);
+    GUI_RaiseWindow(KC_RESTART_ID);
+}
+
 static void KC_DeskAwakeShip(int index, char *out, size_t size)
 {
     const KC_Session *session = &APP.sessions[index];
