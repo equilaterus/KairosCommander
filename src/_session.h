@@ -63,6 +63,9 @@
 #define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
 #define KC_CLAUDE_READY_S   15.0        // Running this long without SessionStart: taken as ready
 
+// To a ship whose turn a restart of the IDE cut (KC_AppInterrupted)
+#define KC_SESSION_GO_ON    "Kairos Commander restarted and cut what you were doing. Check what was left half done and go on."
+
 // > TYPES
 // A child process whose output (stdout and stderr) is read without blocking
 typedef struct {

@@ -8,6 +8,10 @@
 //  3. KC_TermKey / KC_TermChar / KC_TermPaste send what the user types
 //  4. KC_TermGetCell reads the screen (rows >= 0) and the scrollback (rows < 0)
 //  5. KC_TermClose ends the process and frees everything
+//
+// KC_TermSave and KC_TermRestore pass a terminal to another executable in this
+// same process (execve): its children and its open PTY are still its own, and
+// the screen goes as the escape sequences that draw it, which any version reads.
 #include <errno.h>
 #include <fcntl.h>
 #include <pty.h>
@@ -74,6 +78,8 @@ typedef struct {
     int             sb_count;
     // Counts the bytes read: the view follows new output when it changes
     uint64_t        output_bytes;
+    char            recent[256];    // The last ones: a sequence may be cut there (KC_TermSave)
+    size_t          recent_length;
     char            title[KC_TERM_TITLE_MAX];
     char            cwd[KC_TERM_PATH_MAX];
 } KC_Terminal;
@@ -96,6 +102,12 @@ void    KC_TermMouse(KC_Terminal *term, int row, int col, int button, bool press
 bool    KC_TermGetCell(const KC_Terminal *term, int row, int col, KC_TermCell *cell);
 void    KC_TermCursor(const KC_Terminal *term, int *row, int *col);
 size_t  KC_TermText(const KC_Terminal *term, int row0, int col0, int row1, int col1, char *out, size_t cap);
+// All of it but what the process does not see; afterwards `term` is only good to
+// be closed or forgotten (its full-screen program's screen was left)
+bool    KC_TermSave(KC_Terminal *term, FILE *file);
+// False when the file or the process are not what it says: nothing is left open
+bool    KC_TermRestore(KC_Terminal *term, FILE *file);
+void    KC_TermInherit(const KC_Terminal *term);    // Its PTY stays open in the next executable
 // Writes text into the screen as if the process had printed it (status lines)
 void    KC_TermEcho(KC_Terminal *term, const char *text);
 
@@ -383,6 +395,16 @@ bool KC_TermSpawnCommand(KC_Terminal *term, const char *title, const char *cwd, 
     return KC_TermSpawn(term, title, cwd, argv);
 }
 
+static void KC_TermRecent(KC_Terminal *term, const char *bytes, size_t count)
+{
+    size_t size = sizeof(term->recent);
+    if (count > size) { bytes += count - size; count = size; }
+    size_t kept = term->recent_length + count > size ? size - count : term->recent_length;
+    memmove(term->recent, term->recent + term->recent_length - kept, kept);
+    memcpy(term->recent + kept, bytes, count);
+    term->recent_length = kept + count;
+}
+
 static void KC_TermRead(KC_Terminal *term)
 {
     char buffer[16384];
@@ -392,6 +414,7 @@ static void KC_TermRead(KC_Terminal *term)
         if (count > 0) {
             vterm_input_write(term->vt, buffer, (size_t)count);
             term->output_bytes += (uint64_t)count;
+            KC_TermRecent(term, buffer, (size_t)count);
             total += (size_t)count;
             continue;
         }
@@ -587,5 +610,271 @@ void KC_TermEcho(KC_Terminal *term, const char *text)
     if (term->vt != NULL) vterm_input_write(term->vt, text, strlen(text));
 }
 // < OUTPUT
+
+// > SAVE
+#define KC_TERM_SAVE_MAX    (64 * 1024 * 1024)
+
+// Where an escape sequence or a character cut by the last read begins in
+// `bytes`; `length` when none is
+static size_t KC_TermCut(const char *bytes, size_t length)
+{
+    size_t start = length;
+    for (size_t i = 0; i < length; i++) {
+        if (bytes[i] != '\033') continue;
+        // From this one on, until its end
+        size_t at = i + 1;
+        while (at < length && bytes[at] >= 0x20 && bytes[at] <= 0x2F) at++;
+        if (at >= length) { start = i; break; }
+        if (bytes[at] == '[') {
+            for (at++; at < length && (unsigned char)bytes[at] >= 0x20 && bytes[at] < 0x40; ) at++;
+        } else if (strchr("]P_^X", bytes[at]) != NULL) {
+            while (at < length && bytes[at] != '\a' && !(bytes[at] == '\033' && at + 1 < length && bytes[at + 1] == '\\')) at++;
+            if (at < length && bytes[at] == '\033') at++;
+        }
+        if (at >= length) { start = i; break; }
+        i = at;
+    }
+    if (start < length) return start;
+    // A UTF-8 character without all of its bytes
+    for (size_t back = 1; back <= 3 && back <= length; back++) {
+        unsigned char c = (unsigned char)bytes[length - back];
+        if ((c & 0xC0) == 0x80) continue;
+        size_t whole = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        return whole > back ? length - back : length;
+    }
+    return length;
+}
+
+static void KC_TermSavePen(FILE *out, const KC_TermCell *cell)
+{
+    fprintf(out, "\033[0%s%s%s%s", cell->attr & KC_TERM_BOLD ? ";1" : "", cell->attr & KC_TERM_ITALIC ? ";3" : "",
+        cell->attr & KC_TERM_UNDERLINE ? ";4" : "", cell->attr & KC_TERM_REVERSE ? ";7" : "");
+    if (!(cell->attr & KC_TERM_DEFAULT_FG)) fprintf(out, ";38;2;%d;%d;%d", cell->fg[0], cell->fg[1], cell->fg[2]);
+    if (!(cell->attr & KC_TERM_DEFAULT_BG)) fprintf(out, ";48;2;%d;%d;%d", cell->bg[0], cell->bg[1], cell->bg[2]);
+    fputc('m', out);
+}
+
+// One row, its empty end left out, the pen as it was before and after
+static void KC_TermSaveCells(FILE *out, const KC_TermCell *cells, int count)
+{
+    KC_TermCell pen = { .attr = KC_TERM_DEFAULT_FG | KC_TERM_DEFAULT_BG };
+    while (count > 0 && cells[count - 1].ch == 0 && (cells[count - 1].attr & KC_TERM_DEFAULT_BG)) count--;
+    for (int i = 0; i < count; i++) {
+        KC_TermCell cell = cells[i];
+        char bytes[4];
+        if (cell.ch == KC_TERM_CONTINUED) continue;
+        cell.attr &= (uint8_t)~KC_TERM_WIDE;
+        if (cell.attr != pen.attr || memcmp(cell.fg, pen.fg, 3) != 0 || memcmp(cell.bg, pen.bg, 3) != 0) KC_TermSavePen(out, &cell);
+        pen = cell;
+        fwrite(bytes, 1, KC_TermPutUTF8(cell.ch ? cell.ch : ' ', bytes), out);
+    }
+    fputs("\033[0m", out);
+}
+
+static void KC_TermSaveRow(FILE *out, const KC_Terminal *term, int row)
+{
+    KC_TermCell *cells = calloc((size_t)term->cols, sizeof(KC_TermCell));
+    if (cells == NULL) return;
+    for (int col = 0; col < term->cols; col++) KC_TermGetCell(term, row, col, &cells[col]);
+    KC_TermSaveCells(out, cells, term->cols);
+    free(cells);
+}
+
+// libvterm does not say these modes: they show in what it would send for a key
+static bool KC_TermSends(KC_Terminal *term, VTermKey key, const char *expected)
+{
+    size_t before = term->out_length;
+    if (key == VTERM_KEY_NONE) vterm_keyboard_start_paste(term->vt);
+    else vterm_keyboard_key(term->vt, key, VTERM_MOD_NONE);
+    size_t length = strlen(expected);
+    bool sends = term->out_length - before == length && (length == 0 || memcmp(term->out + before, expected, length) == 0);
+    term->out_length = before;
+    return sends;
+}
+
+static bool KC_TermMouseSGR(KC_Terminal *term)
+{
+    size_t before = term->out_length;
+    vterm_mouse_button(term->vt, 1, true, VTERM_MOD_NONE);
+    bool sgr = term->out_length - before > 3 && memcmp(term->out + before, "\033[<", 3) == 0;
+    vterm_mouse_button(term->vt, 1, false, VTERM_MOD_NONE);
+    term->out_length = before;
+    return sgr;
+}
+
+// The colors of what is written next
+static KC_TermCell KC_TermPen(const KC_Terminal *term)
+{
+    VTermState *state = vterm_obtain_state(term->vt);
+    VTermScreenCell pen = { .width = 1 };
+    VTermValue value;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_BOLD, &value))        pen.attrs.bold      = value.boolean != 0;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_ITALIC, &value))      pen.attrs.italic    = value.boolean != 0;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_UNDERLINE, &value))   pen.attrs.underline = value.number != 0;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_REVERSE, &value))     pen.attrs.reverse   = value.boolean != 0;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_FOREGROUND, &value))  pen.fg = value.color;
+    if (vterm_state_get_penattr(state, VTERM_ATTR_BACKGROUND, &value))  pen.bg = value.color;
+    return KC_TermConvertCell(term->screen, &pen);
+}
+
+static void KC_TermSaveScreen(KC_Terminal *term, FILE *out)
+{
+    static const int mouse[] = { 0, 1000, 1002, 1003 };
+    bool alt            = term->alt_screen, cursor_visible = term->cursor_visible;
+    int mouse_mode      = term->mouse_mode, row, col;
+    bool sgr            = mouse_mode > 0 && KC_TermMouseSGR(term);
+    bool paste          = KC_TermSends(term, VTERM_KEY_NONE, "\033[200~");
+    bool cursor_keys    = KC_TermSends(term, VTERM_KEY_UP, "\033OA");
+    bool keypad         = KC_TermSends(term, VTERM_KEY_KP_0, "\033Op");
+    KC_TermCell pen     = KC_TermPen(term), pen_under;
+
+    // A full-screen program's screen, then the one under it
+    char *full = NULL;
+    size_t full_size = 0;
+    if (alt) {
+        FILE *screen = open_memstream(&full, &full_size);
+        if (screen != NULL) {
+            for (row = 0; row < term->rows; row++) {
+                fprintf(screen, "\033[%d;1H", row + 1);
+                KC_TermSaveRow(screen, term, row);
+            }
+            KC_TermCursor(term, &row, &col);
+            fprintf(screen, "\033[%d;%dH", row + 1, col + 1);
+            fclose(screen);
+        }
+        KC_TermEcho(term, "\033[?1049l");
+    }
+    for (int i = 0; i < term->sb_count; i++) {
+        const KC_TermLine *line = KC_TermScrollbackLine(term, i);
+        KC_TermSaveCells(out, line->cells, line->cols);
+        fputs("\r\n", out);
+    }
+    for (int i = 0; i < term->rows; i++) {
+        if (i > 0) fputs("\r\n", out);
+        KC_TermSaveRow(out, term, i);
+    }
+    KC_TermCursor(term, &row, &col);
+    fprintf(out, "\033[%d;%dH", row + 1, col + 1);
+    if (alt) {
+        pen_under = KC_TermPen(term);       // Comes back with the cursor
+        KC_TermSavePen(out, &pen_under);
+        fputs("\033[?1049h", out);
+        if (full != NULL) fwrite(full, 1, full_size, out);
+    }
+    free(full);
+    if (mouse_mode > 0 && mouse_mode <= 3) fprintf(out, "\033[?%dh", mouse[mouse_mode]);
+    if (sgr)                fputs("\033[?1006h", out);
+    if (paste)              fputs("\033[?2004h", out);
+    if (cursor_keys)        fputs("\033[?1h", out);
+    if (keypad)             fputs("\033=", out);
+    if (!cursor_visible)    fputs("\033[?25l", out);
+    KC_TermSavePen(out, &pen);
+    size_t cut = KC_TermCut(term->recent, term->recent_length);
+    fwrite(term->recent + cut, 1, term->recent_length - cut, out);
+}
+
+bool KC_TermSave(KC_Terminal *term, FILE *file)
+{
+    char *screen = NULL;
+    size_t size = 0;
+    if (term->vt == NULL) return false;
+    FILE *out = open_memstream(&screen, &size);
+    if (out == NULL) return false;
+    KC_TermSaveScreen(term, out);
+    bool ok = !ferror(out);
+    ok = fclose(out) == 0 && ok;
+    fprintf(file, "size %d %d\nfd %d\npid %d\nexit %d\nstopping %d\nbytes %llu\n", term->rows, term->cols, term->fd,
+        term->running ? (int)term->pid : -1, term->exit_status, term->stop_time > 0, (unsigned long long)term->output_bytes);
+    fprintf(file, "title %.*s\ncwd %.*s\n", (int)strcspn(term->title, "\n"), term->title, (int)strcspn(term->cwd, "\n"), term->cwd);
+    fprintf(file, "screen %zu\n", size);
+    if (ok) fwrite(screen, 1, size, file);
+    fprintf(file, "\ninput %zu\n", term->out_length);
+    fwrite(term->out != NULL ? term->out : "", 1, term->out_length, file);
+    fputs("\nterminal end\n", file);
+    free(screen);
+    return ok && !ferror(file);
+}
+
+void KC_TermInherit(const KC_Terminal *term)
+{
+    if (term->fd >= 0) fcntl(term->fd, F_SETFD, 0);
+}
+
+static bool KC_TermIsMaster(int fd)
+{
+    unsigned number;
+    return fd > 2 && ioctl(fd, TIOCGPTN, &number) == 0;
+}
+
+static char *KC_TermReadBlock(FILE *file, size_t size)
+{
+    char *block = size <= KC_TERM_SAVE_MAX ? malloc(size + 1) : NULL;
+    if (block == NULL) return NULL;
+    if (fread(block, 1, size, file) == size && fgetc(file) == '\n') return block;
+    free(block);
+    return NULL;
+}
+
+bool KC_TermRestore(KC_Terminal *term, FILE *file)
+{
+    // Keys not known are of a newer version, that can go without them
+    static char line[KC_TERM_PATH_MAX + 64];
+    char *screen = NULL, *input = NULL, title[KC_TERM_TITLE_MAX] = "", cwd[KC_TERM_PATH_MAX] = "";
+    size_t screen_size = 0, input_size = 0;
+    int rows = 0, cols = 0, fd = -1, pid = -1, exit_status = -1, stopping = 0;
+    unsigned long long bytes = 0;
+    bool ended = false, broken = false;
+    memset(term, 0, sizeof(*term));
+    term->fd = term->pid = -1;
+    while (!ended && !broken && fgets(line, sizeof(line), file) != NULL) {
+        line[strcspn(line, "\n")] = '\0';
+        char *value = strchr(line, ' ');
+        if (value == NULL) { broken = true; break; }
+        *value++ = '\0';
+        if (strcmp(line, "terminal") == 0)      ended = strcmp(value, "end") == 0;
+        else if (strcmp(line, "size") == 0)     broken = sscanf(value, "%d %d", &rows, &cols) != 2;
+        else if (strcmp(line, "fd") == 0)       fd = atoi(value);
+        else if (strcmp(line, "pid") == 0)      pid = atoi(value);
+        else if (strcmp(line, "exit") == 0)     exit_status = atoi(value);
+        else if (strcmp(line, "stopping") == 0) stopping = atoi(value);
+        else if (strcmp(line, "bytes") == 0)    bytes = strtoull(value, NULL, 10);
+        else if (strcmp(line, "title") == 0)    snprintf(title, sizeof(title), "%s", value);
+        else if (strcmp(line, "cwd") == 0)      snprintf(cwd, sizeof(cwd), "%s", value);
+        else if (strcmp(line, "screen") == 0 && screen == NULL)
+            broken = (screen = KC_TermReadBlock(file, screen_size = strtoull(value, NULL, 10))) == NULL;
+        else if (strcmp(line, "input") == 0 && input == NULL)
+            broken = (input = KC_TermReadBlock(file, input_size = strtoull(value, NULL, 10))) == NULL;
+    }
+    // The PTY is one, and the process a child of this one
+    siginfo_t info;
+    bool child  = pid > 1 && waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0;
+    bool master = KC_TermIsMaster(fd);
+    bool ok = ended && !broken && screen != NULL && rows >= 2 && rows < 5000 && cols >= 10 && cols < 5000
+        && (fd < 0 || master) && (pid < 0 || child) && KC_TermInit(term, rows, cols);
+    if (ok) {
+        vterm_input_write(term->vt, screen, screen_size);
+        term->out_length    = 0;
+        term->output_bytes  = bytes;
+        size_t cut          = KC_TermCut(screen, screen_size);
+        KC_TermRecent(term, screen + cut, screen_size - cut);
+        snprintf(term->title, sizeof(term->title), "%s", title);
+        snprintf(term->cwd, sizeof(term->cwd), "%s", cwd);
+        if (input != NULL) KC_TermQueue(term, input, input_size);
+        term->exit_status   = exit_status;
+        term->stop_time     = stopping ? 1e-6 : 0;
+    }
+    term->fd        = master ? fd : -1;
+    term->pid       = child ? pid : -1;
+    term->running   = child;
+    if (master) {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    }
+    free(screen);
+    free(input);
+    if (!ok) KC_TermClose(term);
+    return ok;
+}
+// < SAVE
 #endif
 // < MODULE: TERMINAL

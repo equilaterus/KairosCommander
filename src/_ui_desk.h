@@ -395,6 +395,7 @@ static void KC_RestartContents(GUI_Window *window)
     (void)window;
     EGUI_ThemeColor plain = KC_LOOK_WINDOWS, red = KC_TextTheme(KC_LOOK_WINDOWS, EGUI_ThemeColor_Red);
     bool stopped    = APP.restart_step == EKC_Restart_Conflicts || APP.restart_step == EKC_Restart_Blocked;
+    bool cuts       = APP.restart_step == EKC_Restart_Cuts;
     bool of_ship    = APP.restart_ship >= 0 && APP.restart_ship < APP.session_count;
     KC_RESTART_GO   = KC_RESTART_SEND = (Rectangle){ 0 };
     if (stopped) {
@@ -409,12 +410,22 @@ static void KC_RestartContents(GUI_Window *window)
         }
         if (*line != '\0') KC_RestartLine(plain, "    ...");
         KC_RestartLine(plain, "Nothing was merged and the IDE did not restart. A new ship can solve it in its own worktree.");
+    } else if (cuts) {
+        KC_RestartLine(red, "That version cannot take the running ships. These are in the middle of a turn:");
+        const char *line = APP.restart_detail;
+        for (int i = 0; i < 8 && *line != '\0'; i++) {
+            KC_RestartLine(plain, TextFormat("    %.*s", (int)strcspn(line, "\n"), line));
+            line += strcspn(line, "\n");
+            if (*line == '\n') line++;
+        }
+        if (*line != '\0') KC_RestartLine(plain, "    ...");
+        KC_RestartLine(plain, "Restarting cuts them; once back they are told to go on. Or close this and wait until they end.");
     } else if (of_ship) {
         const KC_Session *session = &APP.sessions[APP.restart_ship];
         KC_RestartLine(plain, TextFormat("Tries the version of %s (%s) without merging it to %s.", session->name, session->branch, APP.restart_base));
         KC_RestartLine(plain, TextFormat("1. Sync: fetches, and merges %s into the ship's branch. %s does not change, nothing is pushed.", APP.restart_base, APP.restart_base));
         KC_RestartLine(plain, "2. Builds its worktree, with its uncommitted changes.");
-        KC_RestartLine(plain, "3. Restarts the IDE with it. The ships resume; what they were doing is cut.");
+        KC_RestartLine(plain, "3. Restarts the IDE with it. The ships and the terminals go on meanwhile.");
         KC_RestartLine(plain, "To go back: File > Build and restart.");
         if (APP.restart_step == EKC_Restart_Failed) KC_RestartLine(red, TextFormat("%.300s", APP.restart_detail));
     }
@@ -426,6 +437,9 @@ static void KC_RestartContents(GUI_Window *window)
             GUI_MinimizeWindow(KC_RESTART_ID);
             KC_SpaceOpenCockpit(APP.session_count - 1);
         }
+    } else if (cuts) {
+        KC_RESTART_GO = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_GO, EGUI_ThemeColor_Red), "Cut them and restart", NULL)) KC_AppRestartAnyway();
     } else if (of_ship && !APP.rebuild.running) {
         KC_RESTART_GO = GUI_GridNextXn(2);
         if (GUI_Button(GUI_MakeBoxColor(KC_RESTART_GO, EGUI_ThemeColor_Green), "Sync, build and restart", NULL)) KC_AppRestartShip(APP.restart_ship);

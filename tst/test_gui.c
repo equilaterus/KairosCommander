@@ -441,6 +441,112 @@ static void Click(Rectangle button)
     TEST_Release(); Frame();
 }
 
+// The next executable, with nothing in memory: the ships of sessions.ini
+static int NextTakesOver(void)
+{
+    for (int i = 0; i < KC_MAX_TERMS; i++) {
+        memset(&APP.terms[i], 0, sizeof(APP.terms[i]));
+        APP.terms[i].fd = APP.terms[i].pid = -1;
+        APP.term_used[i] = false;
+    }
+    for (int i = 0; i < APP.session_count; i++) {
+        APP.sessions[i].term = -1;
+        APP.sessions[i].state = EKC_Ship_Dormant;
+        APP.sessions[i].activity[0] = '\0';
+        APP.sessions[i].claude_ready = false;
+    }
+    return KC_AppTakeOver();
+}
+
+// The first line of the handover's file changed
+static void HandoverSays(const char *format, int pid)
+{
+    char path[KC_PATH_MAX], command[2 * KC_PATH_MAX], line[64];
+    KC_AppHandoverPath(path, sizeof(path));
+    snprintf(line, sizeof(line), format, pid);
+    snprintf(command, sizeof(command), "sed -i '1s/.*/%s/' '%s'", line, path);
+    TEST_Expect("the handover's file", system(command) == 0);
+}
+
+// A restart leaves Claude Code and the terminals running, in the middle of a
+// turn; what cannot go on is told before, and goes on by itself after
+static void TestHandover(void)
+{
+    KC_Session *session = &APP.sessions[0];
+    KC_SessionOutboxClear(session);
+    KC_TermPaste(&APP.terms[session->term], "before the restart\n");
+    TEST_Expect("a turn", ClaudeShows("before the restart", 3));
+    session->state = EKC_Ship_Working;
+    snprintf(session->activity, sizeof(session->activity), "Thinking hard");
+    pid_t pid = APP.terms[session->term].pid;
+    int terminals = 0, command = KC_AppCommandSlot(EKC_Cmd_Build), taken;
+    for (int i = 0; i < KC_MAX_TERMS; i++) terminals += APP.term_used[i] && APP.terms[i].running;
+    TEST_Expect("handover: it is written", KC_AppHandOver());
+    taken = NextTakesOver(); Frame();
+    TEST_Expect("handover: every process is taken", taken == terminals && taken > 0);
+    TEST_Expect("handover: the ship goes on in its turn", session->term >= 0 && APP.terms[session->term].running && APP.terms[session->term].pid == pid
+        && session->state == EKC_Ship_Working && strcmp(session->activity, "Thinking hard") == 0 && session->outbox_state == EKC_Outbox_Empty);
+    TEST_Expect("handover: with its screen", ClaudeShows("before the restart", 0));
+    TEST_Expect("handover: a build that ended too", command >= 0 && KC_AppCommandSlot(EKC_Cmd_Build) == command && !APP.terms[command].running);
+    KC_TermPaste(&APP.terms[session->term], "after it\n");
+    TEST_Expect("handover: and its keyboard", ClaudeShows("after it", 3));
+
+    // The file stays until the IDE is up: one that fell before that leaves it,
+    // and the one after resumes the turn that was cut
+    char path[KC_PATH_MAX];
+    KC_AppHandoverPath(path, sizeof(path));
+    TEST_Expect("handover: its file waits for the IDE to be up", access(path, F_OK) == 0);
+    KC_AppHandoverDone();
+    TEST_Expect("handover: then it goes", access(path, F_OK) != 0);
+    TEST_Expect("handover: again", KC_AppHandOver());
+    HandoverSays("KC-HANDOVER 1 %d", 1 << 30);
+    KC_Terminal fallen = APP.terms[session->term];
+    TEST_Expect("handover: of an IDE that fell, nothing is taken", NextTakesOver() == 0);
+    TEST_Expect("handover: the turn it cut goes on by itself", session->term >= 0 && APP.terms[session->term].running
+        && APP.terms[session->term].pid != pid && strcmp(session->outbox, KC_SESSION_GO_ON) == 0);
+    kill(-fallen.pid, SIGKILL);
+    waitpid(fallen.pid, NULL, 0);
+    close(fallen.fd);
+    KC_AppHandoverDone();
+
+    // Another version of the file: the processes end, the turn goes on
+    KC_SessionOutboxClear(session);
+    session->state = EKC_Ship_Working;
+    pid = APP.terms[session->term].pid;
+    TEST_Expect("handover: once more", KC_AppHandOver());
+    HandoverSays("KC-HANDOVER 99 %d", (int)getpid());
+    TEST_Expect("handover: another format is not taken", NextTakesOver() == 0);
+    int status;
+    double until = RealTime() + 5;
+    while (waitpid(pid, &status, WNOHANG) == 0 && RealTime() < until) Frame();
+    TEST_Expect("handover: nobody is left running behind", kill(pid, 0) != 0);
+    TEST_Expect("handover: the turn goes on in another", APP.terms[session->term].running && strcmp(session->outbox, KC_SESSION_GO_ON) == 0);
+    KC_AppHandoverDone();
+
+    // To a version that cannot take them: the user decides
+    KC_SessionOutboxClear(session);
+    session->state = EKC_Ship_Working;
+    char old[KC_PATH_MAX], own[KC_PATH_MAX];
+    snprintf(own, sizeof(own), "%s", APP.executable);
+    snprintf(old, sizeof(old), "%s/fake-claude", base);
+    snprintf(APP.executable, sizeof(APP.executable), "%s", old);
+    KC_AppRestart(); Frames(2);
+    TEST_Expect("handover: a version without it asks before it cuts a turn", !APP.quit && APP.restart_step == EKC_Restart_Cuts
+        && strcmp(APP.restart_detail, "Probe\n") == 0 && KC_RESTART_GO.width > 0 && !GUI_GetWindow(KC_RESTART_ID)->minimized);
+    Click(KC_RESTART_GO);
+    TEST_Expect("handover: yes: it restarts", APP.quit && APP.restart && !KC_AppHandOver());
+    KC_AppInterrupted();
+    TEST_Expect("handover: and the ship will be told to go on", strcmp(session->outbox, KC_SESSION_GO_ON) == 0);
+    APP.quit = APP.restart = false;
+    KC_SessionOutboxClear(session);
+    session->state = EKC_Ship_Waiting;
+    KC_AppRestart();
+    TEST_Expect("handover: with nobody at work it does not ask", APP.quit && APP.restart);
+    APP.quit = APP.restart = false;
+    snprintf(APP.executable, sizeof(APP.executable), "%s", own);
+    GUI_MinimizeWindow(KC_RESTART_ID); Frame();
+}
+
 // A ship's version of the IDE: RESTART syncs its worktree with the project's
 // branch, builds it and starts it; conflicts go to a new ship with one click
 static void TestShipRestart(const char *repo)
@@ -826,6 +932,7 @@ static void TestShips(void)
     APP.quit = APP.restart = false;
     KC_ProcFree(&APP.rebuild);
     snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    TestHandover();
     TestShipRestart(repo);
     snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
