@@ -43,9 +43,10 @@ static void KC_OnSignal(int signal_number)
     APP.quit = true;
 }
 
-// The executable again in this same process (a debugger goes on with it), as it
-// was started but for the project in its arguments: it is already a ship
-static int KC_RestartNow(const char *program, const char *ships)
+// The executable again in this same process (a debugger goes on with it, and the
+// terminals' processes stay its children), as it was started but for the project
+// in its arguments: it is already a ship. One that does not start: this one again
+static int KC_RestartNow(const char *program, const char *ships, bool handed)
 {
     char *rest = KC_ScriptRest() != NULL ? strdup(KC_ScriptRest()) : NULL;
     if (rest != NULL) setenv("KC_SCRIPT", rest, 1);
@@ -55,8 +56,13 @@ static int KC_RestartNow(const char *program, const char *ships)
     if (chdir(APP.launch_dir) != 0) perror(APP.launch_dir);
     // What the libraries left open is not for the new one
     for (int fd = 3, count = (int)sysconf(_SC_OPEN_MAX); fd < count && fd < 4096; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    for (int i = 0; handed && i < KC_MAX_TERMS; i++)
+        if (APP.term_used[i]) KC_TermInherit(&APP.terms[i]);
     execl(APP.executable, program, (char *)NULL);
-    perror(APP.executable);
+    setenv("KC_RESTART_FAILED", strerror(errno), 1);
+    fprintf(stderr, "%s: %s\n", APP.executable, getenv("KC_RESTART_FAILED"));
+    execl("/proc/self/exe", program, (char *)NULL);     // Also when a build replaced its file
+    perror("/proc/self/exe");
     return 1;
 }
 
@@ -155,9 +161,13 @@ int main(int argc, char **argv)
     char ships[KC_MAX_SESSIONS * 48] = "";
     if (getenv("KC_RESTART_SHIPS") != NULL) snprintf(ships, sizeof(ships), "%s", getenv("KC_RESTART_SHIPS"));
     unsetenv("KC_RESTART_SHIPS");
+    int going_on = KC_AppTakeOver();
     KC_DeskWakeShips(ships);
     if (argc > 1 || APP.session_count == 0) KC_SpaceOpenNewShip(argc > 1 ? argv[1] : NULL);
     KC_AppStatus(false, "Kairos Commander ready: %d ship%s in orbit", APP.session_count, APP.session_count == 1 ? "" : "s");
+    if (going_on > 0) KC_AppStatus(false, "Kairos Commander restarted: %d process%s went on", going_on, going_on == 1 ? "" : "es");
+    if (getenv("KC_RESTART_FAILED") != NULL) KC_AppStatus(true, "The new version did not start, this is the one before: %s", getenv("KC_RESTART_FAILED"));
+    unsetenv("KC_RESTART_FAILED");
 
     int frames = 0;
     while (!APP.quit) {
@@ -173,6 +183,7 @@ int main(int argc, char **argv)
         KC_DeskFrame(&KC_GUI_STATE, true);
 
         frames++;
+        if (frames == KC_FPS) KC_AppHandoverDone();     // Up and drawing
         if (frames == 1) fprintf(stderr, "KC_METRICS first_frame_ms=%.1f\n", KC_Milliseconds(process_start));
         if (frames == 180) fprintf(stderr, "KC_METRICS rss_kib=%ld\n", KC_DeskMemoryKiB());
     }
@@ -180,9 +191,12 @@ int main(int argc, char **argv)
     KC_DeskAwakeShips(ships, sizeof(ships));
     KC_SaveWindowSettings();
     KC_AppCloseProject();
-    // Claude Code ends with the IDE; each session resumes the next time
+    // Claude Code ends with the IDE and each session resumes the next time, but
+    // for a restart: the next executable takes them as they are
+    bool handed = APP.restart && KC_AppHandOver();
+    if (APP.restart && !handed) KC_AppInterrupted();
     KC_AppSaveSessions();
-    KC_AppCloseAllTerminals();
+    if (!handed) KC_AppCloseAllTerminals();
     for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
     KC_MusicStop();
     KC_VoiceCancel(&SPACE.voice);
@@ -196,6 +210,6 @@ int main(int argc, char **argv)
     GUI_UnloadSetup(&KC_GUI_SETUP);
     GUI_UnloadState(&KC_GUI_STATE);
     CloseWindow();
-    if (APP.restart) return KC_RestartNow(argv[0], ships);
+    if (APP.restart) return KC_RestartNow(argv[0], ships, handed);
     return 0;
 }

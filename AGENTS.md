@@ -34,7 +34,8 @@
 - Tests and scripted runs never open a window on the desktop: it takes the
   user's focus. `TEST_VISIBLE=1` and `KC_VISIBLE=1` show it, only when the user
   asks. What needs a real window manager (fullscreen, focus) is checked in
-  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`.
+  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`; a dock, with
+  `kscreen-doctor` there (another mode, an output disabled).
 - Tests and scripted runs never make sound: the music does not start under
   `KC_SCRIPT` or `KC_SILENT`, and the tests do not open the audio device.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.
@@ -45,6 +46,10 @@
   added with `--settings` (`_session.h`), git, the processes. Never make up
   progress. `KC_CLAUDE` replaces the `claude` executable (the GUI test's
   stand-in). Git and other helpers run as `KC_Proc`, never blocking a frame.
+- A restart hands the running terminals to the next executable across `exec`
+  (`KC_AppHandOver`, `KC_TermSave`). New lines in the `handover` file are fine;
+  when what there is changes meaning (also the values of `EKC_Ship`, `EKC_Outbox`
+  and `EKC_Cmd`), raise the number in `KC_HANDOVER`.
 - The Orbital and Cockpit views are pixel art at about 640x480, whole-factor
   nearest-neighbor scaling; the art comes from `run/build-art.sh` (`docs/art.md`),
   text and data on it are drawn by the program. A session's worktree is never
