@@ -30,7 +30,11 @@
   tests replace goes in the `--wrap` list of `run/test-linux.sh`. The builds
   run in parallel; do not add steps that serialize them.
 - `KC_SCRIPT` (`src/_script.h`) drives the real application headless, for
-  screenshots and workflow checks: `gamescope --backend headless -- ...`.
+  screenshots and workflow checks. It starts itself in a headless gamescope.
+- Tests and scripted runs never open a window on the desktop: it takes the
+  user's focus. `TEST_VISIBLE=1` and `KC_VISIBLE=1` show it, only when the user
+  asks. What needs a real window manager (fullscreen, focus) is checked in
+  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`.
 - Tests and scripted runs never make sound: the music does not start under
   `KC_SCRIPT` or `KC_SILENT`, and the tests do not open the audio device.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.

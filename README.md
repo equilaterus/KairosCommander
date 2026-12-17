@@ -115,6 +115,10 @@ line). Nothing is changed in your Claude Code configuration. `claude` is taken
 from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
 Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 
+- **Fullscreen** (F11 or Options): the window manager's real one, over panels and
+  title bars; kept for the next start. **Fullscreen keeps focus** (on by
+  default) takes the focus back when another window opens by itself and says so;
+  Alt+Tab goes to that window. `[window] fullscreen, keep_focus` in `settings.ini`.
 - **Steam Deck mode** (Options, on by default): a see-through keyboard on the
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away

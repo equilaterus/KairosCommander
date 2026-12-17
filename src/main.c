@@ -78,13 +78,13 @@ static bool KC_InputActivity(void)
 
 static void KC_SaveWindowSettings(void)
 {
-    APP.settings.maximized = IsWindowMaximized();
+    Rectangle shape;
+    KC_DeskWindowShape(&shape, &APP.settings.maximized);
     if (!APP.settings.maximized) {
-        Vector2 position    = GetWindowPosition();
-        APP.settings.width  = GetScreenWidth();
-        APP.settings.height = GetScreenHeight();
-        APP.settings.x      = (int)position.x;
-        APP.settings.y      = (int)position.y;
+        APP.settings.width  = (int)shape.width;
+        APP.settings.height = (int)shape.height;
+        APP.settings.x      = (int)shape.x;
+        APP.settings.y      = (int)shape.y;
     }
     KC_SettingsSave(&APP.settings);
 }
@@ -94,6 +94,7 @@ int main(int argc, char **argv)
     struct timespec process_start;
     clock_gettime(CLOCK_MONOTONIC, &process_start);
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) snprintf(APP.launch_dir, sizeof(APP.launch_dir), "/");
+    if (!KC_ScriptHeadless(argv)) return 1;
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, KC_OnSignal);
     signal(SIGHUP, KC_OnSignal);

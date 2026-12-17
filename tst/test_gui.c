@@ -532,7 +532,7 @@ static void TestShips(void)
 
     // Options > Text size: - and + leave the menu open, the size is kept
     Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
-    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 4.5f };
+    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
     Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
@@ -823,6 +823,26 @@ static void TestKeyboard(void)
     APP.settings.deck_mode = false; Frame();
 }
 
+// F11: the window manager's fullscreen, and the window as it was after it
+static bool IsFull(void)        { return IsWindowFullscreen(); }
+static void TestFullscreen(void)
+{
+    Rectangle before, after;
+    bool maximized;
+    KC_DeskWindowShape(&before, &maximized);
+    TEST_Expect("keeping the focus is the default", APP.settings.keep_focus);
+    TEST_Key(KEY_F11); Frame(); Frames(2);
+    TEST_Expect("F11: fullscreen, at the monitor's size", IsFull() && GetScreenWidth() == GetMonitorWidth(GetCurrentMonitor())
+        && GetScreenHeight() == GetMonitorHeight(GetCurrentMonitor()));
+    KC_DeskWindowShape(&after, &maximized);
+    TEST_Expect("the window's own size is the one kept", after.width == before.width && after.height == before.height);
+    KC_Settings saved;
+    KC_SettingsLoad(&saved);
+    TEST_Expect("settings.ini has it", saved.fullscreen && saved.keep_focus);
+    TEST_Key(KEY_F11); Frame(); Frames(2);
+    TEST_Expect("F11 again: the window as before", !IsFull() && GetScreenWidth() == (int)before.width && GetScreenHeight() == (int)before.height);
+}
+
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
 // New ship's Talk: a click listens, another writes it in the prompt
@@ -990,6 +1010,7 @@ int main(void)
     TestDocking();
     TestShips();
     TestKeyboard();
+    TestFullscreen();
     TestTalk();
 
     KC_AppCloseProject();
