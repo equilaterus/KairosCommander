@@ -192,6 +192,7 @@ typedef struct {
     // Dictation, one at a time: into New ship's prompt or a cockpit
     KC_Voice        voice;
     int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP
+    double          voice_failed;   // When it last gave nothing: its Talk says so a while
     bool            voice_screen;   // For Claude Code's own prompt, through voice_text
     char            voice_text[2048];
     Rectangle       talk_rect;      // Where its Talk button was drawn
@@ -200,6 +201,7 @@ typedef struct {
 static KC_Space SPACE;
 
 #define KC_TALK_NEW_SHIP    (-1)
+#define KC_VOICE_DEAF       20      // Tenths of a second without sound: Talk says so
 
 // > INDEX
 void    KC_DeskOpenWindow(EKC_Win win);         // _ui_desk.h
@@ -1373,7 +1375,7 @@ static void KC_TalkToScreen(int index)
     if (session->term >= 0 && APP.terms[session->term].running && session->state != EKC_Ship_Permission) {
         KC_TermPaste(&APP.terms[session->term], TextFormat("%s ", SPACE.voice_text));
         APP.term_view[session->term] = 0;
-        if (GUI_CTX.temp->control_focus_ptr == NULL) cockpit->screen_focus = true;
+        if (GUI_CTX.temp->control_focus_ptr == NULL && cockpit->embedded) cockpit->screen_focus = true;
         return;
     }
     size_t used = strlen(cockpit->input);
@@ -1382,19 +1384,22 @@ static void KC_TalkToScreen(int index)
 }
 
 // What was said goes into its field, the caret after it. Nobody listens
-// behind a closed window.
+// behind a closed window; what was already said is still written.
 void KC_SpaceVoicePoll(void)
 {
     if (SPACE.voice.state == EKC_Voice_Idle) return;
     int index           = SPACE.voice_ship;
     GUI_Window *window  = GUI_GetWindow(index == KC_TALK_NEW_SHIP ? KC_NEW_SHIP_ID : KC_SHIP_WIN_ID(index));
     bool recording      = SPACE.voice.state == EKC_Voice_Recording;
-    if (window == NULL || window->minimized) {
+    bool away           = window == NULL || window->minimized;
+    if (away && recording) {
         KC_VoiceCancel(&SPACE.voice);
     } else if (KC_VoicePoll(&SPACE.voice, GetTime())) {
-        if (SPACE.voice.error[0] != '\0') KC_AppStatus(true, "%s", SPACE.voice.error);
-        else if (SPACE.voice_screen) KC_TalkToScreen(index);
-        else {
+        if (SPACE.voice.error[0] != '\0') {
+            KC_AppStatus(true, "%s", SPACE.voice.error);
+            SPACE.voice_failed = GetTime();
+        } else if (SPACE.voice_screen) KC_TalkToScreen(index);
+        else if (!away) {
             char *field = SPACE.voice.target;
             if (GUI_CTX.temp->control_focus_ptr == NULL) GUI_SetFocus(field);
             if (GUI_IsFocused(field)) {
@@ -1411,8 +1416,11 @@ static void KC_TalkButton(int index, Rectangle shape)
     EKC_Voice voice = KC_TalkState(index);
     bool recording  = voice == EKC_Voice_Recording;
     int seconds     = (int)(GetTime() - SPACE.voice.started);
+    // Said here, while it can still be mended, not only in the menu bar
+    bool deaf       = recording && SPACE.voice.quiet >= KC_VOICE_DEAF;
+    bool failed     = SPACE.voice_ship == index && SPACE.voice.error[0] != '\0' && GetTime() - SPACE.voice_failed < 8;
     if (GUI_Button(GUI_MakeBoxColor(shape, recording ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Orange),
-            recording ? TextFormat("Stop %d:%02d", seconds / 60, seconds % 60) : voice != EKC_Voice_Idle ? "Writing..." : "Talk", NULL))
+            recording ? deaf ? "No sound" : TextFormat("Stop %d:%02d", seconds / 60, seconds % 60) : voice != EKC_Voice_Idle ? "Writing..." : failed ? "Not written" : "Talk", NULL))
         KC_SpaceTalk(index);
 }
 
@@ -2190,7 +2198,7 @@ void KC_NewShipContents(GUI_Window *window)
     SPACE.talk_rect = GUI_GridNextX();
     KC_TalkButton(KC_TALK_NEW_SHIP, SPACE.talk_rect);
     bool failed     = SPACE.voice_ship == KC_TALK_NEW_SHIP && SPACE.voice.error[0] != '\0';
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), voice == EKC_Voice_Recording ? "Listening" : voice != EKC_Voice_Idle ? "Writing what you said"
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), voice == EKC_Voice_Recording ? (SPACE.voice.quiet >= KC_VOICE_DEAF ? "Not heard: speak nearer" : "Listening") : voice != EKC_Voice_Idle ? "Writing what you said"
         : failed ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     // As a commander: it watches over the other ships, with this prompt or a report first
