@@ -1,8 +1,8 @@
 #pragma once
 // > MODULE: UI SPACE
-// Kairos Commander drawn as a 1993 PC space simulator. Space is always the
-// background, everything else is an ImKairos window over it, on the desk's
-// columns (_ui_desk.h): two cockpits, the orbit over the project.
+// Kairos Commander drawn as a 1993 PC space simulator: ImKairos windows
+// over its Voronoi wallpaper, on the desk's columns (_ui_desk.h): two
+// cockpits, the orbit over the project.
 //
 //   Orbit     a window: space, the Earth and a ship per session, pixel
 //             art at about 640x480 scaled by a whole factor with
@@ -38,7 +38,6 @@
 
 #define KC_SPACE_W          640     // Logical resolution of the art
 #define KC_SPACE_H          480
-#define KC_SPACE_MIN_H      450     // A shorter canvas crops the top of the art
 #define KC_SPACE_DIR        "assets/space"
 #define KC_MUSIC_DIR        "assets/music"
 #define KC_MUSIC_DEFAULT    BROKY_AI_ROOT "/mus/DriftOverD.mp3"
@@ -136,10 +135,6 @@ typedef struct {
     Vector2         light_at[KC_MAX_LIGHTS];
     int             light_count;
     Vector2         monitor_main_at, monitor_small_at[3];
-    // The background canvas, behind every window: only space
-    RenderTexture2D canvas;
-    int             scale, canvas_w, canvas_h;
-    Vector2         offset;         // Of the canvas on the screen
     // The orbit window's canvas (KC_ORBIT_ID)
     RenderTexture2D orbit;
     int             orbit_scale;
@@ -154,7 +149,7 @@ typedef struct {
     bool            talk_request;               // A commander's button: next frame, as open_request
     const char      *talk_text;                 // What it asks, NULL to talk
     Rectangle       commander_rect, status_rect, clean_rect;    // Where they were drawn
-    // Logical size of the canvas being drawn (the background or the orbit)
+    // Logical size of the canvas being drawn (the orbit)
     int             width, height;
     Vector2         mouse;          // In the orbit's logical pixels
     bool            mouse_free;     // Over the orbit, not under another window
@@ -189,10 +184,7 @@ void    KC_DeskOpenWindow(EKC_Win win);         // _ui_desk.h
 void    KC_DeskOpenLauncher(bool show);
 void    KC_SpaceLoad(void);
 void    KC_SpaceUnload(void);
-// Logical canvas for the window size; the mouse in it
-void    KC_SpaceBegin(void);
 void    KC_SpaceDraw(void);                     // The orbital canvas and the open cockpits' scenes
-void    KC_SpacePresent(void);                  // The canvas on the screen
 void    KC_SpaceDrawCursor(void);
 void    KC_SpaceOpenCockpit(int session);       // Its window, in front; it becomes the selected ship
 void    KC_SpaceCloseCockpit(int session);      // Minimized: the session goes on
@@ -362,7 +354,6 @@ void KC_SpaceUnload(void)
         &SPACE.monitor_main, &SPACE.monitor_small, &SPACE.buttons, &SPACE.lights };
     for (size_t i = 0; i < sizeof(textures) / sizeof(textures[0]); i++)
         if (IsTextureValid(*textures[i])) UnloadTexture(*textures[i]);
-    if (IsRenderTextureValid(SPACE.canvas)) UnloadRenderTexture(SPACE.canvas);
     if (IsRenderTextureValid(SPACE.orbit)) UnloadRenderTexture(SPACE.orbit);
     if (IsTextureValid(SPACE.image)) UnloadTexture(SPACE.image);
     for (int i = 0; i < KC_MAX_SESSIONS; i++)
@@ -519,30 +510,6 @@ static void KC_SpaceToggleFont(void)
 // < PIXEL TEXT
 
 // > CANVAS
-void KC_SpaceBegin(void)
-{
-    int width = GetScreenWidth(), height = GetScreenHeight();
-    int scale = (int)fminf((float)width / KC_SPACE_W, (float)height / KC_SPACE_MIN_H);
-    if (scale < 1) scale = 1;
-    int canvas_w = width / scale, canvas_h = height / scale;
-    if (!IsRenderTextureValid(SPACE.canvas) || SPACE.canvas.texture.width != canvas_w || SPACE.canvas.texture.height != canvas_h) {
-        if (IsRenderTextureValid(SPACE.canvas)) UnloadRenderTexture(SPACE.canvas);
-        SPACE.canvas = LoadRenderTexture(canvas_w, canvas_h);
-        SetTextureFilter(SPACE.canvas.texture, TEXTURE_FILTER_POINT);
-    }
-    SPACE.scale     = scale;
-    SPACE.canvas_w  = canvas_w;
-    SPACE.canvas_h  = canvas_h;
-    SPACE.offset    = (Vector2){ (float)((width - canvas_w * scale) / 2), (float)((height - canvas_h * scale) / 2) };
-}
-
-void KC_SpacePresent(void)
-{
-    Rectangle source = { 0, 0, (float)SPACE.canvas_w, -(float)SPACE.canvas_h };
-    Rectangle dest   = { SPACE.offset.x, SPACE.offset.y, (float)(SPACE.canvas_w * SPACE.scale), (float)(SPACE.canvas_h * SPACE.scale) };
-    DrawTexturePro(SPACE.canvas.texture, source, dest, (Vector2){ 0, 0 }, 0, WHITE);
-}
-
 // The pointer is always ImKairos's own (art/broky/ico)
 void KC_SpaceDrawCursor(void)
 {
@@ -2092,7 +2059,7 @@ void KC_OrbitContents(GUI_Window *window)
     GUI_GridForCols(4, KC_ROW_H);
     SPACE.commander_rect = GUI_GridNextXn(2);
     if (GUI_Button(GUI_MakeBoxColor(SPACE.commander_rect, EGUI_ThemeColor_Orange),
-            commander < 0 ? "Launch a commander" : TextFormat("Talk to %s", APP.sessions[commander].name), NULL)) {
+            commander < 0 ? "Commander" : TextFormat("Talk to %s", APP.sessions[commander].name), NULL)) {
         SPACE.talk_request  = true;
         SPACE.talk_text     = NULL;
     }
@@ -2146,14 +2113,6 @@ void KC_SpaceDraw(void)
     SPACE.talk_text    = NULL;
     GUI_Window *front = GUI_GetWindowByZindex(0);
     if (front == NULL || front->minimized || front->id < KC_SHIP_WIN_ID(0) || front->id >= KC_SHIP_WIN_ID(KC_MAX_SESSIONS)) SPACE.front_cockpit = 0;
-
-    // Behind every window: space
-    SPACE.width  = SPACE.canvas_w;
-    SPACE.height = SPACE.canvas_h;
-    BeginTextureMode(SPACE.canvas);
-        KC_SCREEN = KC_CRT_COLORS;
-        KC_SpaceBackground();
-    EndTextureMode();
 
     // The orbit, at the size its window had
     GUI_Window *orbit = GUI_GetWindow(KC_ORBIT_ID);

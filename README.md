@@ -23,8 +23,8 @@ Without an argument it reopens the last project, or shows the launcher.
 
 ## Using it
 
-Kairos Commander looks like a 1993 PC space simulator. Space is the
-background; the desk has three columns: two ship cockpits side by side, and
+Kairos Commander looks like a 1993 PC space simulator, over
+ImKairos's Voronoi wallpaper; the desk has three columns: two ship cockpits side by side, and
 at the right the **Orbit** over the **Project** (the files of the focused
 ship's worktree). Every one is an ImKairos window: drag a title to undock it,
 drop it on a slot's target to dock it, drag the edges to resize the columns
@@ -79,8 +79,8 @@ them.
   **Hangar** (every ship in a list: its state and context, **Open** its
   cockpit, **Hangar** to put it away from the orbit, **Launch** to bring it
   back; the session goes on either way).
-- **Commander**: a ship that watches over the others. **Launch a commander**,
-  under the Orbit's tabs (or `C`), starts one on the selected ship's project and
+- **Commander**: a ship that watches over the others. **Commander**,
+  under the Orbit's tabs (or `C`), launches one on the selected ship's project and
   it reports on the fleet; then the button is **Talk to Commander**: its cockpit,
   with the keyboard in it. **Status** asks it how every ship is, **Clean up** to
   send those that are done to the hangar (without a commander, they launch it

@@ -331,7 +331,7 @@ void KC_DeskShowProject(const char *path)
 static void KC_DeskMenuBar(void)
 {
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
-    GUI_Text(GUI_MakeBoxColor(bar, KC_LOOK_MENU), "");
+    DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);     // GUI_Text has no background
     GUI_GridReset(bar);
     GUI_GridForXY(96, KC_MENU_H, 0);
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
@@ -642,6 +642,14 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
+// ImKairos's Voronoi behind every window, tinted as in its smoke demo. The
+// texture is half the size of the largest monitor
+static void KC_DeskWallpaper(void)
+{
+    if (!IsTextureValid(APP.wallpaper)) return;
+    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2, GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
+}
+
 // One frame of the IDE: shortcuts, the view into its pixel canvas, the
 // windows into the GUI buffer, then both on screen with the splash and the
 // cursor. Without `update` the last frames are shown again.
@@ -654,7 +662,6 @@ void KC_DeskFrame(GUI_State *state, bool update)
         KC_NewShipVoicePoll();
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
-        KC_SpaceBegin();
         KC_SpaceDraw();
         BeginTextureMode(state->buffer);
             ClearBackground(BLANK);
@@ -672,7 +679,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
     }
     BeginDrawing();
         ClearBackground(BLACK);
-        KC_SpacePresent();
+        KC_DeskWallpaper();
         DrawTextureRec(state->buffer.texture, FlipYRec(GetSourceRec(state->buffer.texture)), (Vector2){ 0, 0 }, WHITE);
         KC_KeyboardPresent(APP.settings.keyboard_opacity);
         KC_DeskSplash(GetTime() - APP.started);
