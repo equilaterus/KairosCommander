@@ -4,14 +4,16 @@
 // the work not committed and the commits, the branch's own first) and the
 // Diff window, what one of them changed: its files at the left, the selected
 // one's lines at the right, before and after, with the editor's highlighting.
-// What is not committed is read again while it shows.
+// A cockpit's Diff is its ship's work: what its branch has and the one it
+// goes to does not, or its last commit once it is there (KC_GIT_SHIP). That and
+// what is not committed are read again while they show.
 #include "_git.h"
 #include "_ui_project.h"
 
 // > INDEX
 void    KC_GitContents(void);                   // The Git tab, in the Project window's grid
 void    KC_DiffContents(GUI_Window *window);
-void    KC_DiffShow(const char *hash);          // The window, with a commit or (empty) what is not committed
+void    KC_DiffShow(const char *hash);          // The window, with a commit, KC_GIT_SHIP or (empty) what is not committed
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -38,7 +40,7 @@ static struct {
 // The Diff window
 static struct {
     KC_Proc     proc;
-    char        hash[65];       // Empty: what is not committed
+    char        hash[65];       // Empty: what is not committed; or KC_GIT_SHIP
     char        dir[KC_PATH_MAX];
     bool        loaded;
     uint64_t    seen;           // KC_Hash of the output shown
@@ -189,9 +191,9 @@ static void KC_DiffLoad(const char *hash)
 // The same file in sight after the changes are read again
 static void KC_DiffPoll(void)
 {
-    if (strcmp(KC_DIFF.dir, APP.project) != 0) KC_DiffLoad("");         // Another ship's: its changes
+    if (strcmp(KC_DIFF.dir, APP.project) != 0) KC_DiffLoad(strcmp(KC_DIFF.hash, KC_GIT_SHIP) == 0 ? KC_GIT_SHIP : "");    // Another ship's: its changes
     if (!KC_DIFF.proc.running) {
-        if (APP.project_open && KC_DIFF.hash[0] == '\0' && GetTime() >= KC_DIFF.next) KC_DiffStart();
+        if (APP.project_open && (KC_DIFF.hash[0] == '\0' || strcmp(KC_DIFF.hash, KC_GIT_SHIP) == 0) && GetTime() >= KC_DIFF.next) KC_DiffStart();
         return;
     }
     if (!KC_ProcPoll(&KC_DIFF.proc)) return;
@@ -325,7 +327,8 @@ static void KC_DiffLines(Rectangle area)
         DrawRectangleRec(area, KC_COLOR_TERM_BG);
         const char *note = NULL;
         if (!KC_DIFF.loaded)            note = APP.project_open ? "Reading..." : "No ship selected";
-        else if (file == NULL)          note = KC_DIFF.hash[0] != '\0' ? "No files changed" : "No changes: everything is committed";
+        else if (file == NULL)          note = strcmp(KC_DIFF.hash, KC_GIT_SHIP) == 0 && diff->author[0] == '\0' ? "This ship has not changed anything yet"
+                                             : KC_DIFF.hash[0] != '\0' ? "No files changed" : "No changes: everything is committed";
         else if (file->binary)          note = "A binary file: Open shows the one there is now";
         else if (file->count == 0)      note = file->state == 'R' ? "Renamed, its text is the same" : "No text changed (an empty file, or its permissions)";
         if (note != NULL) KC_MonoText(&APP.mono, note, area.x + cw, area.y + 6, area.x + area.width, KC_COLOR_NUMBER);
@@ -410,14 +413,17 @@ void KC_DiffContents(GUI_Window *window)
     KC_DiffPoll();
     const KC_GitDiff *diff  = &KC_DIFF.diff;
     const KC_GitFile *file  = KC_DIFF.file < diff->file_count ? &diff->files[KC_DIFF.file] : NULL;
-    bool commit             = KC_DIFF.hash[0] != '\0';
+    bool ship               = strcmp(KC_DIFF.hash, KC_GIT_SHIP) == 0;
+    bool commit             = ship ? diff->author[0] != '\0' : KC_DIFF.hash[0] != '\0';
     const char *totals      = TextFormat("%d file%s  +%d  -%d", diff->file_count, diff->file_count == 1 ? "" : "s", diff->added, diff->deleted);
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBox(GUI_GridNextY()), commit ? diff->subject : "Uncommitted changes");
+    if (ship && commit) GUI_Text(GUI_MakeBox(GUI_GridNextY()), "Nothing left to integrate. The ship's last commit:");
+    GUI_Text(GUI_MakeBox(GUI_GridNextY()), commit ? diff->subject : !ship ? "Uncommitted changes"
+        : diff->subject[0] != '\0' ? TextFormat("The ship's work, not in %s yet (committed or not)", diff->subject) : "The ship's work, not committed yet");
     if (commit) {
         char age[32];
         KC_GitAge(diff->time, (int64_t)time(NULL), age, sizeof(age));
-        GUI_Text(GUI_MakeBox(GUI_GridNextY()), TextFormat("%.7s  %s  %s  %s", KC_DIFF.hash, diff->author, age, totals));
+        GUI_Text(GUI_MakeBox(GUI_GridNextY()), TextFormat("%.7s%s%s  %s  %s", ship ? "" : KC_DIFF.hash, ship ? "" : "  ", diff->author, age, totals));
         // What its message explains, the first lines
         int shown = 0;
         for (const char *line = diff->body; *line != '\0' && shown < 3;) {

@@ -133,6 +133,35 @@ static void TestDiff(void)
     KC_GitDiffFree(&diff);
 }
 
+// A ship's work: committed or not, without what dev has; once there, its last commit
+static void TestShip(void)
+{
+    KC_GitDiff diff;
+    Diff(&diff, ship, KC_GIT_SHIP);
+    CHECK(diff.author[0] == '\0' && strcmp(diff.subject, "dev") == 0 && diff.file_count == 2);
+    CHECK(File(&diff, "ship.txt")->added == 2 && File(&diff, "n.txt")->state == 'A');
+    KC_GitDiffFree(&diff);
+    // In dev, and dev's newer work brought here by a merge and a fast forward
+    CHECK(Run(ship, "git add -A && git commit -qm 'feat: the rest'"));
+    CHECK(Run(repo, "git stash -q -u; git merge -q --no-edit kc/ship && echo later > later.txt && git add -A && git commit -qm 'feat: later'"));
+    CHECK(Run(ship, "git merge -q --ff-only dev"));
+    Diff(&diff, ship, KC_GIT_SHIP);
+    CHECK(strcmp(diff.subject, "feat: the rest") == 0 && diff.author[0] != '\0' && diff.file_count == 2);
+    KC_GitDiffFree(&diff);
+    // Pushed to dev, the main checkout behind
+    CHECK(Run(ship, "echo q > q.txt && git add -A && git commit -qm 'feat: pushed' && git push -q origin HEAD:dev"));
+    Diff(&diff, ship, KC_GIT_SHIP);
+    CHECK(strcmp(diff.subject, "feat: pushed") == 0 && diff.file_count == 1);
+    KC_GitDiffFree(&diff);
+    // One that has done nothing
+    CHECK(Run(repo, "git worktree add -q -b kc/idle ../idle"));
+    char idle[512];
+    snprintf(idle, sizeof(idle), "%s/idle", base);
+    Diff(&diff, idle, KC_GIT_SHIP);
+    CHECK(diff.author[0] == '\0' && diff.file_count == 0);
+    KC_GitDiffFree(&diff);
+}
+
 static void TestAge(void)
 {
     char age[32];
@@ -150,6 +179,7 @@ int main(void)
     mkdir(repo, 0755);
     TestLog();
     TestDiff();
+    TestShip();
     TestAge();
     char command[400];
     snprintf(command, sizeof(command), "rm -rf '%s'", base);
