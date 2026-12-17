@@ -170,7 +170,8 @@ static void PollUntil(KC_Session *session, bool (*done)(KC_Session *), double se
 }
 
 static bool SetupDone(KC_Session *session) { return !session->setup.running && session->setup.pid <= 0; }
-static bool GitDone(KC_Session *session)   { return session->git_ok && session->files > 0; }
+// Both changes: a git already running may have seen only one of them
+static bool GitDone(KC_Session *session)   { return session->git_ok && session->files == 2; }
 static bool EventsRead(KC_Session *session) { return session->events > 0; }
 
 // A hook of report.sh as Claude Code runs it; its exit code
