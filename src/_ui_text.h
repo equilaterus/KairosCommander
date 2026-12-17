@@ -29,6 +29,13 @@
 #define KC_COLOR_THUMB      (Color){ 100, 102, 110, 255 }
 #define KC_COLOR_DIR        (Color){ 222, 132,  82, 255 }
 
+// The windows with a title bar: ImKairos draws the bar in the window's theme,
+// so two palettes the IDE does not use are the light (Gray) and the dark
+// (Abstractica) windows with a dark bar and white text (KC_DeskSetupColors).
+// Their contents go back to the surface's own theme with KC_WindowSurface
+#define KC_LOOK_TITLE_LIGHT EGUI_ThemeColor_Purple
+#define KC_LOOK_TITLE_DARK  EGUI_ThemeColor_Sky
+
 // > INDEX
 bool    KC_MonoLoad(KC_Mono *mono, int scale);
 void    KC_MonoUnload(KC_Mono *mono);
@@ -37,6 +44,7 @@ void    KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color
 float   KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint);
 int     KC_MonoWidth(int codepoint);
 EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color);
+void    KC_WindowSurface(const GUI_Window *window);     // First in the contents of a window with a title
 void    KC_DrawScrollbar(Rectangle track, float offset, float content, float visible, bool vertical);
 
 // > IMPLEMENTATION
@@ -54,6 +62,12 @@ EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color)
     case EGUI_ThemeColor_Orange:    return EGUI_ThemeColor_KairosOrange;
     default:                        return color;
     }
+}
+
+void KC_WindowSurface(const GUI_Window *window)
+{
+    if (window->colors == KC_LOOK_TITLE_LIGHT)  GUI_SetThemeColors(EGUI_ThemeColor_Gray);
+    if (window->colors == KC_LOOK_TITLE_DARK)   GUI_SetThemeColors(EGUI_ThemeColor_Abstractica);
 }
 
 bool KC_MonoLoad(KC_Mono *mono, int scale)

@@ -33,8 +33,7 @@
 
 #define KC_LOOK_WINDOWS     EGUI_ThemeColor_Gray
 #define KC_LOOK_NAV         EGUI_ThemeColor_Gray
-#define KC_LOOK_TERM        EGUI_ThemeColor_Abstractica
-#define KC_LOOK_EDITOR      EGUI_ThemeColor_Abstractica
+#define KC_LOOK_EDITOR      EGUI_ThemeColor_Abstractica  // Editor, terminal, diff, image
 
 #define KC_SPACE_W          640     // Logical resolution of the art
 #define KC_SPACE_H          480
@@ -864,7 +863,7 @@ static void KC_SpaceOpenDiff(void)
 {
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_DIFF_ID, KC_DiffContents);
     opt.title           = "Diff";
-    opt.colors          = KC_LOOK_EDITOR;
+    opt.colors          = KC_LOOK_TITLE_DARK;
     opt.shape           = (Rectangle){ GetScreenWidth() * 0.12f, GetScreenHeight() * 0.08f, GetScreenWidth() * 0.76f, GetScreenHeight() * 0.72f };
     GUI_OpenWindowOpt(opt);
     GUI_RaiseWindow(KC_DIFF_ID);
@@ -984,7 +983,7 @@ void KC_SpaceOpenCockpit(int index)
     if (GUI_GetWindow(id) == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(id, KC_CockpitContents);
         opt.title           = APP.sessions[index].name;
-        opt.colors          = EGUI_ThemeColor_Gray;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = false;
         opt.shape           = (Rectangle){ 40, 40, 800, 640 };
         GUI_OpenWindowOpt(opt);
@@ -1592,6 +1591,7 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
 // the monitors and buttons over it; docked or in a window, compact
 void KC_CockpitContents(GUI_Window *window)
 {
+    KC_WindowSurface(window);
     int index = KC_SHIP_OF_WIN(window->id);
     if (index < 0 || index >= APP.session_count) return;
     KC_Session *session = &APP.sessions[index];
@@ -1682,7 +1682,7 @@ static void KC_ImageShow(void)
     if (GUI_GetWindow(KC_IMAGE_ID) == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_IMAGE_ID, KC_ImageContents);
         opt.title           = "Image";
-        opt.colors          = KC_LOOK_EDITOR;
+        opt.colors          = KC_LOOK_TITLE_DARK;
         opt.shape           = (Rectangle){ GetScreenWidth() * 0.15f, GetScreenHeight() * 0.1f, GetScreenWidth() * 0.6f, GetScreenHeight() * 0.75f };
         GUI_OpenWindowOpt(opt);
     }
@@ -1710,6 +1710,7 @@ void KC_SpaceOpenImagePath(const char *path)
 
 void KC_ImageContents(GUI_Window *window)
 {
+    KC_WindowSurface(window);
     static char title[KC_PATH_MAX + 16];
     Rectangle area = window->workspace;
     if (SPACE.image_count == 0) return;
@@ -1750,7 +1751,7 @@ void KC_SpaceOpenNewShip(const char *repo)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_NEW_SHIP_ID, KC_NewShipContents);
         opt.title           = "New ship";
-        opt.colors          = KC_LOOK_WINDOWS;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = true;
         float width = fminf(760, GetScreenWidth() - 40.0f), height = fminf(520, GetScreenHeight() - 80.0f);
         opt.shape           = (Rectangle){ (GetScreenWidth() - width) / 2, (GetScreenHeight() - height) / 2, width, height };
@@ -1800,7 +1801,7 @@ void KC_NewShipVoicePoll(void)
 
 void KC_NewShipContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     GUI_GridForXY(0, KC_ROW_H, 0);
     GUI_Text(GUI_MakeBox(GUI_GridNextY()), "A ship is a Claude Code session in its own git worktree of the project.");
     GUI_GridForCols(6, KC_ROW_H);

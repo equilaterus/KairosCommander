@@ -50,3 +50,7 @@
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.
 - Commit coherent increments on the checked-out development branch; never push
   to `main`; YES push to `dev`.
+- After pushing to `dev` from a ship's worktree, sync the main checkout (the
+  first of `git worktree list`, on `dev`): `git -C <checkout> pull --ff-only`.
+  File > Build and restart builds that one. If it has local changes in the way
+  or is on another branch, leave it as it is and say so.

@@ -530,6 +530,30 @@ static void TestShips(void)
     GUI_MinimizeWindow(project->id); Frame();
     TEST_Expect("no shell is added to its Claude Code", APP.term_count == 1);
 
+    // Options > Text size: - and + leave the menu open, the size is kept
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 4.5f };
+    Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = more; Frame();
+        TEST_Click(more); Frame();
+        TEST_Release(); Frame();
+    }
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options > Text size + twice, the menu open", APP.mono.scale == 3 && kept.font_scale == 3);
+    for (int i = 0; i < 3; i++) {
+        TEST_IN.mouse = less; Frame();
+        TEST_Click(less); Frame();
+        TEST_Release(); Frame();
+    }
+    TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+
     // Claude Code's own screen in the cockpit: a click gives it the keyboard,
     // what is typed goes straight to it, once, Escape too
     KC_Cockpit *cockpit = &SPACE.cockpits[0];
@@ -881,6 +905,7 @@ static void TestContrast(void)
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
+        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK,
     };
     static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
@@ -892,6 +917,19 @@ static void TestContrast(void)
             float contrast  = Contrast(text, GUI_GetThemeColors(surfaces[k]).bg_color_1);
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
+    }
+    // Title bars: white on dark; what is inside keeps the window's own colors
+    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK };
+    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR };
+    for (int i = 0; i < 2; i++) {
+        GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
+        float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
+        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 4.5f);
+        GUI_Window window       = { .colors = titles[i] };
+        EGUI_ThemeColor before  = GUI_GetThemeColor();
+        KC_WindowSurface(&window);
+        TEST_Expect("a window's contents keep their colors", GUI_GetThemeColor() == inside[i]);
+        GUI_SetThemeColors(before);
     }
 }
 

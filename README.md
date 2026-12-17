@@ -87,14 +87,14 @@ them.
 - **Menu bar**: **File** (New ship, Change project: any project in the Project
   window and the editor, Build and restart, Exit), **Recent** (the projects
   opened before), **Options** (fullscreen, music, the GUI font: ShareTech or
-  Unifont, the text font: Unifont or pixel, dock the desk again). **Build and
-  restart** saves the open files, builds the IDE's own checkout
-  (`run/build-linux.sh`; on SteamOS with the compiler of VSCodium's Flatpak),
-  then closes as Exit does and starts the new executable in the same process; if
-  the build fails the IDE goes on, with the first error at the top and all of
-  them in `bin/restart-build.log`. After it the ships that were running resume
-  their conversations, their cockpits open again. What they or the terminals
-  were doing is cut.
+  Unifont, the text font: Unifont or pixel, the text size: 1x to 4x with **-**
+  and **+**, dock the desk again). **Build and restart** saves the open files,
+  builds the IDE's own checkout (`run/build-linux.sh`; on SteamOS with the
+  compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
+  executable in the same process; if the build fails the IDE goes on, with the
+  first error at the top and all of them in `bin/restart-build.log`. After it
+  the ships that were running resume their conversations, their cockpits open
+  again. What they or the terminals were doing is cut.
 
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
