@@ -86,8 +86,9 @@ them.
   works. An image clicked in the Project window opens there too.
 - **Menu bar**: **File** (New ship, Change project: any project in the Project
   window and the editor, Build and restart, Exit), **Recent** (the projects
-  opened before), **Options** (fullscreen, music, the GUI font: Unifont or
-  ShareTech, the text font: Unifont or pixel, dock the desk again). **Build and
+  opened before), **Options** (fullscreen: on
+  by default and kept in `settings.ini`, music, the GUI font: ShareTech or
+  Unifont, the text font: Unifont or pixel, dock the desk again). **Build and
   restart** saves the open files, builds the IDE's own checkout
   (`run/build-linux.sh`; on SteamOS with the compiler of VSCodium's Flatpak),
   then closes as Exit does and starts the new executable in the same process; if
@@ -105,7 +106,7 @@ line). Nothing is changed in your Claude Code configuration. `claude` is taken
 from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
 Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 
-- **Steam Deck mode** (Options, on by default): a see-through keyboard on the
+- **Steam Deck mode** (Options, off by default): a see-through keyboard on the
   screen while a text field, the editor or a terminal is written. It goes to the
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a

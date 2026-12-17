@@ -854,8 +854,8 @@ int main(void)
     if (getcwd(APP.launch_dir, sizeof(APP.launch_dir)) == NULL) return 1;
 
     KC_AppInit();
-    TEST_Expect("Steam Deck mode is on by default", APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
-    APP.settings.deck_mode = false;     // Its keyboard only in TestKeyboard
+    TEST_Expect("Steam Deck mode is off by default", !APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
+    APP.settings.agents_split = 0.5f;   // Room for Claude Code's screen in both cockpits of this small window
     InitArtWorkingDirectory();
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1280, 800, "GUI test: Kairos Commander");

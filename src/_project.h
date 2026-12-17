@@ -82,9 +82,10 @@ typedef struct {
     int             width, height;
     int             x, y;
     bool            maximized;
+    bool            fullscreen;                 // Borderless, over the whole monitor; the rest is for when it is off
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
-    bool            gui_unifont;                // The windows' chrome in Unifont (the default), not ShareTech
+    bool            gui_unifont;                // The windows' chrome in Unifont, not ShareTech
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
     // The views
@@ -429,6 +430,7 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         if (strcmp(key, "x") == 0)          settings->x = atoi(value);
         if (strcmp(key, "y") == 0)          settings->y = atoi(value);
         if (strcmp(key, "maximized") == 0)  settings->maximized = atoi(value) != 0;
+        if (strcmp(key, "fullscreen") == 0) settings->fullscreen = atoi(value) != 0;
     } else if (strcmp(section, "text") == 0 && strcmp(key, "scale") == 0) {
         settings->font_scale = atoi(value);
     } else if (strcmp(section, "text") == 0 && strcmp(key, "font") == 0) {
@@ -456,10 +458,10 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .gui_unifont = true,
-                               .music_volume = 0.5f,
-                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.5f,
-                               .deck_mode = true, .keyboard_opacity = 0.75f };
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .maximized = true, .fullscreen = true,
+                               .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
+                               .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.389f,
+                               .deck_mode = false, .keyboard_opacity = 0.75f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
@@ -468,7 +470,7 @@ void KC_SettingsLoad(KC_Settings *settings)
     if (!(settings->ship_speed >= 0 && settings->ship_speed <= 20)) settings->ship_speed = 1;
     if (!(settings->side_width >= 0.1f && settings->side_width <= 0.6f))        settings->side_width = 0.26f;
     if (!(settings->orbit_height >= 0.1f && settings->orbit_height <= 0.9f))    settings->orbit_height = 0.5f;
-    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.5f;
+    if (!(settings->agents_split >= 0.1f && settings->agents_split <= 0.9f))    settings->agents_split = 0.389f;
     if (!(settings->keyboard_opacity >= 0.3f && settings->keyboard_opacity <= 1)) settings->keyboard_opacity = 0.75f;
 }
 
@@ -477,10 +479,10 @@ bool KC_SettingsSave(const KC_Settings *settings)
     char path[KC_PATH_MAX], text[KC_PATH_MAX + 2560];
     if (!KC_ConfigPath("settings.ini", path, sizeof(path))) return false;
     snprintf(text, sizeof(text),
-        "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\n\n"
+        "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\nfullscreen = %d\n\n"
         "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
-        "# gui_font: unifont or sharetech, the windows' titles, buttons and menus\n"
+        "# gui_font: sharetech or unifont, the windows' titles, buttons and menus\n"
         "[text]\nscale = %d\nfont = %s\ngui_font = %s\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
@@ -495,7 +497,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# mode: 1 shows a keyboard on the screen while a text field, the editor or a terminal\n"
         "# is written; keyboard_opacity from 0.3 to 1\n"
         "[steam_deck]\nmode = %d\nkeyboard_opacity = %.2f\n",
-        settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->font_scale,
+        settings->width, settings->height, settings->x, settings->y, settings->maximized, settings->fullscreen, settings->font_scale,
         settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->music, settings->music_volume,
         settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split,

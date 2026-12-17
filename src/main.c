@@ -77,8 +77,10 @@ static bool KC_InputActivity(void)
 
 static void KC_SaveWindowSettings(void)
 {
-    APP.settings.maximized = IsWindowMaximized();
-    if (!APP.settings.maximized) {
+    // Fullscreen: the window it comes back to stays as it was saved
+    APP.settings.fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+    if (!APP.settings.fullscreen) APP.settings.maximized = IsWindowMaximized();
+    if (!APP.settings.fullscreen && !APP.settings.maximized) {
         Vector2 position    = GetWindowPosition();
         APP.settings.width  = GetScreenWidth();
         APP.settings.height = GetScreenHeight();
@@ -105,8 +107,9 @@ int main(int argc, char **argv)
     InitWindow(APP.settings.width, APP.settings.height, "Kairos Commander");
     SetExitKey(KEY_NULL);
     if (APP.settings.x >= 0 && APP.settings.y >= 0) SetWindowPosition(APP.settings.x, APP.settings.y);
-    if (APP.settings.maximized) MaximizeWindow();
     SetWindowMinSize(800, 500);
+    if (APP.settings.fullscreen)        ToggleBorderlessWindowed();
+    else if (APP.settings.maximized)    MaximizeWindow();
     SetTargetFPS(KC_FPS);
     HideCursor();
 

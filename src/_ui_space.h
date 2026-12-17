@@ -1268,7 +1268,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     char probe[1][KC_PATH_MAX];
     bool with_images = KC_SessionImages(session, probe, 1) > 0;
     // The field: three lines of its font, less on a short monitor
-    float input_h = fminf(3 * GUI_TextLineHeight(GUI_GetFont()) + 12, fmaxf(row + 6, screen.height * 0.3f));
+    float input_h = fminf(3 * GUI_TextLineHeight(EGUI_Font_Default) + 12, fmaxf(row + 6, screen.height * 0.3f));
     float bottom = (permission ? row + 6 : 0) + (with_images ? row + 6 : 0) + input_h + 2;
     GUI_GridForXY(0, -row, bottom);
     Rectangle conversation = GUI_GridNextY();
@@ -1326,7 +1326,9 @@ static void KC_MainScreen(int index, Rectangle screen)
     // The text as it was before Enter put its new line in it (wherever the caret is)
     static char before[sizeof(((KC_Cockpit *)0)->input)];
     if (typed_enter) snprintf(before, sizeof(before), "%s", cockpit->input);
-    GUI_Input(GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor), cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
+    GUI_Box input_box   = GUI_MakeBoxColor(GUI_GridNextXn(5), EGUI_ThemeColor_KairosEditor);
+    input_box.opt.font  = EGUI_Font_Default;        // A text, not chrome: Unifont, as the editor
+    GUI_Input(input_box, cockpit->input, cockpit->input, sizeof(cockpit->input), EGUI_Input_Multi);
     bool pending = session->outbox_state == EKC_Outbox_Queued || session->outbox_state == EKC_Outbox_Typed || session->outbox_state == EKC_Outbox_Sent;
     bool send = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), pending ? EGUI_ThemeColor_Orange : EGUI_ThemeColor_Abstractica), pending ? "Sending\n(take back)" : "Send", NULL);
     if (send && pending) {
@@ -1803,7 +1805,9 @@ void KC_NewShipContents(GUI_Window *window)
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Prompt");
     field = GUI_GridNextXn(5);
     KC_KeyboardField(SPACE.new_prompt, field);
-    GUI_Input(GUI_MakeBox(field), SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    GUI_Box prompt_box  = GUI_MakeBox(field);
+    prompt_box.opt.font = EGUI_Font_Default;        // Unifont, as the cockpit's field
+    GUI_Input(prompt_box, SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
     bool in_lines = GUI_IsFocused(SPACE.new_prompt);
     bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER)
               && (!in_lines || KC_CtrlDown());

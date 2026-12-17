@@ -56,7 +56,7 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
     }
 }
 
-// Unifont for the chrome (ShareTech by choice: gui_font), Gray windows and bars, the editor and the
+// ShareTech for the chrome, Gray windows and bars, the editor and the
 // terminal in Abstractica. Text areas keep Unifont
 // (KC_Mono): monospaced, so columns line up.
 void KC_DeskSetupLook(GUI_Setup *setup)
@@ -89,6 +89,16 @@ void KC_DeskToggleDeckMode(void)
     APP.settings.deck_mode = !APP.settings.deck_mode;
     KC_SettingsSave(&APP.settings);
     KC_AppStatus(false, APP.settings.deck_mode ? "Steam Deck mode: a click on a text field shows the keyboard" : "Steam Deck mode off");
+}
+
+// The whole monitor, or the window again; kept for the next time
+static void KC_DeskToggleFullscreen(void)
+{
+    if (!IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE)) APP.settings.maximized = IsWindowMaximized();
+    ToggleBorderlessWindowed();
+    APP.settings.fullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+    if (!APP.settings.fullscreen && APP.settings.maximized) MaximizeWindow();
+    KC_SettingsSave(&APP.settings);
 }
 
 // Under the menu bar
@@ -148,7 +158,7 @@ static void KC_MenuOptions(void)
 {
     Rectangle menu = KC_MenuBegin(6, KC_MENU_W);
     bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-    if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     ToggleBorderlessWindowed();
+    if (KC_MenuItem(menu, 0, full ? "Fullscreen: on" : "Fullscreen: off"))                     KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 2, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 3, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
