@@ -62,6 +62,25 @@ static void TestOutputAndColor(void)
     KC_TermClose(&term);
 }
 
+// Claude Code's Monokai text as the editor's colors; other colors stay
+static void TestSyntaxColors(void)
+{
+    static const uint8_t string[3] = KC_TERM_STRING, other[3] = { 1, 2, 3 }, back[3] = { 230, 219, 116 };
+    KC_Terminal term;
+    KC_TermCell cell;
+    CHECK(KC_TermInit(&term, 4, 40));
+    KC_TermEcho(&term, "\033[38;2;230;219;116ma\033[38;2;1;2;3mb\033[48;2;230;219;116mc\033[0;31md");
+    KC_TermGetCell(&term, 0, 0, &cell);
+    CHECK(memcmp(cell.fg, string, 3) == 0);
+    KC_TermGetCell(&term, 0, 1, &cell);
+    CHECK(memcmp(cell.fg, other, 3) == 0);
+    KC_TermGetCell(&term, 0, 2, &cell);
+    CHECK(memcmp(cell.bg, back, 3) == 0);
+    KC_TermGetCell(&term, 0, 3, &cell);
+    CHECK(memcmp(cell.fg, string, 3) == 0);
+    KC_TermClose(&term);
+}
+
 static void TestExitStatusAndDirectory(void)
 {
     KC_Terminal term;
@@ -177,6 +196,7 @@ static void TestFullScreenProgram(void)
 int main(void)
 {
     TestOutputAndColor();
+    TestSyntaxColors();
     TestExitStatusAndDirectory();
     TestEnvironmentInherited();
     TestScrollback();

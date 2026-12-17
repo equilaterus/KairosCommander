@@ -173,6 +173,7 @@ typedef struct {
     char            new_repo[KC_PATH_MAX];
     char            new_name[48];
     char            new_prompt[2048];
+    bool            new_opened;     // Just now: the Enter that chose its project is not for it
     KC_Voice        voice;          // Dictation into its prompt
     Rectangle       talk_rect;      // Where its Talk button was drawn
 } KC_Space;
@@ -1798,6 +1799,7 @@ void KC_SpaceOpenNewShip(const char *repo)
     GUI_RestoreWindow(KC_NEW_SHIP_ID);
     GUI_RaiseWindow(KC_NEW_SHIP_ID);
     GUI_SetFocus(SPACE.new_prompt);
+    SPACE.new_opened = true;
 }
 
 // Dictation: the music waits while the microphone listens
@@ -1857,18 +1859,29 @@ void KC_NewShipContents(GUI_Window *window)
     KC_KeyboardField(SPACE.new_name, field);
     GUI_Input(GUI_MakeBox(field), SPACE.new_name, SPACE.new_name, sizeof(SPACE.new_name), EGUI_Input_Text);
     GUI_GridForCols(6, KC_ROW_H);
-    // The first prompt for Claude Code, in lines: Enter is a new line, Ctrl+Enter launches
+    // The first prompt for Claude Code, in lines: Enter launches, Shift+Enter is a new line
     GUI_GridForCols(6, KC_ROW_H * 6);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), "Prompt");
     field = GUI_GridNextXn(5);
     KC_KeyboardField(SPACE.new_prompt, field);
     GUI_Box prompt_box  = GUI_MakeBox(field);
     prompt_box.opt.font = EGUI_Font_Default;        // Unifont, as the cockpit's field
-    GUI_Input(prompt_box, SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
     bool in_lines = GUI_IsFocused(SPACE.new_prompt);
-    bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo)) && IsKeyPressed(KEY_ENTER)
-              && (!in_lines || KC_CtrlDown());
-    GUI_GridForCols(6, KC_ROW_H);
+    bool enter = (in_lines || GUI_IsFocused(SPACE.new_name) || GUI_IsFocused(SPACE.new_repo))
+              && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) && !(in_lines && KC_ShiftDown());
+    // The text and its caret as they were before Enter put its new line in
+    // it: that is not part of the prompt, nor stays if it cannot launch
+    static char before[sizeof(SPACE.new_prompt)];
+    GUI_FocusStatus caret = GUI_CTX.temp->focus_status;
+    bool restore = enter && in_lines;
+    if (restore) snprintf(before, sizeof(before), "%s", SPACE.new_prompt);
+    GUI_Input(prompt_box, SPACE.new_prompt, SPACE.new_prompt, sizeof(SPACE.new_prompt), EGUI_Input_Multi);
+    if (restore) {
+        snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "%s", before);
+        GUI_CTX.temp->focus_status = caret;
+    }
+    if (SPACE.new_opened) enter = SPACE.new_opened = false;
+    GUI_GridForCols(7, KC_ROW_H);
     // Talk: the prompt said aloud, written at its end
     EKC_Voice voice = SPACE.voice.state;
     bool recording  = voice == EKC_Voice_Recording;
@@ -1877,8 +1890,9 @@ void KC_NewShipContents(GUI_Window *window)
             recording ? "Stop" : voice != EKC_Voice_Idle ? "Writing..." : "Talk", NULL))
         KC_NewShipTalk();
     int seconds = (int)(GetTime() - SPACE.voice.started);
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(2)), recording ? TextFormat("Listening %d:%02d", seconds / 60, seconds % 60)
-        : voice != EKC_Voice_Idle ? "Writing what you said" : SPACE.voice.error);
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), recording ? TextFormat("Listening %d:%02d", seconds / 60, seconds % 60)
+        : voice != EKC_Voice_Idle ? "Writing what you said"
+        : SPACE.voice.error[0] != '\0' ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     // As a commander: it watches over the other ships, with this prompt or a report first
     bool commander = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Orange), "Commander", NULL);

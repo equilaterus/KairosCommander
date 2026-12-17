@@ -23,7 +23,7 @@
 #define KC_COLOR_SELECT     (Color){  28,  84, 140, 255 }
 #define KC_COLOR_NUMBER     (Color){ 110, 112, 118, 255 }
 #define KC_COLOR_CARET      (Color){ 226, 222, 200, 255 }
-#define KC_COLOR_TERM_BG    (Color){  22,  22,  24, 255 }
+#define KC_COLOR_TERM_BG    (Color){  37,  37,  40, 255 }   // The file editor's
 #define KC_COLOR_TERM_FG    (Color){ 212, 212, 212, 255 }
 #define KC_COLOR_SCROLL     (Color){  50,  51,  56, 255 }
 #define KC_COLOR_THUMB      (Color){ 100, 102, 110, 255 }
