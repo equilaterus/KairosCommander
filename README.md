@@ -23,8 +23,8 @@ Without an argument it reopens the last project, or shows the launcher.
 
 ## Using it
 
-Kairos Commander looks like a 1993 PC space simulator. Space is the
-background; the desk has three columns: two ship cockpits side by side, and
+Kairos Commander looks like a 1993 PC space simulator, over
+ImKairos's Voronoi wallpaper; the desk has three columns: two ship cockpits side by side, and
 at the right the **Orbit** over the **Project** (the files of the focused
 ship's worktree). Every one is an ImKairos window: drag a title to undock it,
 drop it on a slot's target to dock it, drag the edges to resize the columns

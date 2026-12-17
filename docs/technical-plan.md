@@ -125,9 +125,9 @@ Code and commands keep running while another project, or none, is open; the
 Terminal window lists the open project's. Entering a cockpit opens the ship's
 worktree as the project.
 
-`_ui_space.h` draws the two views into a logical canvas (640x450 or more, the
-window divided by a whole factor), shown with nearest-neighbor scaling; the
-ImKairos windows are drawn over it at the screen's resolution. Ships' positions
+`_ui_space.h` draws each view into its window's logical canvas (the window
+divided by a whole factor), shown with nearest-neighbor scaling; behind the
+ImKairos windows there is only the Voronoi wallpaper. Ships' positions
 (`KC_ShipView`) only follow the sessions' state: distance from done / total tasks,
 a holding loop when a session waits for the user, a slow breathing of the orbit
 when it works without a task list. The art and its pipeline are in
