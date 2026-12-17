@@ -1,11 +1,17 @@
 #!/bin/sh
-# Installs dictation (New ship's Talk) in bin/voice: whisper.cpp, built here as
+# Installs dictation (the Talk buttons) in bin/voice: whisper.cpp, built here as
 # one program, and its multilingual `small` model (190 MB). Once; delete
 # bin/voice to do it again. Needs git, cmake, a C++ compiler and curl.
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
+
+# SteamOS has no compiler: the one of VSCodium's Flatpak, when it is there
+if ! command -v cmake >/dev/null 2>&1 && command -v flatpak >/dev/null 2>&1 \
+    && flatpak info com.vscodium.codium >/dev/null 2>&1; then
+    exec flatpak run --command=sh --cwd="$ROOT_DIR" com.vscodium.codium run/build-voice.sh
+fi
 
 VERSION=v1.9.6
 MODEL=ggml-small-q5_1.bin

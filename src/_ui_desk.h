@@ -714,7 +714,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
         KC_DeskGrowBuffer(state);
         KC_DeskKeepFocus();
         KC_KeyboardBegin();
-        KC_NewShipVoicePoll();
+        KC_SpaceVoicePoll();
         KC_DeskShortcuts();
         APP.limits = KC_DeskLimits();
         KC_SpaceDraw();

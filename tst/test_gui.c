@@ -1099,6 +1099,44 @@ static void TestNewShipEnter(void)
 
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 
+// Talk in a cockpit, its field or Claude Code's prompt: written, not sent
+static void TestTalkCockpit(void)
+{
+    KC_Session *session = &APP.sessions[0];
+    KC_Cockpit *cockpit = &SPACE.cockpits[0];
+    KC_SpaceOpenCockpit(0); KC_SpaceSetScreen(0, 1); Frames(3);
+    KC_SessionOutboxClear(session);
+    cockpit->input[0] = '\0';
+    Click(cockpit->talk_rect); Frames(2);
+    TEST_Expect("a cockpit's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("one at a time", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
+    FramesFor(0.15);
+    Click(cockpit->talk_rect);
+    TEST_Expect("it writes", WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("in the conversation's field", cockpit->input, "Arregla el menú.");
+    TEST_Expect("not sent", session->outbox_state == EKC_Outbox_Empty);
+    cockpit->input[0] = '\0';
+
+    session->state = EKC_Ship_Waiting;
+    KC_SpaceSetScreen(0, 2); Frames(3);
+    TEST_Expect("Claude Code's screen has Enter beside Talk", cockpit->embedded && cockpit->enter_rect.width > 0);
+    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect);
+    TEST_Expect("what was said is in Claude Code's prompt", WaitFor(VoiceIdle, 3) && ClaudeShows("Arregla el menú.", 3));
+    TEST_Expect("the field stays empty", cockpit->input[0] == '\0');
+    session->state = EKC_Ship_Permission;
+    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect);
+    TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
+    cockpit->input[0] = '\0';
+    session->state = EKC_Ship_Waiting;
+    Click(cockpit->talk_rect); Frames(2);
+    KC_SpaceCloseCockpit(0); Frames(2);
+    TEST_Expect("the cockpit away: nobody listens", VoiceIdle());
+}
+
 // New ship's Talk: a click listens, another writes it in the prompt
 static void TestTalk(void)
 {
@@ -1130,10 +1168,11 @@ static void TestTalk(void)
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
     TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
     TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
-    KC_NewShipTalk(); Frame();
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); Frame();
     GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
     TEST_Expect("the window away: nobody listens", VoiceIdle());
     SPACE.new_prompt[0] = '\0';
+    TestTalkCockpit();
     unsetenv("KC_VOICE");
 }
 

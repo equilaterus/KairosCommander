@@ -95,7 +95,7 @@ typedef enum {
 // A ship's cockpit window: its scene (the art, 640x480) and its controls
 typedef struct {
     RenderTexture2D scene;
-    char            input[1024];        // The instruction field
+    char            input[2048];        // The instruction field
     float           scroll;             // Conversation lines scrolled back
     Rectangle       buttons[EKC_Button_Count];         // Where its buttons were drawn
     Rectangle       input_rect;         // Where its instruction field was drawn
@@ -113,6 +113,8 @@ typedef struct {
     bool            tasks_moved;
     Rectangle       tasks_rect;         // Where its tasks were drawn
     Rectangle       screen_button;      // Where the button that changes it was drawn
+    Rectangle       talk_rect;          // Where its Talk was drawn
+    Rectangle       enter_rect;         // And its Enter, with Claude Code's screen
 } KC_Cockpit;
 
 // Where a ship is drawn, and the Earth its cockpit sees
@@ -178,11 +180,17 @@ typedef struct {
     char            new_name[48];
     char            new_prompt[2048];
     bool            new_opened;     // Just now: the Enter that chose its project is not for it
-    KC_Voice        voice;          // Dictation into its prompt
+    // Dictation, one at a time: into New ship's prompt or a cockpit
+    KC_Voice        voice;
+    int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP
+    bool            voice_screen;   // For Claude Code's own prompt, through voice_text
+    char            voice_text[2048];
     Rectangle       talk_rect;      // Where its Talk button was drawn
 } KC_Space;
 
 static KC_Space SPACE;
+
+#define KC_TALK_NEW_SHIP    (-1)
 
 // > INDEX
 void    KC_DeskOpenWindow(EKC_Win win);         // _ui_desk.h
@@ -207,8 +215,10 @@ void    KC_SpaceButton(int session, EKC_Button button);     // What a cockpit bu
 Rectangle KC_SpaceShipRect(int session);        // Where a ship is, on the screen
 Rectangle KC_SpaceButtonRect(int session, EKC_Button button);
 void    KC_NewShipContents(GUI_Window *window);
-void    KC_NewShipTalk(void);                   // Dictate its prompt; again, enough
-void    KC_NewShipVoicePoll(void);
+// Dictate into a ship's cockpit (its field, or Claude Code's prompt when its
+// screen shows) or KC_TALK_NEW_SHIP's prompt; again, enough. Never sends it.
+void    KC_SpaceTalk(int session);
+void    KC_SpaceVoicePoll(void);
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
 void    KC_CockpitContents(GUI_Window *window);
@@ -1328,6 +1338,114 @@ static void KC_CockpitTerminal(int index)
     KC_ImagesRow(index);
 }
 
+// > TALK
+// The music waits while the microphone is open
+static void KC_TalkListening(bool listening)
+{
+    if (!SPACE.audio || !SPACE.playing || !IsMusicValid(SPACE.music)) return;
+    if (listening)  PauseMusicStream(SPACE.music);
+    else            ResumeMusicStream(SPACE.music);
+}
+
+// What its Talk does now: the dictation may be another's
+static EKC_Voice KC_TalkState(int index)
+{
+    return SPACE.voice_ship == index ? SPACE.voice.state : EKC_Voice_Idle;
+}
+
+void KC_SpaceTalk(int index)
+{
+    if (SPACE.voice.state != EKC_Voice_Idle && SPACE.voice_ship != index) {
+        KC_AppStatus(true, "Talk is in use in %s", SPACE.voice_ship == KC_TALK_NEW_SHIP ? "New ship" : APP.sessions[SPACE.voice_ship].name);
+    } else if (SPACE.voice.state == EKC_Voice_Recording) {
+        KC_VoiceStop(&SPACE.voice);
+        KC_TalkListening(false);
+    } else if (SPACE.voice.state == EKC_Voice_Idle) {
+        bool ship           = index != KC_TALK_NEW_SHIP;
+        SPACE.voice_ship    = index;
+        SPACE.voice_screen  = ship && SPACE.cockpits[index].embedded;
+        SPACE.voice_text[0] = '\0';
+        char *target        = SPACE.voice_screen ? SPACE.voice_text : ship ? SPACE.cockpits[index].input : SPACE.new_prompt;
+        size_t size         = SPACE.voice_screen ? sizeof(SPACE.voice_text) : ship ? sizeof(SPACE.cockpits[index].input) : sizeof(SPACE.new_prompt);
+        if (KC_VoiceStart(&SPACE.voice, target, size, GetTime())) KC_TalkListening(true);
+        else KC_AppStatus(true, "%s", SPACE.voice.error);
+    }
+}
+
+// What was said, into Claude Code's prompt as a paste, without Enter. Not
+// into a question of its: then, or when it ended, it waits in the field.
+static void KC_TalkToScreen(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    if (session->term >= 0 && APP.terms[session->term].running && session->state != EKC_Ship_Permission) {
+        KC_TermPaste(&APP.terms[session->term], TextFormat("%s ", SPACE.voice_text));
+        APP.term_view[session->term] = 0;
+        if (GUI_CTX.temp->control_focus_ptr == NULL) cockpit->screen_focus = true;
+        return;
+    }
+    size_t used = strlen(cockpit->input);
+    snprintf(cockpit->input + used, sizeof(cockpit->input) - used, "%s%s", used > 0 ? " " : "", SPACE.voice_text);
+    KC_AppStatus(false, "%s: what you said is in Screen: Chat, not sent", session->name);
+}
+
+// What was said goes into its field, the caret after it. Nobody listens
+// behind a closed window.
+void KC_SpaceVoicePoll(void)
+{
+    if (SPACE.voice.state == EKC_Voice_Idle) return;
+    int index           = SPACE.voice_ship;
+    GUI_Window *window  = GUI_GetWindow(index == KC_TALK_NEW_SHIP ? KC_NEW_SHIP_ID : KC_SHIP_WIN_ID(index));
+    bool recording      = SPACE.voice.state == EKC_Voice_Recording;
+    if (window == NULL || window->minimized) {
+        KC_VoiceCancel(&SPACE.voice);
+    } else if (KC_VoicePoll(&SPACE.voice, GetTime())) {
+        if (SPACE.voice.error[0] != '\0') KC_AppStatus(true, "%s", SPACE.voice.error);
+        else if (SPACE.voice_screen) KC_TalkToScreen(index);
+        else {
+            char *field = SPACE.voice.target;
+            if (GUI_CTX.temp->control_focus_ptr == NULL) GUI_SetFocus(field);
+            if (GUI_IsFocused(field)) {
+                GUI_FocusStatus *focus = &GUI_CTX.temp->focus_status;
+                focus->blink_cursor = focus->select_anchor = (int)strlen(field);
+            }
+        }
+    }
+    if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_TalkListening(false);
+}
+
+static void KC_TalkButton(int index, Rectangle shape)
+{
+    EKC_Voice voice = KC_TalkState(index);
+    bool recording  = voice == EKC_Voice_Recording;
+    int seconds     = (int)(GetTime() - SPACE.voice.started);
+    if (GUI_Button(GUI_MakeBoxColor(shape, recording ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Orange),
+            recording ? TextFormat("Stop %d:%02d", seconds / 60, seconds % 60) : voice != EKC_Voice_Idle ? "Writing..." : "Talk", NULL))
+        KC_SpaceTalk(index);
+}
+
+// A cockpit's: with Claude Code's screen, Enter beside it sends what was
+// said, so that no keyboard is needed
+static void KC_CockpitTalk(int index, Rectangle shape)
+{
+    KC_Session *session = &APP.sessions[index];
+    KC_Cockpit *cockpit = &SPACE.cockpits[index];
+    cockpit->talk_rect  = shape;
+    cockpit->enter_rect = (Rectangle){ 0 };
+    if (cockpit->embedded && session->term >= 0) {
+        float half          = floorf(shape.width / 2);
+        cockpit->talk_rect  = (Rectangle){ shape.x, shape.y, half - 1, shape.height };
+        cockpit->enter_rect = (Rectangle){ shape.x + half + 1, shape.y, shape.width - half - 1, shape.height };
+        if (GUI_Button(GUI_MakeBox(cockpit->enter_rect), "Enter", NULL)) {
+            if (KC_TalkState(index) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
+            else KC_TermKey(&APP.terms[session->term], VTERM_KEY_ENTER, VTERM_MOD_NONE);
+            cockpit->screen_focus = true;
+        }
+    }
+    KC_TalkButton(index, cockpit->talk_rect);
+}
+// < TALK
+
 static void KC_ScreenButton(int index, Rectangle shape)
 {
     bool embedded = SPACE.cockpits[index].embedded;
@@ -1557,7 +1675,9 @@ static void KC_MainScreen(int index, Rectangle screen)
     } else if (typed_enter || send) {
         // Enter has just put a new line in the field: it is not part of it
         if (typed_enter) snprintf(cockpit->input, sizeof(cockpit->input), "%s", before);
-        if (cockpit->input[0] != '\0') {
+        // Not without what is being said
+        if (KC_TalkState(index) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
+        else if (cockpit->input[0] != '\0') {
             KC_AppEnterSession(index);
             // Kept in the field if it cannot go yet
             if (KC_AppSendToClaude(cockpit->input)) {
@@ -1748,7 +1868,8 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
     // The window's title has its name, the monitor its state: the branch, the view
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 6)), session->branch[0] ? session->branch : session->dir);
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 4)), session->branch[0] ? session->branch : session->dir);
+    if (!narrow) KC_CockpitTalk(index, GUI_GridNextXn(2));
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
     EKC_Button buttons[KC_SOCKETS];
@@ -1768,6 +1889,10 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
         if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]),
                 b == EKC_Button_Hangar && session->hangar ? "Launch" : labels[b], NULL))
             KC_SpaceButton(index, b);
+    }
+    if (narrow) {
+        GUI_GridForCols(1, KC_ROW_H);
+        KC_CockpitTalk(index, GUI_GridNextX());
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -1852,6 +1977,9 @@ void KC_CockpitContents(GUI_Window *window)
         if (GUI_Button(GUI_MakeBox(mode), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
         mode.x += mode.width + 4;
         KC_ScreenButton(index, mode);
+        mode.x += mode.width + 4;
+        mode.width = 200;
+        KC_CockpitTalk(index, mode);
     }
     // Escape, while nothing in it has the keyboard, puts it away
     if (GUI_GetWindowZ(window->id) == 0 && GUI_CTX.temp->control_focus_ptr == NULL && IsKeyPressed(KEY_ESCAPE))
@@ -1967,42 +2095,6 @@ void KC_SpaceOpenNewShip(const char *repo)
 }
 
 // Dictation: the music waits while the microphone listens
-static void KC_NewShipListening(bool listening)
-{
-    if (!SPACE.audio || !SPACE.playing || !IsMusicValid(SPACE.music)) return;
-    if (listening)  PauseMusicStream(SPACE.music);
-    else            ResumeMusicStream(SPACE.music);
-}
-
-void KC_NewShipTalk(void)
-{
-    if (SPACE.voice.state == EKC_Voice_Recording) {
-        KC_VoiceStop(&SPACE.voice);
-        KC_NewShipListening(false);
-    } else if (SPACE.voice.state == EKC_Voice_Idle) {
-        if (KC_VoiceStart(&SPACE.voice, SPACE.new_prompt, sizeof(SPACE.new_prompt), GetTime())) KC_NewShipListening(true);
-        else KC_AppStatus(true, "%s", SPACE.voice.error);
-    }
-}
-
-// What was said goes into the prompt, the caret after it. Nobody listens
-// behind a closed window.
-void KC_NewShipVoicePoll(void)
-{
-    GUI_Window *window = GUI_GetWindow(KC_NEW_SHIP_ID);
-    bool recording = SPACE.voice.state == EKC_Voice_Recording;
-    if (SPACE.voice.state != EKC_Voice_Idle && (window == NULL || window->minimized)) {
-        KC_VoiceCancel(&SPACE.voice);
-    } else if (KC_VoicePoll(&SPACE.voice, GetTime())) {
-        if (SPACE.voice.error[0] != '\0') KC_AppStatus(true, "%s", SPACE.voice.error);
-        else if (GUI_IsFocused(SPACE.new_prompt)) {
-            GUI_FocusStatus *focus = &GUI_CTX.temp->focus_status;
-            focus->blink_cursor = focus->select_anchor = (int)strlen(SPACE.new_prompt);
-        }
-    }
-    if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_NewShipListening(false);
-}
-
 void KC_NewShipContents(GUI_Window *window)
 {
     KC_WindowSurface(window);
@@ -2047,16 +2139,12 @@ void KC_NewShipContents(GUI_Window *window)
     if (SPACE.new_opened) enter = SPACE.new_opened = false;
     GUI_GridForCols(7, KC_ROW_H);
     // Talk: the prompt said aloud, written at its end
-    EKC_Voice voice = SPACE.voice.state;
-    bool recording  = voice == EKC_Voice_Recording;
+    EKC_Voice voice = KC_TalkState(KC_TALK_NEW_SHIP);
     SPACE.talk_rect = GUI_GridNextX();
-    if (GUI_Button(GUI_MakeBoxColor(SPACE.talk_rect, recording ? EGUI_ThemeColor_Red : EGUI_ThemeColor_Orange),
-            recording ? "Stop" : voice != EKC_Voice_Idle ? "Writing..." : "Talk", NULL))
-        KC_NewShipTalk();
-    int seconds = (int)(GetTime() - SPACE.voice.started);
-    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), recording ? TextFormat("Listening %d:%02d", seconds / 60, seconds % 60)
-        : voice != EKC_Voice_Idle ? "Writing what you said"
-        : SPACE.voice.error[0] != '\0' ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
+    KC_TalkButton(KC_TALK_NEW_SHIP, SPACE.talk_rect);
+    bool failed     = SPACE.voice_ship == KC_TALK_NEW_SHIP && SPACE.voice.error[0] != '\0';
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(3)), voice == EKC_Voice_Recording ? "Listening" : voice != EKC_Voice_Idle ? "Writing what you said"
+        : failed ? SPACE.voice.error : "Enter: launch   Shift+Enter: new line");
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Cancel", NULL)) GUI_MinimizeWindow(KC_NEW_SHIP_ID);
     // As a commander: it watches over the other ships, with this prompt or a report first
     bool commander = GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Orange), "Commander", NULL);

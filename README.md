@@ -157,7 +157,10 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   top when the field is at the bottom (**Move** changes it, **Hide** puts it away
   until the next click), has ñ, accents, Ctrl and symbols, and goes away when a
   real keyboard types. `[steam_deck] mode, keyboard_opacity` in `settings.ini`.
-- **Talk** (New ship): dictates the prompt; a second click (**Stop**) writes it.
+- **Talk** (New ship and every cockpit): dictates instead of typing; a second
+  click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
+  with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you
+  do: **Launch**, **Send**, or the **Enter** button beside Talk.
   whisper.cpp does it on this computer, in the language spoken; install it once
   with `sh run/build-voice.sh` (190 MB). Recording needs PipeWire's `pw-record`.
 - A ship launched without a name takes one from its prompt.
