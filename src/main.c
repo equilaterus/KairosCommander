@@ -180,6 +180,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < APP.session_count; i++) KC_SessionFree(&APP.sessions[i]);
     KC_MusicStop();
     KC_VoiceCancel(&SPACE.voice);
+    KC_ProcFree(&APP.rebuild);
     KC_KeyboardUnload();
     KC_SpaceUnload();
     KC_HistorySave(&APP.history);

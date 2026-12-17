@@ -155,6 +155,7 @@ typedef struct {
     bool            quit;
     bool            restart;        // After quitting, the executable again (File > Restart)
     char            executable[KC_PATH_MAX];
+    KC_Proc         rebuild;        // Its build before a restart
 } KC_App;
 
 static KC_App APP;
@@ -192,7 +193,9 @@ KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
 void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
-void    KC_AppRestart(void);        // Quits, and starts the executable on the disk
+// Builds the IDE when it runs from its checkout, then quits and starts the
+// executable on the disk; a build that fails leaves the IDE as it was
+void    KC_AppRestart(void);
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 bool    KC_AppTerminalFocused(void);    // Any terminal's screen has the keyboard
@@ -247,14 +250,72 @@ void KC_AppInit(void)
     KC_WorkspaceDefault(&APP.workspace);
 }
 
-// Not while a build has it removed or it did not compile: the IDE goes on
-void KC_AppRestart(void)
+// Not without an executable: the IDE goes on
+static void KC_AppRestartNow(void)
 {
     if (access(APP.executable, X_OK) != 0) {
         KC_AppStatus(true, "Cannot restart: no executable in %s", APP.executable);
         return;
     }
     APP.restart = APP.quit = true;
+}
+
+// The checkout the executable was built in; false for a copy somewhere else
+static bool KC_AppCheckout(char *out, size_t size)
+{
+    static const char built[] = "/bin/dbg-linux/kairos-commander";
+    size_t length = strlen(APP.executable), tail = sizeof(built) - 1;
+    if (length <= tail || length - tail >= size || strcmp(APP.executable + length - tail, built) != 0) return false;
+    snprintf(out, size, "%.*s", (int)(length - tail), APP.executable);
+    char script[KC_PATH_MAX + 32];
+    snprintf(script, sizeof(script), "%s/run/build-linux.sh", out);
+    return access(script, R_OK) == 0;
+}
+
+void KC_AppRestart(void)
+{
+    char root[KC_PATH_MAX];
+    if (APP.rebuild.running) return;
+    if (!KC_AppCheckout(root, sizeof(root))) {
+        KC_AppRestartNow();
+        return;
+    }
+    KC_AppSaveAll();
+    KC_ProcFree(&APP.rebuild);
+    char *argv[] = { "/bin/sh", "run/build-linux.sh", NULL };
+    if (!KC_ProcStart(&APP.rebuild, root, argv)) {
+        KC_AppStatus(true, "Cannot restart: the build does not start");
+        return;
+    }
+    KC_AppStatus(false, "Building Kairos Commander, then it restarts...");
+}
+
+static void KC_AppPollRestart(void)
+{
+    if (!APP.rebuild.running) return;
+    if (!KC_ProcPoll(&APP.rebuild)) {
+        // Said for as long as it takes
+        KC_AppStatus(false, "Building Kairos Commander, then it restarts...");
+        return;
+    }
+    if (APP.rebuild.exit_status == 0) {
+        KC_AppRestartNow();
+        return;
+    }
+    // Its whole output in a file, its first error in the status
+    char root[KC_PATH_MAX], path[KC_PATH_MAX + 32];
+    if (!KC_AppCheckout(root, sizeof(root))) return;
+    snprintf(path, sizeof(path), "%s/bin/restart-build.log", root);
+    FILE *log = fopen(path, "w");
+    if (log != NULL) {
+        fputs(APP.rebuild.out, log);
+        fclose(log);
+    }
+    const char *line = APP.rebuild.out, *error = strstr(line, "error");
+    for (const char *p = line; error != NULL && p < error; p++)
+        if (*p == '\n') line = p + 1;
+    KC_AppStatus(true, "Not restarted, the build failed (bin/restart-build.log): %.*s", (int)strcspn(line, "\n"), line);
+    APP.status_time += 20;      // Longer than other messages
 }
 
 // > UNSAVED TEXT
@@ -914,6 +975,7 @@ void KC_AppPoll(double now)
     }
     KC_AppPollCommands(now);
     KC_AppPollSessions(now);
+    KC_AppPollRestart();
     if (!APP.project_open) return;
     if (now >= APP.next_disk_poll) {
         APP.next_disk_poll = now + KC_DISK_POLL_S;

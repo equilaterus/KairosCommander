@@ -659,6 +659,25 @@ static void TestShips(void)
     KC_AppRestart();
     TEST_Expect("restart: it quits to start again", APP.quit && APP.restart);
     APP.quit = APP.restart = false;
+    // From a checkout: its build first, and only a good one restarts
+    char make[2000];
+    snprintf(make, sizeof(make), "cd '%s' && mkdir -p co/run co/bin/dbg-linux && printf 'echo one; echo \"a.c:1: error: bad\"; exit 1\\n' > co/run/build-linux.sh"
+        " && : > co/bin/dbg-linux/kairos-commander && chmod +x co/bin/dbg-linux/kairos-commander", base);
+    TEST_Expect("a checkout with a build that fails", system(make) == 0);
+    snprintf(APP.executable, sizeof(APP.executable), "%s/co/bin/dbg-linux/kairos-commander", base);
+    KC_AppRestart();
+    TEST_Expect("restart: it builds first", APP.rebuild.running && !APP.quit);
+    for (double until = RealTime() + 5; APP.rebuild.running && RealTime() < until;) Frame();
+    TEST_Expect("restart: a failed build leaves the IDE, with its error", !APP.rebuild.running && !APP.quit && !APP.restart
+        && APP.status_error && strstr(APP.status, ": a.c:1: error: bad") != NULL);
+    snprintf(make, sizeof(make), "echo 'exit 0' > '%s/co/run/build-linux.sh'", base);
+    TEST_Expect("a build that works", system(make) == 0);
+    KC_AppRestart();
+    for (double until = RealTime() + 5; APP.rebuild.running && RealTime() < until;) Frame();
+    TEST_Expect("restart: built, it quits to start again", APP.quit && APP.restart);
+    APP.quit = APP.restart = false;
+    KC_ProcFree(&APP.rebuild);
+    snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 

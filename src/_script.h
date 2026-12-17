@@ -15,7 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
-//   restart                  File > Restart; the commands after it run in the new one
+//   restart                  File > Restart (it builds first); the commands after it run in the new one
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
@@ -167,6 +167,7 @@ const char *KC_ScriptRest(void)
 void KC_ScriptStep(double now)
 {
     static double resume_at;
+    if (APP.quit || APP.rebuild.running) return;    // The rest is for after the restart
     if (KC_SCRIPT_AT == NULL) KC_SCRIPT_AT = getenv("KC_SCRIPT");
     if (KC_SCRIPT_AT == NULL || *KC_SCRIPT_AT == '\0' || now < resume_at) return;
     const char *end = strchr(KC_SCRIPT_AT, ';');
