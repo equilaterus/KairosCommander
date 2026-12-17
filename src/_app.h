@@ -21,7 +21,7 @@
 #include "_sync.h"
 
 #define KC_MAX_DOCS         KC_MAX_OPEN_FILES
-#define KC_MAX_TERMS        32      // Of every project: a session's go on in the background
+#define KC_MAX_TERMS        48      // Of every project: a session's go on in the background
 #define KC_WIN_ID(win)      ((win) + 1)         // ImKairos window id of an EKC_Win
 #define KC_LAUNCHER_ID      10
 #define KC_ABOUT_ID         11
@@ -972,7 +972,7 @@ static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt,
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
     if (APP.session_count == KC_MAX_SESSIONS) {
-        KC_AppStatus(true, "%d ships already: dismiss one first", KC_MAX_SESSIONS);
+        KC_AppStatus(true, "%d ships already, with those in the hangar: no room for another", KC_MAX_SESSIONS);
         return false;
     }
     if (repo[0] != '/' && repo[0] != '~') snprintf(expanded, sizeof(expanded), "%s/%s", APP.launch_dir, repo);
@@ -1001,7 +1001,7 @@ static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt,
         KC_AppStatus(true, "Cannot make a session in %s", directory);
         return false;
     }
-    session->commander = commander;
+    session->commander = commander || KC_SessionCalledCommander(session);
     APP.session_count++;
     KC_HistoryAdd(&APP.history, directory);
     KC_HistorySave(&APP.history);

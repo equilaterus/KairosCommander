@@ -33,7 +33,7 @@
 #include <sys/wait.h>
 #include "_project.h"
 
-#define KC_MAX_SESSIONS     12
+#define KC_MAX_SESSIONS     24          // Those in the hangar too
 #define KC_MAX_TASKS        32
 #define KC_MAX_MESSAGES     8
 #define KC_MAX_CHANGED      12
@@ -223,6 +223,9 @@ bool    KC_SessionWriteFleet(KC_Session *commander, const KC_Session *list, int 
 bool    KC_SessionNextOrder(const KC_Session *commander, char *out, size_t size);
 void    KC_SessionOrderDone(KC_Session *commander, const char *format, ...);
 int     KC_SessionFind(const KC_Session *list, int count, const char *target);
+// The user called it commander: its name, or the first line of its prompt, is
+// just that. It is the commander then, also one from before there were any
+bool    KC_SessionCalledCommander(const KC_Session *session);
 
 bool    KC_SessionsLoad(KC_Session *list, int *count);
 bool    KC_SessionsSave(const KC_Session *list, int count);
@@ -1325,6 +1328,17 @@ int KC_SessionFind(const KC_Session *list, int count, const char *target)
     }
     return found;
 }
+
+bool KC_SessionCalledCommander(const KC_Session *session)
+{
+    static const char *words[] = { "commander", "comandante", "commandante" };
+    const char *line = session->prompt + strspn(session->prompt, " \n");
+    size_t length = strcspn(line, "\n");
+    while (length > 0 && strchr(" .,:!", line[length - 1]) != NULL) length--;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        if (strcasecmp(session->name, words[i]) == 0 || (length == strlen(words[i]) && strncasecmp(line, words[i], length) == 0)) return true;
+    return false;
+}
 // < COMMANDER
 
 // > STORAGE
@@ -1439,6 +1453,7 @@ bool KC_SessionsLoad(KC_Session *list, int *count)
     *count = 0;
     for (int i = 0; i < reading.count; i++) {
         if (list[i].id[0] == '\0' || list[i].dir[0] == '\0') continue;
+        list[i].commander |= KC_SessionCalledCommander(&list[i]);
         if (*count != i) list[*count] = list[i];
         (*count)++;
     }

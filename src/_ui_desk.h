@@ -62,6 +62,10 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
     light->bg_color_3       = (Color){ 66, 86, 86, 255 };
     *dark                   = theme->colors[EGUI_ThemeColor_Abstractica];
     light->tx_color_0       = dark->tx_color_0 = WHITE;
+    GUI_ThemeColors *gold   = &theme->colors[KC_LOOK_TITLE_GOLD];
+    *gold                   = *light;
+    gold->bg_color_2        = (Color){ 138, 96, 22, 255 };
+    gold->bg_color_3        = (Color){ 120, 80, 10, 255 };
 }
 
 // ShareTech for the chrome, Gray windows and bars, the editor and the

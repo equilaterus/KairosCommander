@@ -1009,7 +1009,7 @@ void KC_SpaceOpenCockpit(int index)
     if (GUI_GetWindow(id) == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(id, KC_CockpitContents);
         opt.title           = APP.sessions[index].name;
-        opt.colors          = KC_LOOK_TITLE_LIGHT;
+        opt.colors          = APP.sessions[index].commander ? KC_LOOK_TITLE_GOLD : KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = false;
         opt.shape           = (Rectangle){ 40, 40, 800, 640 };
         GUI_OpenWindowOpt(opt);
@@ -2073,7 +2073,7 @@ void KC_OrbitContents(GUI_Window *window)
     GUI_GridForCols(4, KC_ROW_H);
     SPACE.commander_rect = GUI_GridNextXn(2);
     if (GUI_Button(GUI_MakeBoxColor(SPACE.commander_rect, EGUI_ThemeColor_Orange),
-            commander < 0 ? "Commander" : TextFormat("Talk to %s", APP.sessions[commander].name), NULL)) {
+            commander < 0 ? "Commander" : "Talk to commander", NULL)) {
         SPACE.talk_request  = true;
         SPACE.talk_text     = NULL;
     }

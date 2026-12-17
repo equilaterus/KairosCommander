@@ -960,7 +960,7 @@ static void TestContrast(void)
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
-        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK,
+        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD,
     };
     static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
@@ -974,9 +974,9 @@ static void TestContrast(void)
         }
     }
     // Title bars: white on dark; what is inside keeps the window's own colors
-    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK };
-    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR };
-    for (int i = 0; i < 2; i++) {
+    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD };
+    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_WINDOWS };
+    for (int i = 0; i < 3; i++) {
         GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
         float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
         TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 4.5f);
@@ -1025,6 +1025,8 @@ static void TestCommander(void)
     TEST_ExpectString("on the selected ship's project", commander->repo, APP.sessions[0].repo);
     TEST_Expect("its Claude Code starts in its cockpit", WaitFor(CommanderUp, 10) && KC_SpaceCockpitShown(count));
     Frames(2);
+    TEST_Expect("its title bar is its own color", GUI_GetWindow(KC_SHIP_WIN_ID(count))->colors == KC_LOOK_TITLE_GOLD
+        && GUI_GetWindow(KC_SHIP_WIN_ID(0))->colors == KC_LOOK_TITLE_LIGHT);
     TEST_Expect("with the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)));
     TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
         && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);

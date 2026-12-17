@@ -35,6 +35,7 @@
 // Their contents go back to the surface's own theme with KC_WindowSurface
 #define KC_LOOK_TITLE_LIGHT EGUI_ThemeColor_Purple
 #define KC_LOOK_TITLE_DARK  EGUI_ThemeColor_Sky
+#define KC_LOOK_TITLE_GOLD  EGUI_ThemeColor_KairosOrange    // A commander's cockpit
 
 // > INDEX
 bool    KC_MonoLoad(KC_Mono *mono, int scale);
@@ -66,7 +67,7 @@ EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color)
 
 void KC_WindowSurface(const GUI_Window *window)
 {
-    if (window->colors == KC_LOOK_TITLE_LIGHT)  GUI_SetThemeColors(EGUI_ThemeColor_Gray);
+    if (window->colors == KC_LOOK_TITLE_LIGHT || window->colors == KC_LOOK_TITLE_GOLD) GUI_SetThemeColors(EGUI_ThemeColor_Gray);
     if (window->colors == KC_LOOK_TITLE_DARK)   GUI_SetThemeColors(EGUI_ThemeColor_Abstractica);
 }
 

@@ -366,6 +366,14 @@ static void TestCommander(void)
     static KC_Session loaded[KC_MAX_SESSIONS];
     int count = 0;
     CHECK(KC_SessionsSave(ships, 2) && KC_SessionsLoad(loaded, &count) && count == 2 && loaded[0].commander && !loaded[1].commander);
+    // One from before there were commanders, called so by the user, is one
+    snprintf(ships[1].name, sizeof(ships[1].name), "Commandante eres comandante");
+    snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commandante\n\neres el comandante");
+    for (int i = 0; i < count; i++) KC_SessionFree(&loaded[i]);
+    CHECK(KC_SessionsSave(ships, 2) && KC_SessionsLoad(loaded, &count) && count == 2 && loaded[1].commander);
+    snprintf(ships[1].name, sizeof(ships[1].name), "Commander button");
+    snprintf(ships[1].prompt, sizeof(ships[1].prompt), "Commander button does not open");
+    CHECK(!KC_SessionCalledCommander(&ships[1]));
     for (int i = 0; i < 2; i++) { KC_SessionFree(&ships[i]); KC_SessionFree(&loaded[i]); }
 }
 
