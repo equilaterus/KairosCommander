@@ -31,7 +31,7 @@
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
 //   git [N]                  the Project window's Git tab; N: its N-th commit in the Diff window, 0 what is not committed
 //   hangar N | launch N      ship N to the hangar, or back in orbit
-//   view active|hangar [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
+//   view active|hangar|stats [y]   the orbit window's tab; y: the hangar's list scrolled, in pixels
 //   front                    the orbit window in front
 //   talk [ship]              New ship's Talk, or its Stop; ship: the selected cockpit's
 //   input text               the selected cockpit's field (\n: a new line)
@@ -154,7 +154,7 @@ static void KC_ScriptRun(char *command)
     }
     else if (strcmp(command, "front") == 0)     { GUI_SetFocus(NULL); GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(KC_ORBIT_ID); }
     else if (strcmp(command, "talk") == 0)      KC_SpaceTalk(strcmp(argument, "ship") == 0 && APP.session >= 0 ? APP.session : KC_TALK_NEW_SHIP);
-    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
+    else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "recent") == 0 ? &KC_MenuRecentOwner
@@ -199,7 +199,7 @@ static void KC_ScriptRun(char *command)
             if (strcasecmp(argument, KC_BUTTON_LABELS[i]) == 0) KC_SpaceButton(APP.session, i);
     }
     else if (strcmp(command, "integrate") == 0) KC_AppSetIntegrate(APP.session, strcmp(argument, "off") != 0);
-    else if (strcmp(command, "say") == 0)       KC_AppSendToClaude(argument);
+    else if (strcmp(command, "say") == 0)       KC_SpaceSend(argument);
     else if (strcmp(command, "event") == 0 && KC_AppSession() != NULL) KC_SessionApplyEvent(KC_AppSession(), argument);
     else if (strcmp(command, "status") == 0 && KC_AppSession() != NULL) KC_SessionApplyStatus(KC_AppSession(), argument);
     else if (strcmp(command, "move") == 0) {

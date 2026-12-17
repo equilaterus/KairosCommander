@@ -233,6 +233,11 @@ void    KC_AppEnterSession(int index);
 void    KC_AppSetIntegrate(int index, bool integrate);
 KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
+// An instruction for a commander whose context has grown (settings' renew_at)
+// starts another with it, the last ship then, and the old one goes to the
+// hangar. Only an instruction does: nothing spends tokens by itself. False when
+// it is not time, or it cannot be: it goes to the one there is
+bool    KC_AppRelieveCommander(int index, const char *text);
 void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
 // Syncs and builds the IDE's main checkout when it runs from one (also from a
@@ -1065,6 +1070,17 @@ int KC_AppInOrbit(void)
     return count;
 }
 
+// `base`, numbered if another ship has it
+static void KC_AppFreeName(const char *base, char *out, size_t size)
+{
+    snprintf(out, size, "%s", base);
+    for (int number = 2, i = 0; i < APP.session_count; i++) {
+        if (strcmp(APP.sessions[i].name, out) != 0) continue;
+        snprintf(out, size, "%.*s %d", (int)size - 8, base, number++);
+        i = -1;
+    }
+}
+
 static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt, bool commander)
 {
     char directory[KC_PATH_MAX], expanded[KC_PATH_MAX];
@@ -1086,12 +1102,7 @@ static bool KC_AppLaunch(const char *repo, const char *name, const char *prompt,
         char base[sizeof(automatic) - 8];
         if (commander) snprintf(base, sizeof(base), "Commander");
         else KC_SessionAutoName(prompt, directory, base, sizeof(base));
-        snprintf(automatic, sizeof(automatic), "%s", base);
-        for (int number = 2, i = 0; i < APP.session_count; i++) {
-            if (strcmp(APP.sessions[i].name, automatic) != 0) continue;
-            snprintf(automatic, sizeof(automatic), "%s %d", base, number++);
-            i = -1;
-        }
+        KC_AppFreeName(base, automatic, sizeof(automatic));
         name = automatic;
     }
     KC_Session *session = &APP.sessions[APP.session_count];
@@ -1116,6 +1127,29 @@ bool KC_AppNewSession(const char *repo, const char *name, const char *prompt)
 bool KC_AppNewCommander(const char *repo, const char *name, const char *prompt)
 {
     return KC_AppLaunch(repo, name, prompt[0] != '\0' ? prompt : KC_COMMANDER_PROMPT, true);
+}
+
+bool KC_AppRelieveCommander(int index, const char *text)
+{
+    // The newest of its project: one that was relieved and is spoken to again goes on.
+    // A command of Claude Code's (/compact) is for the one there is
+    if (index < 0 || index != KC_AppCommander() || text[0] == '\0' || text[0] == '/'
+        || APP.session_count == KC_MAX_SESSIONS || strlen(text) >= sizeof(APP.sessions[0].prompt)
+        || !KC_SessionWorn(&APP.sessions[index], APP.settings.renew_at * 1000L)) return false;
+    KC_Session *old = &APP.sessions[index], *session = &APP.sessions[APP.session_count];
+    // The same name, with the next number
+    char base[sizeof(old->name)], name[sizeof(old->name)];
+    snprintf(base, sizeof(base), "%s", old->name);
+    size_t length = strlen(base), digits = length;
+    while (digits > 0 && base[digits - 1] >= '0' && base[digits - 1] <= '9') digits--;
+    if (digits < length && digits > 1 && base[digits - 1] == ' ') base[digits - 1] = '\0';
+    KC_AppFreeName(base, name, sizeof(name));
+    if (!KC_SessionRelieve(session, old, name, text)) return false;
+    APP.session_count++;
+    KC_SpaceSetHangar(index, true);
+    KC_AppSaveSessions();
+    KC_AppStatus(false, "%s relieves %s, which had %ldK of context", name, old->name, old->ctx_tokens / 1000);
+    return true;
 }
 
 // Only its name: its branch, its worktree and its Claude Code session stay.

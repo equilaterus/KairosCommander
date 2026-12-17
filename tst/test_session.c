@@ -345,6 +345,31 @@ static void TestWorktree(void)
     argc = KC_SessionClaudeArgs(&session, store, sizeof(store), argv, 16);
     CHECK(argc == 9 && strcmp(argv[5], "--resume") == 0);
 
+    // What it has used: the cost of its status line, which a new run may begin again
+    KC_SessionApplyStatus(&session, "{\"cost\":{\"total_cost_usd\":1.5}}");
+    KC_SessionApplyStatus(&session, "{\"cost\":{\"total_cost_usd\":2}}");
+    KC_SessionApplyStatus(&session, "{\"cost\":{\"total_cost_usd\":0.1234567}}");
+    CHECK(KC_SessionCost(&session) == 2 + 0.1234567);
+    // and the tokens of its transcript, an answer of two blocks counted once; a
+    // line longer than a chunk, and one not whole yet
+    CHECK(!KC_SessionReadUsage(&session));
+    snprintf(transcript, sizeof(transcript), "%s/projects/%s/%s.jsonl", command, mangled, session.id);
+    file = fopen(transcript, "w");
+    CHECK(file != NULL);
+    if (file == NULL) return;
+    #define ANSWER "{\"message\":{\"id\":\"%s\",\"content\":[{\"text\":\"the \\\"usage\\\" }\"}],\"usage\":{\"input_tokens\":2," \
+        "\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":5000,\"output_tokens\":30}},\"type\":\"assistant\"}"
+    fprintf(file, "{\"type\":\"user\",\"message\":{\"usage\":{\"output_tokens\":9}}}\n" ANSWER "\n" ANSWER "\n{\"type\":\"user\",\"x\":\"", "a", "a");
+    for (int i = 0; i < KC_USAGE_CHUNK; i++) fputc('x', file);
+    fprintf(file, "\"}\n" ANSWER, "b");
+    fflush(file);
+    while (KC_SessionReadUsage(&session)) { }
+    CHECK(session.usage.out == 30 && session.usage.fresh == 102 && session.usage.cached == 5000);
+    fputc('\n', file);
+    fclose(file);
+    while (KC_SessionReadUsage(&session)) { }
+    CHECK(session.usage.out == 60 && session.usage.fresh == 204 && session.usage.cached == 10000 && strcmp(session.usage.last, "b") == 0);
+
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
         "{\"content\":\"ignored: it keeps its tasks.md\",\"status\":\"pending\",\"activeForm\":\"\"}]}}");
@@ -372,6 +397,10 @@ static void TestWorktree(void)
     CHECK(loaded[0].hangar && !loaded[0].integrate);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
+    CHECK(loaded[0].usage.out == 60 && loaded[0].usage.cached == 10000 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
+    // Told the same again after a restart of the IDE: not a run more
+    KC_SessionApplyStatus(&loaded[0], "{\"cost\":{\"total_cost_usd\":0.1234567}}");
+    CHECK(KC_SessionCost(&loaded[0]) == 2 + 0.1234567);
     KC_SessionFree(&loaded[0]);
     KC_SessionFree(&session);
 

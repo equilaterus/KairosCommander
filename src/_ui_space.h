@@ -147,7 +147,7 @@ typedef struct {
     Rectangle       orbit_rect;     // Where its canvas was drawn, on the screen
     int             open_request;   // A ship clicked: its cockpit opens next frame
     int             front_cockpit;  // The cockpit window last seen in front, 0 none
-    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list)
+    int             orbit_tab;      // 0 the panels of the active ships, 1 the hangar (a list), 2 what each has used (a list)
     float           orbit_scroll;   // Panels scrolled away above, in logical pixels
     int             lane_of[KC_MAX_SESSIONS];   // Lane of each ship in the orbit, -1 not there
     int             lane_count;
@@ -217,6 +217,9 @@ void    KC_SpaceOpenNewShip(const char *repo);
 // The commander's cockpit with the keyboard, launched if there is none; an
 // instruction for it, or NULL
 void    KC_SpaceTalkCommander(const char *instruction);
+// To the selected ship's Claude Code; a commander whose context has grown is
+// relieved with it, and the new one's cockpit opens in the next frame
+bool    KC_SpaceSend(const char *text);
 void    KC_SpaceOpenOrbit(void);                // Its window, docked in its slot
 void    KC_OrbitContents(GUI_Window *window);
 bool    KC_SpaceSetHangar(int session, bool hangar);    // Out of the orbit, or back; false: no room there
@@ -1425,7 +1428,7 @@ static void KC_CockpitSend(int index)
     if (KC_TalkState(index) != EKC_Voice_Idle) KC_AppStatus(true, "Still writing what you said");
     else if (cockpit->input[0] != '\0') {
         KC_AppEnterSession(index);
-        if (KC_AppSendToClaude(cockpit->input)) cockpit->input[0] = '\0';
+        if (KC_SpaceSend(cockpit->input)) cockpit->input[0] = '\0';
     }
     else if (session->state == EKC_Ship_Permission) KC_AppStatus(true, "%s asks something: answer it in its screen", session->name);
     else KC_TermKey(&APP.terms[session->term], VTERM_KEY_ENTER, VTERM_MOD_NONE);
@@ -1717,7 +1720,7 @@ static void KC_MainScreen(int index, Rectangle screen)
         else if (cockpit->input[0] != '\0') {
             KC_AppEnterSession(index);
             // Kept in the field if it cannot go yet
-            if (KC_AppSendToClaude(cockpit->input)) {
+            if (KC_SpaceSend(cockpit->input)) {
                 cockpit->input[0]   = '\0';
                 cockpit->scroll     = 0;
             }
@@ -2371,6 +2374,14 @@ bool KC_SpaceSetHangar(int index, bool hangar)
     return true;
 }
 
+bool KC_SpaceSend(const char *text)
+{
+    if (!KC_AppRelieveCommander(APP.session, text)) return KC_AppSendToClaude(text);
+    SPACE.open_request = APP.session_count - 1;
+    SPACE.cockpits[SPACE.open_request].talk = true;
+    return true;
+}
+
 // Its project: the selected ship's, New ship's, or the last one
 void KC_SpaceTalkCommander(const char *instruction)
 {
@@ -2382,6 +2393,10 @@ void KC_SpaceTalkCommander(const char *instruction)
         if (repo[0] == '\0') { KC_SpaceOpenNewShip(NULL); return; }
         if (!KC_AppNewCommander(repo, "", instruction != NULL ? instruction : "")) return;
         index = APP.session_count - 1;
+    }
+    else if (instruction != NULL && KC_AppRelieveCommander(index, instruction)) {
+        launch = true;
+        index  = APP.session_count - 1;
     }
     KC_SpaceOpenCockpit(index);
     SPACE.cockpits[index].talk = true;
@@ -2446,6 +2461,65 @@ static void KC_HangarRow(int index)
     if (GUI_Button(GUI_MakeBox(open), "Open", NULL)) KC_SpaceOpenCockpit(index);
 }
 
+// What every ship has used in all, the one that cost most first
+static int KC_StatsOrder(const void *a, const void *b)
+{
+    const KC_Session *first = &APP.sessions[*(const int *)a], *second = &APP.sessions[*(const int *)b];
+    double more = KC_SessionCost(second) - KC_SessionCost(first);
+    if (more != 0) return more > 0 ? 1 : -1;
+    return (second->usage.out > first->usage.out) - (second->usage.out < first->usage.out);
+}
+
+static const char *KC_StatsTokens(long tokens)
+{
+    return tokens >= 1000000 ? TextFormat("%.1fM", tokens / 1e6) : tokens >= 1000 ? TextFormat("%ldK", tokens / 1000) : TextFormat("%ld", tokens);
+}
+
+static void KC_StatsRow(const char *name, EGUI_ThemeColor theme, double cost, const KC_Usage *usage)
+{
+    EGUI_ThemeColor plain = GUI_GetThemeColor();
+    GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+    KC_CellText(GUI_GridNextXn(4), name, theme);
+    KC_CellText(GUI_GridNextXn(2), cost > 0 ? TextFormat("$%.2f", cost) : "?", plain);
+    KC_CellText(GUI_GridNextXn(2), KC_StatsTokens(usage->out), plain);
+    KC_CellText(GUI_GridNextXn(2), KC_StatsTokens(usage->fresh), plain);
+    KC_CellText(GUI_GridNextXn(2), KC_StatsTokens(usage->cached), plain);
+}
+
+static void KC_StatsRows(void)
+{
+    EGUI_ThemeColor plain = GUI_GetThemeColor();
+    // Transcripts not read yet (the first time): some of them each frame
+    double until = GetTime() + 0.004;
+    for (int i = 0; i < APP.session_count && GetTime() < until; i++)
+        while (KC_SessionReadUsage(&APP.sessions[i]) && GetTime() < until) { }
+    int order[KC_MAX_SESSIONS];
+    KC_Usage all = { 0 };
+    double cost = 0;
+    for (int i = 0; i < APP.session_count; i++) {
+        const KC_Usage *usage = &APP.sessions[i].usage;
+        order[i]    = i;
+        cost       += KC_SessionCost(&APP.sessions[i]);
+        all.fresh  += usage->fresh;
+        all.cached += usage->cached;
+        all.out    += usage->out;
+    }
+    qsort(order, (size_t)APP.session_count, sizeof(order[0]), KC_StatsOrder);
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    KC_CellText(GUI_GridNextY(), "COST at API prices (a plan bills none)", plain);
+    GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+    KC_CellText(GUI_GridNextXn(4), "SHIP", plain);
+    KC_CellText(GUI_GridNextXn(2), "COST", plain);
+    KC_CellText(GUI_GridNextXn(2), "OUT", plain);
+    KC_CellText(GUI_GridNextXn(2), "IN", plain);
+    KC_CellText(GUI_GridNextXn(2), "CACHED", plain);
+    KC_StatsRow(TextFormat("All: %d", APP.session_count), plain, cost, &all);
+    for (int i = 0; i < APP.session_count; i++) {
+        const KC_Session *session = &APP.sessions[order[i]];
+        KC_StatsRow(session->name, session->commander ? EGUI_ThemeColor_Orange : plain, KC_SessionCost(session), &session->usage);
+    }
+}
+
 static void KC_HangarRows(void)
 {
     EGUI_ThemeColor plain = GUI_GetThemeColor();
@@ -2485,7 +2559,7 @@ static void KC_HangarRows(void)
 // The rows in `view`, with a scroll of their own: what is above stays. While
 // they are drawn the window's workspace is the view, which cuts them and the
 // clicks on them.
-static void KC_HangarList(GUI_Window *window, Rectangle view)
+static void KC_HangarList(GUI_Window *window, Rectangle view, void (*draw)(void))
 {
     Rectangle workspace = window->workspace;
     Rectangle rows      = { view.x, view.y, view.width - KC_SCROLLBAR_W - 2, view.height };
@@ -2499,7 +2573,7 @@ static void KC_HangarList(GUI_Window *window, Rectangle view)
     window->workspace   = rows;
     GUI_GridReset(rows);
     GUI_CTX.temp->grid.current_scroll = -SPACE.hangar_scroll;
-    KC_HangarRows();
+    draw();
     GUI_GridAutoJump();
     SPACE.hangar_height = GUI_CTX.temp->grid.used_height;
     window->workspace   = workspace;
@@ -2517,8 +2591,8 @@ void KC_OrbitContents(GUI_Window *window)
     KC_DrawPlainTop(window);
     GUI_GridReset(area);
     // The tabs and New ship (music and fonts are in the menu bar, Options)
-    static const GUI_Tab tabs[2] = { { .label = "Active" }, { .label = "Hangar" } };
-    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 2, .tabs = tabs };
+    static const GUI_Tab tabs[3] = { { .label = "Active" }, { .label = "Hangar" }, { .label = "Stats" } };
+    static GUI_Tabs strip = { .selected = &SPACE.orbit_tab, .count = 3, .tabs = tabs };
     GUI_GridForCols(3, KC_ROW_H);
     GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(2)), &strip);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
@@ -2543,9 +2617,9 @@ void KC_OrbitContents(GUI_Window *window)
     }
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
-    if (SPACE.orbit_tab == 1) {
+    if (SPACE.orbit_tab != 0) {
         SPACE.orbit_rect = (Rectangle){ 0 };     // No canvas to draw nor to point at
-        KC_HangarList(window, view);
+        KC_HangarList(window, view, SPACE.orbit_tab == 1 ? KC_HangarRows : KC_StatsRows);
         // The list has its own scroll: the window, none
         GUI_GridReset(area);
         GUI_GridForY(area.height);

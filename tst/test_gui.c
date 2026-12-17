@@ -1347,6 +1347,8 @@ static void TestWallpaper(void)
 // keyboard; its orders hide and bring back ships without taking it away
 static bool CommanderUp(void)  { return APP.sessions[APP.session_count - 1].term >= 0 && SPACE.cockpits[APP.session_count - 1].embedded; }
 static bool CommanderReady(void) { return APP.sessions[APP.session_count - 1].state == EKC_Ship_Ready; }
+static bool CommanderWaits(void) { return APP.sessions[APP.session_count - 1].state == EKC_Ship_Waiting; }
+static bool CommanderCost(void) { return KC_SessionCost(&APP.sessions[APP.session_count - 1]) == 1.25; }
 static bool ShipAway(void)     { return APP.sessions[0].hangar; }
 static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
 static bool ShipTold(void)     { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
@@ -1470,7 +1472,46 @@ static void TestCommander(void)
     Click(SPACE.clean_rect); Frames(2);
     TEST_ExpectString("Clean up asks it to hide those done", commander->outbox, KC_COMMANDER_CLEAN);
     TEST_Expect("nothing else was launched", APP.session_count == count + 1);
-    KC_SpaceCloseCockpit(count); Frame();
+    KC_SessionOutboxClear(commander);
+
+    // Its context grown, it goes on until the next instruction, which starts
+    // another with it; the old one goes to the hangar
+    commander->ctx_known = true; commander->ctx_tokens = APP.settings.renew_at * 1000L;
+    HookEvent(commander, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"and the ship?\"}");
+    HookEvent(commander, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Shall I hide Probe?\"}");
+    TEST_Expect("a commander that has answered", WaitFor(CommanderWaits, 3));
+    Frames(120);
+    KC_SpaceOpenCockpit(count); Frames(2);
+    TEST_Expect("by itself, or only opened, it launches no other", APP.session_count == count + 1 && !commander->hangar);
+    TEST_Expect("nor with a command of Claude Code's", !KC_AppRelieveCommander(count, "/compact"));
+    commander->state = EKC_Ship_Working;
+    TEST_Expect("nor while it works", !KC_AppRelieveCommander(count, "yes"));
+    commander->state = EKC_Ship_Waiting;
+    TEST_Expect("an instruction goes", KC_SpaceSend("yes, hide it"));
+    Frames(3);
+    KC_Session *fresh = &APP.sessions[count + 1];
+    TEST_Expect("to a new commander, the old one in the hangar", APP.session_count == count + 2 && fresh->commander && commander->hangar
+        && !fresh->hangar && KC_AppCommander() == count + 1 && commander->outbox_state == EKC_Outbox_Empty);
+    TEST_ExpectString("which starts with it", fresh->prompt, "yes, hide it");
+    TEST_ExpectString("called the same, numbered", fresh->name, "Commander 2");
+    TEST_ExpectString("in the same worktree", fresh->dir, commander->dir);
+    TEST_Expect("its cockpit in the old one's place", WaitFor(CommanderUp, 10) && KC_SpaceCockpitShown(count + 1) && !KC_SpaceCockpitShown(count));
+    char previous[96], path[KC_PATH_MAX], told[2048] = "";
+    snprintf(previous, sizeof(previous), "sessions/%s/previous.md", fresh->id);
+    KC_ConfigPath(previous, path, sizeof(path));
+    FILE *file = fopen(path, "r");
+    if (file != NULL) { told[fread(told, 1, sizeof(told) - 1, file)] = '\0'; fclose(file); }
+    TEST_Expect("and it can read what was said", strstr(told, "Shall I hide Probe?") != NULL && strstr(told, "and the ship?") != NULL);
+    TEST_Expect("the old one, spoken to again, goes on", (APP.session = count, !KC_AppRelieveCommander(count, "you")));
+    APP.session = count + 1;
+
+    // What each ship has used, in its tab
+    StatusLine(fresh, "{\"cost\":{\"total_cost_usd\":1.25}}");
+    TEST_Expect("its cost is known", WaitFor(CommanderCost, 3));
+    SPACE.orbit_tab = 2; Frames(3);
+    TEST_Expect("the Stats tab: a row for each ship", SPACE.orbit_rect.width == 0 && SPACE.hangar_height >= KC_ROW_H * (APP.session_count + 3));
+    SPACE.orbit_tab = 0; Frames(2);
+    KC_SpaceCloseCockpit(count + 1); Frame();
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)

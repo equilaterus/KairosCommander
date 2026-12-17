@@ -85,18 +85,27 @@ them.
   running in the background. Up to 24 ships in
   orbit (`KC_MAX_ORBIT`); those in the hangar do not count.
 - **Orbit and Project**: the right column is part of the desk: no title bar,
-  they are not closed nor moved. The Orbit has two tabs: **Active** (the panels
+  they are not closed nor moved. The Orbit has three tabs: **Active** (the panels
   of the ships not in the hangar) and **Hangar**: the plan in detail (used, left,
   when each limit starts again, who told it and when), then every ship in a row
   with its state, its tasks done, its gas and **Open**, scrolled with the wheel
   when they do not fit; its cockpit has
-  **Hangar** and **Launch**.
+  **Hangar** and **Launch**. **Stats**: what each ship has used in all, the one
+  that cost most first: its cost (Claude Code's own estimate, at the API's
+  prices; a plan does not bill it), its tokens out, in and read from the cache, from its
+  conversation's file (its subagents count in the cost only).
 - **Commander**: a ship that watches over the others. **Commander**,
   under the Orbit's tabs (or `C`), launches one on the selected ship's project and
   it reports on the fleet; then the button is **Talk to commander**: its cockpit,
   with the keyboard in it. **Status** asks it how every ship is, **Clean up** to
   send those that are done to the hangar (without a commander, they launch it
-  with that). While there is one, the three use it and never launch another. A
+  with that). While there is one, the three use it, and launch no other until its
+  context grows to 100K tokens (`renew_at` in `settings.ini`, in thousands; 0
+  never): then your next instruction, from those buttons or the cockpit's Send,
+  starts a new one with a clean context, in the same worktree, and the old one goes
+  to the hangar. Nothing is launched by itself, only by an instruction of yours; the new one can
+  read the end of the old conversation (`sessions/<id>/previous.md`). What you type
+  straight in Claude Code's screen goes to the one there is. A
   ship whose name or prompt's first line is just "Commander" (or "Comandante")
   is one too. **Commander** in New ship launches another, with the
   prompt written there. It speaks in summaries (the overview first, in a table;
