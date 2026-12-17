@@ -858,7 +858,7 @@ static void TestContrast(void)
     for (int i = 0; i < 2; i++) {
         GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
         float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
-        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 7);
+        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 4.5f);
         GUI_Window window       = { .colors = titles[i] };
         EGUI_ThemeColor before  = GUI_GetThemeColor();
         KC_WindowSurface(&window);

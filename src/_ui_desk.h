@@ -57,8 +57,8 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
     // The same windows with a dark title bar, darker in front, its text white
     GUI_ThemeColors *light  = &theme->colors[KC_LOOK_TITLE_LIGHT], *dark = &theme->colors[KC_LOOK_TITLE_DARK];
     *light                  = theme->colors[EGUI_ThemeColor_Gray];
-    light->bg_color_2       = (Color){ 52, 70, 70, 255 };
-    light->bg_color_3       = (Color){ 24, 36, 36, 255 };
+    light->bg_color_2       = (Color){ 84, 108, 108, 255 };   // The controls' teal, darker
+    light->bg_color_3       = (Color){ 66, 86, 86, 255 };
     *dark                   = theme->colors[EGUI_ThemeColor_Abstractica];
     light->tx_color_0       = dark->tx_color_0 = WHITE;
 }
