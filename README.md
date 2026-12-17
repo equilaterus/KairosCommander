@@ -119,7 +119,11 @@ them.
   outlined in gold; its cockpit's title bar is gold too. The IDE keeps every ship's state for it in
   `sessions/<id>/fleet.md` and carries out the files it writes in
   `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
-  `tell <id> <instruction>`).
+  `tell <id> <instruction>`, `new <task>`: a new ship with that task, making room
+  in a full orbit with the ships that are done). A ship that is done (not working,
+  with a conversation, its tasks done, nothing uncommitted and its commits in the
+  development branch) goes to the hangar by itself, unless it is the selected one;
+  brought back, it stays until it works again. Its worktree and branch are kept.
   Its protocol (what it may do, when a ship is done, how the work is integrated,
   how it speaks) is [`assets/commander.md`](assets/commander.md): it comes with
   the repository, every commander loads it when its Claude Code starts, and you

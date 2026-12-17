@@ -172,6 +172,7 @@ static void PollUntil(KC_Session *session, bool (*done)(KC_Session *), double se
 static bool SetupDone(KC_Session *session) { return !session->setup.running && session->setup.pid <= 0; }
 // Both changes: a git already running may have seen only one of them
 static bool GitDone(KC_Session *session)   { return session->git_ok && session->files == 2; }
+static bool GitRead(KC_Session *session)    { return session->next_git > 0 && !session->git.running; }
 static bool EventsRead(KC_Session *session) { return session->events > 0; }
 
 // A hook of report.sh as Claude Code runs it; its exit code
@@ -311,6 +312,27 @@ static void TestWorktree(void)
     KC_SessionEventsDir(&session, events, sizeof(events));
     snprintf(command, sizeof(command), "test -z \"$(ls -A '%s')\"", events);
     CHECK(Run(command) == 0);       // Read and deleted
+
+    // Done only when its work is committed and in the development branch
+    // (the main checkout's): it waits, it has a conversation, its tasks are done
+    CHECK(!KC_SessionDone(&session) && KC_SessionWorksAgain(&session));     // Uncommitted
+    snprintf(command, sizeof(command), "cd '%s' && git add -A && git -c user.email=t@t -c user.name=t commit -qm work", session.dir);
+    CHECK(Run(command) == 0);
+    session.next_git = 0;
+    PollUntil(&session, GitRead, 10);
+    CHECK(session.files == 0 && session.own == 1 && !KC_SessionDone(&session) && KC_SessionWorksAgain(&session));
+    snprintf(command, sizeof(command), "cd '%s' && git merge -q --ff-only '%s'", repo, session.branch);
+    CHECK(Run(command) == 0);
+    session.next_git = 0;
+    PollUntil(&session, GitRead, 10);
+    CHECK(session.own == 0 && KC_SessionDone(&session) && !KC_SessionWorksAgain(&session));
+    KC_SessionApplyTasks(&session, "[x] Parse\n[ ] Test it\n");
+    CHECK(!KC_SessionDone(&session));
+    KC_SessionApplyTasks(&session, "[x] Parse\n");
+    session.commander = true;
+    CHECK(!KC_SessionDone(&session));
+    session.commander = false;
+    CHECK(KC_SessionDone(&session));
 
     // The status line command, run as Claude Code runs it with its JSON:
     // the context window into the ship

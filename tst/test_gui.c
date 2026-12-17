@@ -1415,6 +1415,10 @@ static bool ShipAway(void)     { return APP.sessions[0].hangar; }
 static bool ShipBack(void)     { return !APP.sessions[0].hangar; }
 static bool ShipTold(void)     { return APP.sessions[0].outbox_state != EKC_Outbox_Empty; }
 
+static int  orders_before;
+static bool NewShipUp(void)    { int i = APP.session_count - 1; return i >= orders_before && APP.sessions[i].term >= 0; }
+static bool LastParked(void)   { const KC_Session *ship = &APP.sessions[orders_before]; return ship->hangar && ship->parked; }
+
 static void Order(const KC_Session *commander, const char *order)
 {
     char name[96], path[KC_PATH_MAX];
@@ -1574,6 +1578,41 @@ static void TestCommander(void)
     TEST_Expect("the Stats tab: a row for each ship", SPACE.orbit_rect.width == 0 && SPACE.hangar_height >= KC_ROW_H * (APP.session_count + 3));
     SPACE.orbit_tab = 0; Frames(2);
     KC_SpaceCloseCockpit(count + 1); Frame();
+
+    // new: a ship on its project, with that task; done, it goes to the hangar by itself
+    orders_before = APP.session_count;
+    Order(fresh, "new Write the docs");
+    TEST_Expect("new: a ship is launched", WaitFor(NewShipUp, 10) && APP.session_count == orders_before + 1);
+    KC_Session *docs = &APP.sessions[orders_before];
+    TEST_Expect("in a worktree of its project", docs->worktree && strcmp(docs->repo, fresh->repo) == 0 && !docs->commander);
+    TEST_ExpectString("with its task", docs->prompt, "Write the docs");
+    TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
+    HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
+    TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
+    TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
+    KC_SpaceSetHangar(orders_before, false);
+    Frames(400);
+    TEST_Expect("brought back, it stays", !docs->hangar && docs->parked);
+    // A full orbit makes room with the ships that are done, or the order fails
+    int filled = APP.session_count;
+    while (KC_AppInOrbit() < KC_MAX_ORBIT)
+        APP.sessions[APP.session_count++] = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+    Order(fresh, "new Test the docs");
+    orders_before = filled;
+    TEST_Expect("full: the done ship goes to the hangar for the new one", WaitFor(NewShipUp, 10) && docs->hangar
+        && strcmp(APP.sessions[APP.session_count - 1].prompt, "Test the docs") == 0);
+    Order(fresh, "new One more");
+    Frames(120);
+    TEST_Expect("and when none is done, it fails saying why", strstr(fresh->orders_done, "FAILED new One more: the orbit is full") != NULL);
+    // As it was for the next tests
+    for (int i = APP.session_count - 1; i >= orders_before - 1; i--) {
+        if (APP.sessions[i].term >= 0) KC_AppFreeTerminal(APP.sessions[i].term);
+        APP.sessions[i].term = -1;
+        KC_SessionFree(&APP.sessions[i]);
+    }
+    APP.session_count = orders_before - 1;
+    KC_AppListTerminals();
+    KC_AppSaveSessions();
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)

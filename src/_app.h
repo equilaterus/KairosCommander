@@ -1270,8 +1270,42 @@ static const char *KC_AppTellShip(KC_Session *session, const char *text)
     return session->state == EKC_Ship_Dormant ? "its Claude Code does not start; the instruction is kept" : NULL;
 }
 
-// A commander's orders, `hangar <ship>`, `launch <ship>` or `tell <id> <text>`
-// a line each; what became of them goes to its fleet.md
+// A done ship to the hangar, once: brought back, it stays until it works
+// again. Not the selected one, while the user may be reading it
+static void KC_AppPark(int index, bool any)
+{
+    KC_Session *session = &APP.sessions[index];
+    if (session->parked && KC_SessionWorksAgain(session)) { session->parked = false; session->dirty = true; }
+    if (!KC_SessionDone(session) || (session->parked && !any) || (index == APP.session && !any)) return;
+    bool away = session->hangar;
+    if (!away && !KC_SpaceSetHangar(index, true)) return;
+    if (!away) KC_AppStatus(false, "%s is done: in the hangar", session->name);
+    session->parked = true;
+    session->dirty  = true;
+}
+
+// A commander's `new <task>`: a ship on its project with that task. A full
+// orbit makes room with the ships that are done. What stopped it, NULL if nothing
+static const char *KC_AppOrderNew(int commander, const char *task)
+{
+    static char failed[200];
+    if (task[0] == '\0') return "no task";
+    if (strlen(task) >= sizeof(APP.sessions[0].prompt)) return "the task is too long";
+    for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
+        if (!APP.sessions[i].hangar) KC_AppPark(i, true);
+    if (KC_AppInOrbit() >= KC_MAX_ORBIT) {
+        snprintf(failed, sizeof(failed), "the orbit is full (%d ships) and none of them is done", KC_MAX_ORBIT);
+        return failed;
+    }
+    char repo[KC_PATH_MAX];
+    snprintf(repo, sizeof(repo), "%s", APP.sessions[commander].repo);
+    if (KC_AppNewSession(repo, "", task)) return NULL;
+    snprintf(failed, sizeof(failed), "%s", APP.status);
+    return failed;
+}
+
+// A commander's orders, `hangar <ship>`, `launch <ship>`, `tell <id> <text>` or
+// `new <task>`, a line each; what became of them goes to its fleet.md
 static void KC_AppPollCommander(int index, double now)
 {
     KC_Session *commander = &APP.sessions[index];
@@ -1285,10 +1319,17 @@ static void KC_AppPollCommander(int index, double now)
             if (*target != '\0') *target++ = '\0';
             target = KC_Trim(target);
             bool hangar = strcasecmp(order, "hangar") == 0, tell = strcasecmp(order, "tell") == 0;
+            if (strcasecmp(order, "new") == 0) {
+                const char *failed = KC_AppOrderNew(index, target);
+                commander = &APP.sessions[index];
+                if (failed != NULL) KC_SessionOrderDone(commander, "FAILED new %.40s: %s", target, failed);
+                else KC_SessionOrderDone(commander, "done: new %s (%.8s)", APP.sessions[APP.session_count - 1].name, APP.sessions[APP.session_count - 1].id);
+                continue;
+            }
             char *words = target + strcspn(target, " ");        // tell's instruction, after the id
             if (tell && *words != '\0') *words++ = '\0';
             int ship = KC_SessionFind(APP.sessions, APP.session_count, target);
-            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell)", order);
+            if (!hangar && !tell && strcasecmp(order, "launch") != 0) KC_SessionOrderDone(commander, "FAILED %.20s: not an order (hangar, launch, tell, new)", order);
             else if (ship < 0)      KC_SessionOrderDone(commander, "FAILED %s %.48s: no such ship, or more than one", order, target);
             else if (ship == index) KC_SessionOrderDone(commander, "FAILED %s %.48s: that is you", order, target);
             else {
@@ -1385,6 +1426,8 @@ static void KC_AppPollSessions(double now)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
         if (session->commander) KC_AppPollCommander(i, now);
+        session = &APP.sessions[i];
+        KC_AppPark(i, false);
         dirty |= session->dirty;
     }
     if (dirty && now >= APP.next_sessions_save) {
