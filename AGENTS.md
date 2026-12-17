@@ -45,6 +45,10 @@
   added with `--settings` (`_session.h`), git, the processes. Never make up
   progress. `KC_CLAUDE` replaces the `claude` executable (the GUI test's
   stand-in). Git and other helpers run as `KC_Proc`, never blocking a frame.
+- A restart hands the running terminals to the next executable across `exec`
+  (`KC_AppHandOver`, `KC_TermSave`). New lines in the `handover` file are fine;
+  when what there is changes meaning (also the values of `EKC_Ship`, `EKC_Outbox`
+  and `EKC_Cmd`), raise the number in `KC_HANDOVER`.
 - The Orbital and Cockpit views are pixel art at about 640x480, whole-factor
   nearest-neighbor scaling; the art comes from `run/build-art.sh` (`docs/art.md`),
   text and data on it are drawn by the program. A session's worktree is never
