@@ -66,7 +66,9 @@ them.
   Claude Code is up and without a dialog, and stays there until Claude Code
   says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
-  run's output). The buttons act on that ship's worktree: **Run**, **Stop**
+  run's output). The buttons act on that ship's worktree: **Run this version** (its worktree,
+  with **Integrate** off) or **Run integrated** (with it on: the main checkout, where its work goes, built
+  first); on a ship of Kairos Commander itself, **Restart** with it off (below); **Stop**
   (its build, run or test; never Claude Code),
   **Diff** (the ship's work: what its branch has and the
   development branch does not, committed or not, new files too; once integrated,
@@ -143,7 +145,10 @@ them.
   open again. A version of the IDE from before this cannot take them: it asks
   before cutting a ship in the middle of a turn, and tells it to go on once
   back. The same if the new version falls before it is up.
-- **Project** (menu bar) opens the **Instructions** window: what agents are told,
+- **Project** (menu bar): **Run dev** builds and runs the project's main checkout
+  (the item says its branch), also from a ship's worktree; when the project is
+  Kairos Commander itself the IDE restarts with it, as Build and restart, instead
+  of opening a second one. The rest opens the **Instructions** window: what agents are told,
   and whether the project in the Project window is ready for them. What is missing
   comes first, then what is to look at, then what is OK.
   **AGENTS.md**: the project's own (or its CLAUDE.md), and whether it says how to
@@ -158,8 +163,8 @@ them.
   also what a new one starts from ([`assets/project.md`](assets/project.md));
   **Edit** makes your copy, `project.md` in the configuration directory (delete it
   to go back). **Commander**: its protocol, only to read.
-- **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
-  itself) tries that ship's version **without merging it to `dev`**: it merges
+- **Restart on a ship** (the cockpit's button, instead of Run, only on ships of Kairos Commander
+  itself with **Integrate** off: integrated work is in `dev` already) tries that ship's version **without merging it to `dev`**: it merges
   `dev` (the main checkout's branch) and its upstream into the ship's branch,
   builds its worktree, uncommitted changes too, and restarts with it. `dev` does
   not change and nothing is pushed. The menu bar says which version is being

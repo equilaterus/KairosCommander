@@ -571,7 +571,7 @@ void KC_CommandsLoad(const char *project, KC_Commands *commands)
         snprintf(commands->test, KC_COMMAND_MAX, "cargo test");
         snprintf(commands->clean, KC_COMMAND_MAX, "cargo clean");
     } else if (KC_ProjectHas(project, "package.json")) {
-        snprintf(commands->build, KC_COMMAND_MAX, "npm run build");
+        snprintf(commands->build, KC_COMMAND_MAX, "npm run build --if-present");
         snprintf(commands->run, KC_COMMAND_MAX, "npm start");
         snprintf(commands->test, KC_COMMAND_MAX, "npm test");
     }
