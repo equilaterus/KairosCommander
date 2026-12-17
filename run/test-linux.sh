@@ -77,7 +77,8 @@ elif $HOST sh -c "command -v gamescope" >/dev/null 2>&1; then
     grep -E "FAIL|passed" bin/tests-linux/test-gui.out || true
     [ "$(cat "$STATUS" 2>/dev/null)" = "0" ] || { cat bin/tests-linux/test-gui.out; exit 1; }
 elif command -v xvfb-run >/dev/null 2>&1; then
-    xvfb-run -a -s "-screen 0 1280x800x24" bin/tests-linux/test-gui
+    # No window manager there: without the fullscreen checks
+    KC_TEST_NO_MANAGER=1 xvfb-run -a -s "-screen 0 1280x800x24" bin/tests-linux/test-gui
 else
     echo "The GUI test needs gamescope or xvfb-run to run without a window (TEST_VISIBLE=1 shows it)." >&2
     exit 1

@@ -883,24 +883,40 @@ static void TestKeyboard(void)
     APP.settings.deck_mode = false; Frame();
 }
 
-// F11: the window manager's fullscreen, and the window as it was after it
-static bool IsFull(void)        { return IsWindowFullscreen(); }
+// F11: the window manager's fullscreen, and the window as it was after it. The
+// manager answers in its own time
+static bool FillsMonitor(void)
+{
+    int monitor = GetCurrentMonitor();
+    return GetScreenWidth() == GetMonitorWidth(monitor) && GetScreenHeight() == GetMonitorHeight(monitor)
+        && GetRenderWidth() == GetScreenWidth() && GetRenderHeight() == GetScreenHeight();
+}
+static bool IsSmall(void)       { return GetScreenWidth() == 1000 && GetScreenHeight() == 640; }
 static void TestFullscreen(void)
 {
-    Rectangle before, after;
+    Rectangle after;
     bool maximized;
-    KC_DeskWindowShape(&before, &maximized);
     TEST_Expect("keeping the focus is the default", APP.settings.keep_focus);
-    TEST_Key(KEY_F11); Frame(); Frames(2);
-    TEST_Expect("F11: fullscreen, at the monitor's size", IsFull() && GetScreenWidth() == GetMonitorWidth(GetCurrentMonitor())
-        && GetScreenHeight() == GetMonitorHeight(GetCurrentMonitor()));
+    SetWindowSize(1000, 640);
+    WaitFor(IsSmall, 3);
+    TEST_Key(KEY_F11); Frame();
+    TEST_Expect("F11: fullscreen, at the monitor's size", WaitFor(FillsMonitor, 3) && KC_FULL.on);
+    // GLFW's does not follow a monitor that changes
+    TEST_Expect("the window manager's, not GLFW's", !IsWindowFullscreen());
     KC_DeskWindowShape(&after, &maximized);
-    TEST_Expect("the window's own size is the one kept", after.width == before.width && after.height == before.height);
+    TEST_Expect("the window's own size is the one kept", after.width == 1000 && after.height == 640);
     KC_Settings saved;
     KC_SettingsLoad(&saved);
     TEST_Expect("settings.ini has it", saved.fullscreen && saved.keep_focus);
-    TEST_Key(KEY_F11); Frame(); Frames(2);
-    TEST_Expect("F11 again: the window as before", !IsFull() && GetScreenWidth() == (int)before.width && GetScreenHeight() == (int)before.height);
+    // A monitor larger than those of the start
+    UnloadRenderTexture(gui_state.buffer);
+    gui_state.buffer = LoadRenderTexture(640, 400);
+    Frame();
+    TEST_Expect("the GUI's buffer grows with the window", gui_state.buffer.texture.width >= GetScreenWidth() && gui_state.buffer.texture.height >= GetScreenHeight());
+    TEST_Key(KEY_F11); Frame();
+    TEST_Expect("F11 again: the window as before", WaitFor(IsSmall, 3) && !KC_FULL.on);
+    SetWindowSize(1280, 800);
+    WaitFor(FillsMonitor, 3);
 }
 
 // New ship's prompt: Enter launches, Shift+Enter is a new line
@@ -1226,7 +1242,7 @@ int main(void)
     TestShips();
     TestCommander();
     TestKeyboard();
-    TestFullscreen();
+    if (getenv("KC_TEST_NO_MANAGER") == NULL) TestFullscreen();
     TestTalk();
     TestNewShipEnter();
 

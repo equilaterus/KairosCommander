@@ -120,6 +120,7 @@ void KC_DeskToggleDeckMode(void)
 #define KC_FOCUS_TRIES      3
 
 static struct {
+    bool        on;                 // Asked to the window manager
     Rectangle   shape;              // The window before it
     bool        maximized;
     double      switch_time;        // Last time Alt or Super was down
@@ -133,7 +134,7 @@ static struct {
 // The window as it is out of fullscreen
 void KC_DeskWindowShape(Rectangle *shape, bool *maximized)
 {
-    if (IsWindowFullscreen()) {
+    if (KC_FULL.on) {
         *shape      = KC_FULL.shape;
         *maximized  = KC_FULL.maximized;
         return;
@@ -157,38 +158,13 @@ void KC_DeskToggleKeepFocus(void)
     KC_AppStatus(false, APP.settings.keep_focus ? "Fullscreen keeps the focus when a window opens; Alt+Tab goes to it" : "Fullscreen lets new windows take the focus");
 }
 
-// Between frames: the window as the settings say. The window manager's real
-// fullscreen, over panels and title bars (raylib's borderless one is a normal
-// window without a frame), at the monitor's own resolution
-void KC_DeskFullscreen(void)
-{
-    bool started    = KC_FULL.started;
-    KC_FULL.started = true;
-    if (APP.settings.fullscreen == IsWindowFullscreen()) return;
-    if (APP.settings.fullscreen) {
-        KC_DeskWindowShape(&KC_FULL.shape, &KC_FULL.maximized);
-        int monitor = GetCurrentMonitor();
-        if (KC_FULL.maximized) RestoreWindow();
-        if (!started) KC_FULL.maximized = APP.settings.maximized;
-        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
-        ToggleFullscreen();
-        APP.settings.fullscreen = IsWindowFullscreen();     // No monitor: stays a window
-    } else {
-        ToggleFullscreen();
-        SetWindowSize((int)KC_FULL.shape.width, (int)KC_FULL.shape.height);
-        SetWindowPosition((int)KC_FULL.shape.x, (int)KC_FULL.shape.y);
-        if (KC_FULL.maximized) MaximizeWindow();
-    }
-}
-
 // raylib's GLFW, not in raylib.h; weak: a raylib that hides them still links
 extern void *glfwGetX11Display(void) __attribute__((weak));
 extern unsigned long glfwGetX11Window(void *window) __attribute__((weak));
 
-// SetWindowFocused asks as a program, and KWin refuses it to one without the
-// focus. This asks as a taskbar does (_NET_ACTIVE_WINDOW, source 2), which is
-// obeyed. libX11 is the one GLFW has loaded
-static void KC_DeskTakeFocus(void)
+// A message to the window manager about this window (EWMH), `atom` the name of
+// its second value or NULL; false without X11. libX11 is the one GLFW has loaded
+static bool KC_DeskAskManager(const char *message, long action, const char *atom, long source)
 {
     typedef struct { int type; unsigned long serial; int send_event; void *display; unsigned long window, message; int format; long data[5]; } Message;
     union { Message message; long pad[24]; } event = { 0 };     // An XEvent
@@ -198,22 +174,67 @@ static void KC_DeskTakeFocus(void)
     int (*flush)(void *);
     void *display = glfwGetX11Display != NULL && glfwGetX11Window != NULL ? glfwGetX11Display() : NULL;
     void *library = display != NULL ? dlopen("libX11.so.6", RTLD_LAZY) : NULL;
-    if (library == NULL) { SetWindowFocused(); return; }
+    if (library == NULL) return false;
     // C99 has no cast from dlsym's pointer to a function
     *(void **)&root_window  = dlsym(library, "XDefaultRootWindow");
     *(void **)&intern_atom  = dlsym(library, "XInternAtom");
     *(void **)&send_event   = dlsym(library, "XSendEvent");
     *(void **)&flush        = dlsym(library, "XFlush");
-    if (root_window != NULL && intern_atom != NULL && send_event != NULL && flush != NULL) {
+    bool found = root_window != NULL && intern_atom != NULL && send_event != NULL && flush != NULL;
+    if (found) {
         event.message.type      = 33;       // ClientMessage
         event.message.window    = glfwGetX11Window(GetWindowHandle());
-        event.message.message   = intern_atom(display, "_NET_ACTIVE_WINDOW", 0);
+        event.message.message   = intern_atom(display, message, 0);
         event.message.format    = 32;
-        event.message.data[0]   = 2;        // From a taskbar
+        event.message.data[0]   = action;
+        event.message.data[1]   = atom != NULL ? (long)intern_atom(display, atom, 0) : 0;
+        event.message.data[3]   = source;
         send_event(display, root_window(display), 0, (1L << 19) | (1L << 20), &event);    // Substructure notify and redirect
         flush(display);
     }
     dlclose(library);
+    return found;
+}
+
+// Between frames: the window as the settings say. The window manager's own
+// fullscreen, over panels and title bars, asked to it and not to GLFW: the
+// manager follows the monitor when it changes (a Steam Deck in or out of its
+// dock, another resolution) and raylib sees a window that changes size. With
+// GLFW's, raylib keeps drawing at the old size and GLFW leaves fullscreen when
+// the monitor goes, or sets the old resolution again
+void KC_DeskFullscreen(void)
+{
+    bool started    = KC_FULL.started;
+    KC_FULL.started = true;
+    if (APP.settings.fullscreen == KC_FULL.on) return;
+    if (APP.settings.fullscreen) {
+        KC_DeskWindowShape(&KC_FULL.shape, &KC_FULL.maximized);
+        if (!started && APP.settings.maximized) {
+            KC_FULL.maximized = true;
+            MaximizeWindow();
+        }
+    }
+    KC_FULL.on = APP.settings.fullscreen;
+    if (!KC_DeskAskManager("_NET_WM_STATE", KC_FULL.on ? 1 : 0, "_NET_WM_STATE_FULLSCREEN", 1)) ToggleFullscreen();
+    // The manager gives back the size too, but not all of them do
+    if (!KC_FULL.on && !KC_FULL.maximized) SetWindowSize((int)KC_FULL.shape.width, (int)KC_FULL.shape.height);
+}
+
+// The GUI's buffer covers the window, also on a monitor connected later
+static void KC_DeskGrowBuffer(GUI_State *state)
+{
+    int width = state->buffer.texture.width, height = state->buffer.texture.height;
+    if (GetScreenWidth() <= width && GetScreenHeight() <= height) return;
+    UnloadRenderTexture(state->buffer);
+    state->buffer = LoadRenderTexture((int)fmaxf((float)width, (float)GetScreenWidth()), (int)fmaxf((float)height, (float)GetScreenHeight()));
+    SetTextureFilter(state->buffer.texture, TEXTURE_FILTER_POINT);
+}
+
+// SetWindowFocused asks as a program, and KWin refuses it to one without the
+// focus. This asks as a taskbar does (source 2), which is obeyed
+static void KC_DeskTakeFocus(void)
+{
+    if (!KC_DeskAskManager("_NET_ACTIVE_WINDOW", 2, NULL, 0)) SetWindowFocused();
 }
 
 // In fullscreen, a window that opens by itself does not keep the focus. After
@@ -233,7 +254,7 @@ static void KC_DeskKeepFocus(void)
         KC_FULL.ask_time    = 0;
         KC_FULL.left        = KC_FULL.switch_time > 0 && now - KC_FULL.switch_time < KC_FOCUS_KEY_S;
     }
-    if (!APP.settings.keep_focus || !IsWindowFullscreen() || IsWindowMinimized() || KC_FULL.left) return;
+    if (!APP.settings.keep_focus || !KC_FULL.on || IsWindowMinimized() || KC_FULL.left) return;
     if (KC_FULL.asked >= KC_FOCUS_TRIES || now - KC_FULL.ask_time < KC_FOCUS_WAIT_S) return;
     KC_FULL.asked++;
     KC_FULL.ask_time = now;
@@ -648,11 +669,13 @@ static void KC_DeskSplash(double elapsed)
 }
 
 // ImKairos's Voronoi behind every window, tinted as in its smoke demo. The
-// texture is half the size of the largest monitor
+// texture is half the size of the largest monitor at the start; larger cells on
+// a larger one connected later
 static void KC_DeskWallpaper(void)
 {
     if (!IsTextureValid(APP.wallpaper)) return;
-    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, 2, GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
+    float scale = fmaxf(2, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height));
+    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, GUI_GetThemeColors(EGUI_ThemeColor_Gray).bg_color_3);
 }
 
 // One frame of the IDE: shortcuts, the view into its pixel canvas, the
@@ -662,6 +685,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
         KC_DeskFullscreen();
+        KC_DeskGrowBuffer(state);
         KC_DeskKeepFocus();
         KC_KeyboardBegin();
         KC_NewShipVoicePoll();

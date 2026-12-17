@@ -34,7 +34,8 @@
 - Tests and scripted runs never open a window on the desktop: it takes the
   user's focus. `TEST_VISIBLE=1` and `KC_VISIBLE=1` show it, only when the user
   asks. What needs a real window manager (fullscreen, focus) is checked in
-  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`.
+  `kwin_wayland --virtual --xwayland`, under `dbus-run-session`; a dock, with
+  `kscreen-doctor` there (another mode, an output disabled).
 - Tests and scripted runs never make sound: the music does not start under
   `KC_SCRIPT` or `KC_SILENT`, and the tests do not open the audio device.
 - Deleting is limited to one file or one empty directory, confirmed in the UI.
