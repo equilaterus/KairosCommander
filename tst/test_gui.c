@@ -694,14 +694,20 @@ static void TestShips(void)
     // no title bar and cannot be closed
     TEST_Expect("the orbit and the project are fixed", GUI_GetWindow(KC_ORBIT_ID)->no_title && GUI_GetWindow(KC_ORBIT_ID)->no_close
         && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_title && GUI_GetWindow(KC_WIN_ID(EKC_Win_Explorer))->no_close);
-    KC_SpaceSetHangar(0, true); Frame();
+    // The floating windows are over the docked cockpit: out of the mouse's way
+    GUI_MinimizeWindow(KC_DIFF_ID);
+    GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
+    KC_SpaceOpenCockpit(0); Frames(2);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frame();
     TEST_Expect("to the hangar: out of the orbit, its cockpit away", SPACE.lane_of[0] < 0 && !KC_SpaceCockpitShown(0) && session->hangar);
     TEST_Expect("its Claude Code goes on in the hangar", APP.terms[session->term].running);
     SPACE.orbit_tab = 1; Frames(2);
     TEST_Expect("the hangar tab: no orbit canvas", SPACE.orbit_rect.width == 0);
     SPACE.orbit_tab = 0;
-    KC_SpaceSetHangar(0, false); Frames(2);
-    TEST_Expect("launched: back in its lane", SPACE.lane_of[0] == 0 && !session->hangar);
+    KC_SpaceOpenCockpit(0); Frames(2);
+    TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
+    TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
     KC_SpaceOpenCockpit(0); Frame();
 
     // Escape in the cockpit in front puts it away, the session still running
@@ -723,7 +729,7 @@ static void TestShips(void)
     SPACE.cockpits[0].mode = 0; Frame();
     TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
         || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
-    TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Back].width > KC_BUTTON_W);
+    TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Hangar].width > KC_BUTTON_W);
     // File > Restart: the ships awake and their cockpits, told to the next one
     char ships[200], expected[200];
     GUI_RestoreWindow(KC_SHIP_WIN_ID(0)); Frame();

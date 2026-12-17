@@ -21,7 +21,7 @@
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
 //   maximize N               ship N's cockpit filling the screen
 //   screen claude|chat       the selected cockpit's main monitor
-//   button BUILD|...|HIDE    a button of the selected ship's cockpit
+//   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   menu file|recent|options a menu of the menu bar, open
 //   image N                  the selected ship's N-th image, in the image window
 //   hangar N | launch N      ship N to the hangar, or back in orbit

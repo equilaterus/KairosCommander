@@ -85,7 +85,7 @@ typedef enum {
     EKC_Button_Code,
     EKC_Button_Diff,
     EKC_Button_Terminal,
-    EKC_Button_Back,
+    EKC_Button_Hangar,      // To the hangar; launched again when it is there
     EKC_Button_Restart,     // Only on a ship of Kairos Commander itself
     EKC_Button_Count
 } EKC_Button;
@@ -213,10 +213,11 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HIDE", "RESTART" };
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART" };
 // The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and scripts);
-// HIDE puts the cockpit away, its session goes on
-static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Back };
+// HANGAR sends the ship to the hangar and puts its cockpit away, its session
+// goes on; a ship in the hangar has LAUNCH there (Escape only puts it away)
+static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Code, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
 #define KC_COCKPIT_BUTTON_COUNT 6
 
 // Those of a ship, RESTART after STOP when it has one; how many
@@ -878,7 +879,7 @@ void KC_SpaceButton(int index, EKC_Button button)
     KC_Session *session = &APP.sessions[index];
     if (APP.session != index || !APP.project_open) KC_AppEnterSession(index);
     bool here = APP.project_open && strcmp(APP.project, session->dir) == 0;
-    if (!here && button != EKC_Button_Back) {
+    if (!here && button != EKC_Button_Hangar) {
         KC_AppStatus(true, "%s: its worktree is not ready yet", session->name);
         return;
     }
@@ -916,7 +917,7 @@ void KC_SpaceButton(int index, EKC_Button button)
             }
         break;
     }
-    case EKC_Button_Back:   KC_SpaceCloseCockpit(index); break;
+    case EKC_Button_Hangar: KC_SpaceSetHangar(index, !session->hangar); break;
     case EKC_Button_Restart: KC_AppRestartAsk(index); break;
     default: break;
     }
@@ -1562,12 +1563,14 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
         EGUI_ThemeColor_Orange,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hide", "Restart" };
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart" };
     for (int k = 0; k < count; k++) {
         EKC_Button b = buttons[k];
         if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
-        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]), labels[b], NULL)) KC_SpaceButton(index, b);
+        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]),
+                b == EKC_Button_Hangar && session->hangar ? "Launch" : labels[b], NULL))
+            KC_SpaceButton(index, b);
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -1642,7 +1645,8 @@ void KC_CockpitContents(GUI_Window *window)
             KC_Terminal *term = KC_ShipCommandTerm(session, (EKC_Cmd)c);
             lit = term != NULL && term->running;
         }
-        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], KC_BUTTON_LABELS[b], lit)) KC_SpaceButton(index, b);
+        const char *label = b == EKC_Button_Hangar && session->hangar ? "LAUNCH" : KC_BUTTON_LABELS[b];
+        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], label, lit)) KC_SpaceButton(index, b);
     }
     }
     #undef KC_ART

@@ -69,9 +69,10 @@ them.
   (its build, run or test; never Claude Code), **Code** (the Editor window),
   **Diff** (`git diff HEAD`), **Terminal** (Claude Code's own screen and the
   shells); F7 builds and F6 tests. The cockpit brought to the front is the
-  selected ship: the Project window shows its worktree. **Hide** or Escape put
-  the cockpit away; every session keeps running in the background. Up to 12
-  ships (`KC_MAX_SESSIONS`).
+  selected ship: the Project window shows its worktree. **Hangar** sends
+  the ship to the hangar and puts its cockpit away (**Launch** there brings it
+  back to the orbit); Escape only puts the cockpit away. Every session keeps
+  running in the background. Up to 12 ships (`KC_MAX_SESSIONS`).
 - **Orbit and Project**: the right column is part of the desk: no title bar,
   they are not closed nor moved. The Orbit has two tabs: **Active** (the lanes:
   the ships not in the hangar, the most recently active that fit) and
