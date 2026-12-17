@@ -89,12 +89,22 @@ them.
   opened before), **Options** (fullscreen, music, the GUI font: ShareTech or
   Unifont, the text font: Unifont or pixel, the text size: 1x to 4x with **-**
   and **+**, dock the desk again). **Build and restart** saves the open files,
-  builds the IDE's own checkout (`run/build-linux.sh`; on SteamOS with the
+  syncs the IDE's main checkout (fetch, and its upstream merged), builds it (`run/build-linux.sh`; on SteamOS with the
   compiler of VSCodium's Flatpak), then closes as Exit does and starts the new
   executable in the same process; if the build fails the IDE goes on, with the
   first error at the top and all of them in `bin/restart-build.log`. After it
   the ships that were running resume their conversations, their cockpits open
   again. What they or the terminals were doing is cut.
+- **Restart on a ship** (the cockpit's button, only on ships of Kairos Commander
+  itself) tries that ship's version **without merging it to `dev`**: it merges
+  `dev` (the main checkout's branch) and its upstream into the ship's branch,
+  builds its worktree, uncommitted changes too, and restarts with it. `dev` does
+  not change and nothing is pushed. The menu bar says which version is being
+  tried; **File > Build and restart: back to dev** returns. When there are
+  conflicts (or changes not committed in the way) nothing is merged nor
+  restarted: a window tells the files, and **Send to a new ship** launches one
+  that solves them in its own worktree and brings them to the first if it can.
+  Needs git 2.38.
 
 How Claude Code reports: it runs unchanged in a terminal, started with
 `--settings` hooks that write each event (prompt, tool, task list, permission,
