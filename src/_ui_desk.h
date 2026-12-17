@@ -12,6 +12,7 @@
 // its floating shape and the slots' sizes.
 #include <dlfcn.h>
 #include "_ui_space.h"
+#include "_ui_check.h"
 
 // > INDEX
 Rectangle KC_DeskLimits(void);
@@ -271,14 +272,15 @@ Rectangle KC_DeskLimits(void)
 
 // > MENU
 // The menu bar at the top, ImKairos controls on the screen: File, Recent,
-// Options; each opens its list as a dropdown (an overlay), closed by a click.
+// Options, Project; each opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
+#define KC_MENU_COUNT   4
 #define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_CLOCK_TIME_W 56
 #define KC_CLOCK_HALF_W 48      // Its AM/PM button
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
-static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner;
+static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
 
 // The dropdown of `count` rows under its button, its shadow; then its rows
@@ -349,6 +351,16 @@ static void KC_MenuOptions(void)
     GUI_EndOverlay(menu, !sizing);
 }
 
+// What its ships are told, and whether it is as the other projects
+static void KC_MenuProject(void)
+{
+    static const char *labels[EKC_Rules_Count] = { "AGENTS.md...", "Check structure...", "Check tests...", "Base instructions...", "Commander's instructions..." };
+    Rectangle menu = KC_MenuBegin(EKC_Rules_Count, KC_MENU_W);
+    for (int i = 0; i < EKC_Rules_Count; i++)
+        if (KC_MenuItem(menu, i, labels[i])) KC_RulesOpen((EKC_Rules)i);
+    GUI_EndOverlay(menu, true);
+}
+
 // A project of the history in the Project window and the editor, no ship
 // selected (a cockpit brought to the front selects its ship again)
 void KC_DeskShowProject(const char *path)
@@ -385,15 +397,16 @@ static void KC_DeskMenuBar(void)
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", NULL, KC_MenuProject);
     KC_MenuClock(bar);
     // The last message, up to the clock
-    float message_w = bar.width - 3 * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W;
+    float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
-        Rectangle status = { 3 * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle status = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
     } else if (APP.version[0] != '\0') {
         // Never forgotten which version it is
-        Rectangle version = { 3 * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle version = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
         GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
             TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }

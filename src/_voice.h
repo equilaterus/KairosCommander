@@ -9,6 +9,13 @@
 #include "_session.h"
 
 #define KC_VOICE_MAX_S      180     // A forgotten microphone closes
+// Is anybody heard? SteamOS's noise filter gives digital silence for what it
+// does not take for a near voice, and whisper.cpp makes words up from silence
+#define KC_VOICE_RATE       16000
+#define KC_VOICE_BLOCK      (KC_VOICE_RATE / 10)
+#define KC_VOICE_LOUD       16      // Of 32768, the RMS of a block with sound (-66 dB)
+#define KC_VOICE_SKIP       3       // Blocks at the start: the microphone's click as it opens
+#define KC_VOICE_HEARD      2       // Blocks with sound that are worth writing
 
 typedef enum {
     EKC_Voice_Idle,
@@ -21,6 +28,10 @@ typedef struct {
     EKC_Voice   state;
     KC_Proc     proc;
     double      started;
+    long        heard_at;               // How much of the recording was listened to, in bytes
+    int         blocks;                 // Of a tenth of a second
+    int         loud;                   // Those with sound
+    int         quiet;                  // Without it since the last one that had
     char        file[KC_PATH_MAX];      // The recording; its text is file.txt
     char        *target;                // The field: what is said goes at its end
     size_t      target_size;
@@ -48,6 +59,27 @@ bool KC_VoiceInstalled(void)
     KC_VoicePath("whisper-cli", whisper, sizeof(whisper));
     KC_VoicePath("model.bin", model, sizeof(model));
     return access(whisper, X_OK) == 0 && access(model, R_OK) == 0;
+}
+
+// The level of what was recorded since the last time
+static void KC_VoiceListen(KC_Voice *voice)
+{
+    FILE *file = fopen(voice->file, "rb");
+    if (file == NULL) return;
+    int16_t block[KC_VOICE_BLOCK];
+    if (voice->heard_at == 0) voice->heard_at = 44;     // The WAV header
+    if (fseek(file, voice->heard_at, SEEK_SET) == 0) {
+        while (fread(block, sizeof(block), 1, file) == 1) {
+            double sum = 0;
+            for (int i = 0; i < KC_VOICE_BLOCK; i++) sum += (double)block[i] * block[i];
+            voice->heard_at += (long)sizeof(block);
+            if (voice->blocks++ < KC_VOICE_SKIP) continue;
+            bool loud       = sum > (double)KC_VOICE_LOUD * KC_VOICE_LOUD * KC_VOICE_BLOCK;
+            voice->loud    += loud;
+            voice->quiet    = loud ? 0 : voice->quiet + 1;
+        }
+    }
+    fclose(file);
 }
 
 static void KC_VoiceEnd(KC_Voice *voice)
@@ -89,6 +121,8 @@ bool KC_VoiceStart(KC_Voice *voice, char *target, size_t size, double now)
     voice->target       = target;
     voice->target_size  = size;
     voice->started      = now;
+    voice->heard_at     = 0;
+    voice->blocks       = voice->loud = voice->quiet = 0;
     voice->state        = EKC_Voice_Recording;
     return true;
 }
@@ -143,11 +177,21 @@ static bool KC_VoiceWrite(KC_Voice *voice)
         snprintf(voice->error, sizeof(voice->error), "Nothing recorded");
         return false;
     }
+    KC_VoiceListen(voice);
+    if (voice->loud < KC_VOICE_HEARD) {
+        snprintf(voice->error, sizeof(voice->error), "Not heard: speak nearer, or use another microphone");
+        return false;
+    }
     char whisper[KC_PATH_MAX], model[KC_PATH_MAX];
     KC_VoicePath("whisper-cli", whisper, sizeof(whisper));
     KC_VoicePath("model.bin", model, sizeof(model));
+    // whisper.cpp always works on 30 s (1500): only what was said and some
+    // more takes a third less and writes the same
+    char context[16];
+    long wanted = (long)info.st_size / (2 * KC_VOICE_RATE) * 50 + 512;
+    snprintf(context, sizeof(context), "%ld", wanted < 1500 ? wanted : 0);
     // In the language spoken, without sound effects, the text to file.txt
-    char *argv[] = { whisper, "-m", model, "-f", voice->file, "-l", "auto", "-t", "4", "-nt", "-np", "-sns", "-otxt", "-of", voice->file, NULL };
+    char *argv[] = { whisper, "-m", model, "-f", voice->file, "-l", "auto", "-t", "4", "-nt", "-np", "-sns", "-ac", context, "-otxt", "-of", voice->file, NULL };
     KC_ProcFree(&voice->proc);
     if (!KC_ProcStart(&voice->proc, NULL, argv)) {
         snprintf(voice->error, sizeof(voice->error), "Cannot start whisper-cli");
@@ -161,6 +205,7 @@ bool KC_VoicePoll(KC_Voice *voice, double now)
 {
     if (voice->state == EKC_Voice_Idle) return false;
     if (voice->state == EKC_Voice_Recording && now - voice->started > KC_VOICE_MAX_S) KC_VoiceStop(voice);
+    if (voice->state == EKC_Voice_Recording) KC_VoiceListen(voice);
     if (!KC_ProcPoll(&voice->proc)) return false;
     int status = voice->proc.exit_status;
     if (voice->state == EKC_Voice_Closing && KC_VoiceWrite(voice)) return false;
