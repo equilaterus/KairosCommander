@@ -53,6 +53,8 @@
 #define KC_SESSION_POLL_S   0.25        // Seconds between reads of the events
 #define KC_SESSION_ASLEEP   20          // Times less often, both, in the hangar without Claude Code
 #define KC_USAGE_CHUNK      262144      // Of a transcript, read at a time
+#define KC_USAGE_ID         64
+#define KC_USAGE_NAME       160         // Of a subagent's transcript
 #define KC_USAGE_LINE       67108864    // A longer line of it is not read
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
 // Added to Claude Code's system prompt in a ship: how its images reach the user
@@ -138,14 +140,20 @@ typedef struct {
     long            resets;         // When it starts again, Unix time
 } KC_Limit;
 
-// What a session has used in all. The tokens from its transcript (those of its
-// subagents, in others, are not in it); the cost from its status line
+// What a session has used in all, its subagents too: the tokens from its
+// transcript and theirs, the cost from its status line
 typedef struct {
     long            offset;         // Of the transcript, read up to here
-    char            last[64];       // The last answer counted: each of its blocks is a line that repeats it
+    char            last[KC_USAGE_ID];      // The last answer counted: each of its blocks is a line that repeats it
     long            fresh, cached, out;     // Tokens in, new or from the cache, and out
     double          cost_before, cost;      // Dollars: of its runs before, if the count began again, and of this one
 } KC_Usage;
+
+typedef struct {
+    char            name[KC_USAGE_NAME];    // Under the session's subagents/
+    long            offset;
+    char            last[KC_USAGE_ID];
+} KC_UsageAgentFile;
 
 typedef enum {
     EKC_Ship_Dormant,       // Claude Code is not running: it resumes when selected
@@ -214,6 +222,8 @@ typedef struct {
     long            ctx_tokens, ctx_size;
     char            model[48];
     KC_Usage        usage;
+    KC_UsageAgentFile *agents;              // Its subagents' transcripts, on the heap (KC_SessionFree)
+    int             agent_count, agent_room;
     long            status_mtime;           // Milliseconds
     KC_Limit        limit_hours, limit_week;        // The plan's five hours and its week
     long            limits_at;              // When they were told, milliseconds
@@ -263,7 +273,7 @@ bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
 void    KC_SessionApplyTasks(KC_Session *session, const char *text);
 // Claude Code's status line JSON (its context window, the plan's limits), as it gives it
 void    KC_SessionApplyStatus(KC_Session *session, const char *json);
-// The next piece of its transcript (KC_USAGE_CHUNK, or a whole line if longer)
+// The next piece of its transcript and its subagents' (KC_USAGE_CHUNK, or a whole line if longer)
 // into its usage; false when there was nothing new
 bool    KC_SessionReadUsage(KC_Session *session);
 double  KC_SessionCost(const KC_Session *session);      // Dollars, as Claude Code estimates it at the API's prices
@@ -1172,15 +1182,31 @@ double KC_SessionCost(const KC_Session *session)
     return session->usage.cost_before + session->usage.cost;
 }
 
-// A line of the transcript: an answer of Claude's has the tokens it took
-static void KC_UsageLine(KC_Usage *usage, const char *line)
+// Its place is good until the next one is added
+static KC_UsageAgentFile *KC_UsageAddAgent(KC_Session *session, const char *name)
 {
-    char text[64];
+    if (session->agent_count == session->agent_room) {
+        int room = session->agent_room > 0 ? 2 * session->agent_room : 8;
+        KC_UsageAgentFile *agents = realloc(session->agents, (size_t)room * sizeof(*agents));
+        if (agents == NULL) return NULL;
+        session->agents     = agents;
+        session->agent_room = room;
+    }
+    KC_UsageAgentFile *agent = &session->agents[session->agent_count++];
+    *agent = (KC_UsageAgentFile){ 0 };
+    snprintf(agent->name, sizeof(agent->name), "%s", name);
+    return agent;
+}
+
+// A line of the transcript: an answer of Claude's has the tokens it took
+static void KC_UsageLine(KC_Usage *usage, char last[KC_USAGE_ID], const char *line)
+{
+    char text[KC_USAGE_ID];
     if (strstr(line, "\"usage\"") == NULL || !KC_JsonField(line, "type", text, sizeof(text)) || strcmp(text, "assistant") != 0) return;
     const char *message = KC_JsonGet(line, "message");
     const char *tokens  = message != NULL ? KC_JsonGet(message, "usage") : NULL;
-    if (tokens == NULL || !KC_JsonField(message, "id", text, sizeof(text)) || strcmp(text, usage->last) == 0) return;
-    snprintf(usage->last, sizeof(usage->last), "%s", text);
+    if (tokens == NULL || !KC_JsonField(message, "id", text, sizeof(text)) || strcmp(text, last) == 0) return;
+    snprintf(last, KC_USAGE_ID, "%s", text);
     double value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "input_tokens"), &value))                  usage->fresh  += (long)value;
     if (KC_JsonNumber(KC_JsonGet(tokens, "cache_creation_input_tokens"), &value))   usage->fresh  += (long)value;
@@ -1188,14 +1214,9 @@ static void KC_UsageLine(KC_Usage *usage, const char *line)
     if (KC_JsonNumber(KC_JsonGet(tokens, "output_tokens"), &value))                 usage->out    += (long)value;
 }
 
-bool KC_SessionReadUsage(KC_Session *session)
+// The next piece of a transcript from `offset`; `last` is the last answer counted in it
+static bool KC_UsageRead(KC_Usage *usage, const char *path, long *offset, char last[KC_USAGE_ID])
 {
-    char path[3 * KC_PATH_MAX];
-    struct stat info;
-    KC_Usage *usage = &session->usage;
-    if (!KC_SessionTranscript(session, path, sizeof(path)) || stat(path, &info) != 0 || info.st_size == usage->offset) return false;
-    // Another file than the one it read: from its start
-    if (info.st_size < usage->offset) *usage = (KC_Usage){ .cost_before = usage->cost_before, .cost = usage->cost };
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     char *text = NULL, *end = NULL;
@@ -1204,7 +1225,7 @@ bool KC_SessionReadUsage(KC_Session *session)
         char *bigger = realloc(text, size + 1);
         if (bigger == NULL) { got = 0; break; }
         text = bigger;
-        got  = pread(fd, text, size, usage->offset);
+        got  = pread(fd, text, size, *offset);
         if (got <= 0) break;
         for (end = text + got - 1; end >= text && *end != '\n'; end--) { }
         if (end < text) end = NULL;
@@ -1219,12 +1240,70 @@ bool KC_SessionReadUsage(KC_Session *session)
         for (char *line = text, *next; line != NULL; line = next) {
             next = strchr(line, '\n');
             if (next != NULL) *next++ = '\0';
-            KC_UsageLine(usage, line);
+            KC_UsageLine(usage, last, line);
         }
-        usage->offset  += end + 1 - text;
-        session->dirty  = true;
+        *offset += end + 1 - text;
     }
     free(text);
+    return read;
+}
+
+// Another file than the one it read: all of them again, from their start
+static void KC_UsageAgain(KC_Session *session)
+{
+    KC_Usage *usage = &session->usage;
+    *usage = (KC_Usage){ .cost_before = usage->cost_before, .cost = usage->cost };
+    session->agent_count = 0;
+}
+
+// The transcript of one of its subagents, `name` under their directory: from
+// where it was left, from its start when it is new
+static bool KC_UsageAgent(KC_Session *session, const char *path, const char *name, long size)
+{
+    KC_UsageAgentFile *agent = NULL;
+    for (int i = 0; i < session->agent_count && agent == NULL; i++)
+        if (strcmp(session->agents[i].name, name) == 0) agent = &session->agents[i];
+    if (agent == NULL) agent = KC_UsageAddAgent(session, name);
+    if (agent == NULL || size == agent->offset) return false;
+    if (size < agent->offset) { KC_UsageAgain(session); return true; }
+    return KC_UsageRead(&session->usage, path, &agent->offset, agent->last);
+}
+
+static bool KC_UsageAgents(KC_Session *session, const char *directory, const char *under, int depth)
+{
+    DIR *dir = opendir(directory);
+    if (dir == NULL) return false;
+    bool read = false;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        char path[4 * KC_PATH_MAX], name[KC_USAGE_NAME];
+        struct stat info;
+        size_t length = strlen(entry->d_name);
+        if (entry->d_name[0] == '.' || snprintf(name, sizeof(name), "%s%s", under, entry->d_name) >= (int)sizeof(name)
+            || snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path) || lstat(path, &info) != 0) continue;
+        if (S_ISDIR(info.st_mode) && depth > 0 && length + strlen(under) + 1 < sizeof(name)) {
+            strcat(name, "/");
+            read |= KC_UsageAgents(session, path, name, depth - 1);
+        } else if (S_ISREG(info.st_mode) && length > 6 && strcmp(entry->d_name + length - 6, ".jsonl") == 0)
+            read |= KC_UsageAgent(session, path, name, (long)info.st_size);
+    }
+    closedir(dir);
+    return read;
+}
+
+bool KC_SessionReadUsage(KC_Session *session)
+{
+    char path[3 * KC_PATH_MAX + 16];
+    struct stat info;
+    KC_Usage *usage = &session->usage;
+    if (!KC_SessionTranscript(session, path, 3 * KC_PATH_MAX) || stat(path, &info) != 0) return false;
+    if (info.st_size < usage->offset) KC_UsageAgain(session);
+    bool read = info.st_size != usage->offset && KC_UsageRead(usage, path, &usage->offset, usage->last);
+    // <id>/subagents/, beside <id>.jsonl
+    char *extension = strrchr(path, '.');
+    snprintf(extension, (size_t)(path + sizeof(path) - extension), "/subagents");
+    read |= KC_UsageAgents(session, path, "", 3);
+    session->dirty |= read;
     return read;
 }
 // < CONTEXT
@@ -1487,6 +1566,9 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
 
 void KC_SessionFree(KC_Session *session)
 {
+    free(session->agents);
+    session->agents = NULL;
+    session->agent_count = session->agent_room = 0;
     KC_ProcFree(&session->git);
     KC_ProcFree(&session->setup);
     for (int m = 0; m < session->message_count; m++) free(session->messages[m].text);
@@ -1857,6 +1939,17 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
         KC_Usage usage = { 0 };
         if (sscanf(text, "%ld|%ld|%ld|%ld|%lf|%lf|%63s", &usage.offset, &usage.fresh, &usage.cached, &usage.out,
                 &usage.cost_before, &usage.cost, usage.last) >= 6) session->usage = usage;
+    } else if (strcmp(key, "subagent") == 0) {
+        // offset|the last answer (- without one)|file
+        long offset;
+        char last[KC_USAGE_ID], name[KC_USAGE_NAME];
+        if (sscanf(text, "%ld|%63[^|]|%159[^\n]", &offset, last, name) == 3) {
+            KC_UsageAgentFile *agent = KC_UsageAddAgent(session, name);
+            if (agent != NULL) {
+                agent->offset = offset;
+                if (strcmp(last, "-") != 0) snprintf(agent->last, sizeof(agent->last), "%s", last);
+            }
+        }
     } else if (strcmp(key, "outbox") == 0 && text[0] != '\0') {
         // An instruction that had not arrived: it goes the next time
         KC_SessionOutboxPut(session, text);
@@ -1916,6 +2009,10 @@ bool KC_SessionsSave(const KC_Session *list, int count)
         if (usage->offset > 0 || KC_SessionCost(session) > 0)
             KC_TextAdd(&out, "usage = %ld|%ld|%ld|%ld|%.17g|%.17g|%s\n", usage->offset, usage->fresh, usage->cached, usage->out,
                 usage->cost_before, usage->cost, usage->last);
+        for (int a = 0; a < session->agent_count; a++) {
+            const KC_UsageAgentFile *agent = &session->agents[a];
+            KC_TextAdd(&out, "subagent = %ld|%s|%s\n", agent->offset, agent->last[0] ? agent->last : "-", agent->name);
+        }
         if (session->outbox_state != EKC_Outbox_Empty) {
             text = KC_IniEscapeDup(session->outbox);
             if (text != NULL) KC_TextAdd(&out, "outbox = %s\n", text);

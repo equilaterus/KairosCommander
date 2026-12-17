@@ -369,6 +369,20 @@ static void TestWorktree(void)
     fclose(file);
     while (KC_SessionReadUsage(&session)) { }
     CHECK(session.usage.out == 60 && session.usage.fresh == 204 && session.usage.cached == 10000 && strcmp(session.usage.last, "b") == 0);
+    // Its subagents' count too, also those of a directory inside
+    snprintf(transcript, sizeof(transcript), "mkdir -p '%s/projects/%s/%s/subagents/more'", command, mangled, session.id);
+    CHECK(Run(transcript) == 0);
+    static const char *agents[] = { "agent-1.jsonl", "more/agent-2.jsonl", "agent-1.meta.json" };
+    for (int i = 0; i < 3; i++) {
+        snprintf(transcript, sizeof(transcript), "%s/projects/%s/%s/subagents/%s", command, mangled, session.id, agents[i]);
+        file = fopen(transcript, "w");
+        CHECK(file != NULL);
+        if (file == NULL) return;
+        fprintf(file, ANSWER "\n" ANSWER "\n", "c", "c");
+        fclose(file);
+    }
+    while (KC_SessionReadUsage(&session)) { }
+    CHECK(session.agent_count == 2 && session.usage.out == 120 && session.usage.fresh == 408 && session.usage.cached == 20000);
 
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
@@ -397,7 +411,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].hangar && !loaded[0].integrate);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
-    CHECK(loaded[0].usage.out == 60 && loaded[0].usage.cached == 10000 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
+    CHECK(loaded[0].usage.out == 120 && loaded[0].usage.cached == 20000 && loaded[0].agent_count == 2 && KC_SessionCost(&loaded[0]) == 2 + 0.1234567 && !KC_SessionReadUsage(&loaded[0]));
     // Told the same again after a restart of the IDE: not a run more
     KC_SessionApplyStatus(&loaded[0], "{\"cost\":{\"total_cost_usd\":0.1234567}}");
     CHECK(KC_SessionCost(&loaded[0]) == 2 + 0.1234567);

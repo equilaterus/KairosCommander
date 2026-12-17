@@ -93,7 +93,7 @@ them.
   **Hangar** and **Launch**. **Stats**: what each ship has used in all, the one
   that cost most first: its cost (Claude Code's own estimate, at the API's
   prices; a plan does not bill it), its tokens out, in and read from the cache, from its
-  conversation's file (its subagents count in the cost only).
+  conversation's file and its subagents'.
 - **Commander**: a ship that watches over the others. **Commander**,
   under the Orbit's tabs (or `C`), launches one on the selected ship's project and
   it reports on the fleet; then the button is **Talk to commander**: its cockpit,
