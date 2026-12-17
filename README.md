@@ -46,7 +46,8 @@ them.
 - **Cockpit**: an ImKairos window per ship. Opened, it docks in a free cockpit
   column, or takes the place of the one in front less recently (that session
   goes on); maximize one for the full view. In a column it is compact: the
-  buttons in two rows, the worktree and the systems under the conversation.
+  buttons in two rows, the ship's progress under the conversation, big: its
+  percentage, its tasks OK (and failed), their blocks and the tasks themselves.
   Its **View** button picks how it looks: **Auto** (the default) paints the
   cockpit art when the window is big enough for its monitors to read well and
   only ImKairos controls on the grid when it is not, changing as you resize;
@@ -204,6 +205,11 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   into the field, **Launch** makes a new ship with it. With **Auto: on**, while
   the plan has room (both limits under 90%), the next one goes to a free ship of
   the project: its turn ended with its tasks done and nothing uncommitted.
+- **Wake ships when the limit resets** (Options, off by default): a ship whose
+  turn ended at the plan's limit (Claude Code's `StopFailure` hook, `rate_limit`)
+  is told to go on with its task a minute after the reset its status line gave.
+  Not one in the hangar; nothing happens before that reset is known.
+  `[plan] wake_after_limit` in `settings.ini`.
 - **Talk** (New ship and every cockpit): dictates instead of typing; a second
   click (**Stop**) writes it: in New ship's prompt, in the conversation's field or,
   with **Screen: Claude**, in Claude Code's own prompt. Nothing is sent until you

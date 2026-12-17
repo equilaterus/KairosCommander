@@ -153,6 +153,14 @@ void KC_DeskToggleFullscreen(void)
     if (APP.settings.fullscreen) KC_AppStatus(false, "Fullscreen: F11 leaves it");
 }
 
+void KC_DeskToggleWakeAfterLimit(void)
+{
+    APP.settings.wake_after_limit = !APP.settings.wake_after_limit;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.wake_after_limit ? "The ships stopped at the plan's limit go on when it resets"
+                                                      : "The ships stopped at the plan's limit wait for you");
+}
+
 void KC_DeskToggleKeepFocus(void)
 {
     APP.settings.keep_focus = !APP.settings.keep_focus;
@@ -339,7 +347,7 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(8, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(9, KC_MENU_W);
     if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
     if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
@@ -348,6 +356,8 @@ static void KC_MenuOptions(void)
     bool sizing = KC_MenuTextSize(menu, 5);
     if (KC_MenuItem(menu, 6, "Reset layout  (3 columns)"))                                      KC_DeskResetLayout();
     if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
+    if (KC_MenuItem(menu, 8, APP.settings.wake_after_limit ? "Wake ships when the limit resets: on" : "Wake ships when the limit resets: off"))
+        KC_DeskToggleWakeAfterLimit();
     GUI_EndOverlay(menu, !sizing);
 }
 
