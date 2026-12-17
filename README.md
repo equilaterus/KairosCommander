@@ -86,8 +86,8 @@ them.
   works. An image clicked in the Project window opens there too.
 - **Menu bar**: **File** (New ship, Change project: any project in the Project
   window and the editor, Build and restart, Exit), **Recent** (the projects
-  opened before), **Options** (fullscreen, music, the GUI font: ShareTech or
-  Unifont, the text font: Unifont or pixel, dock the desk again). **Build and
+  opened before), **Options** (fullscreen, music, the GUI font: Unifont or
+  ShareTech, the text font: Unifont or pixel, dock the desk again). **Build and
   restart** saves the open files, builds the IDE's own checkout
   (`run/build-linux.sh`; on SteamOS with the compiler of VSCodium's Flatpak),
   then closes as Exit does and starts the new executable in the same process; if

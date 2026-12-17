@@ -77,6 +77,7 @@ static void TestWorkspace(void)
 
     KC_Settings settings;
     KC_SettingsLoad(&settings);
+    CHECK(settings.gui_unifont && !settings.pixel_font);     // Unifont for every text by default
     settings.font_scale = 2;
     settings.width = 1000;
     CHECK(KC_SettingsSave(&settings));

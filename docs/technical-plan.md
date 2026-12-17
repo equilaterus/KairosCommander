@@ -29,7 +29,7 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
   copies and the text zoom (`doc->zoom`, Text +/-). Tree-sitter is not needed
   for six languages: it would add a library and a generated grammar per
   language.
-- **Look**: ShareTech for the chrome; Gray windows and bars, the editor and
+- **Look**: Unifont for the chrome (ShareTech by choice); Gray windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
   ImKairos's Voronoi wallpaper (its smoke demo's, at half size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas

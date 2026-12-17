@@ -84,7 +84,7 @@ typedef struct {
     bool            maximized;
     int             font_scale;                 // Editor and terminal text: 1x, 2x...
     bool            pixel_font;                 // Terminals, explorer and monitors: raylib's pixel font, not Unifont
-    bool            gui_unifont;                // The windows' chrome in Unifont, not ShareTech
+    bool            gui_unifont;                // The windows' chrome in Unifont (the default), not ShareTech
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
     // The views
@@ -456,7 +456,8 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
 void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
-    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
+    *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .font_scale = 1, .pixel_font = false, .gui_unifont = true,
+                               .music_volume = 0.5f,
                                .ship_speed = 1, .side_width = 0.26f, .orbit_height = 0.5f, .agents_split = 0.5f,
                                .deck_mode = true, .keyboard_opacity = 0.75f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
@@ -479,7 +480,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "[window]\nwidth = %d\nheight = %d\nx = %d\ny = %d\nmaximized = %d\n\n"
         "# Editor and terminal text: 1 = 16 px cells, 2 = 32 px...\n"
         "# font: pixel (raylib's) or unifont, in the terminals, the explorer and the monitors\n"
-        "# gui_font: sharetech or unifont, the windows' titles, buttons and menus\n"
+        "# gui_font: unifont or sharetech, the windows' titles, buttons and menus\n"
         "[text]\nscale = %d\nfont = %s\ngui_font = %s\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"

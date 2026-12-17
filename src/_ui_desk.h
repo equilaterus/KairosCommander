@@ -56,7 +56,7 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
     }
 }
 
-// ShareTech for the chrome, Gray windows and bars, the editor and the
+// Unifont for the chrome (ShareTech by choice: gui_font), Gray windows and bars, the editor and the
 // terminal in Abstractica. Text areas keep Unifont
 // (KC_Mono): monospaced, so columns line up.
 void KC_DeskSetupLook(GUI_Setup *setup)
