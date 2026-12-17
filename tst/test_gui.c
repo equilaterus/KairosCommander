@@ -1233,7 +1233,7 @@ static void TestTalk(void)
     snprintf(voice, sizeof(voice), "%s/voice", base);
     mkdir(voice, 0755);
     static const char *files[3][2] = {
-        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 9000 /dev/zero > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
+        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 20000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
         { "whisper-cli", "#!/bin/sh\nfor f; do :; done\nprintf ' Arregla el menú.\\n' > \"$f.txt\"\n" },
         { "model.bin", "model" },
     };
@@ -1252,9 +1252,22 @@ static void TestTalk(void)
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
     TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
     TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
+    setenv("KC_TEST_SOUND", "/dev/zero", 1);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("silence: it says so, and no made up words", WaitFor(VoiceIdle, 3) && strstr(SPACE.voice.error, "Not heard") != NULL
+        && strcmp(SPACE.new_prompt, "First Arregla el menú.") == 0);
+    unsetenv("KC_TEST_SOUND");
     KC_SpaceTalk(KC_TALK_NEW_SHIP); Frame();
     GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
     TEST_Expect("the window away: nobody listens", VoiceIdle());
+    SPACE.new_prompt[0] = '\0';
+    KC_SpaceOpenNewShip(project); Frames(2);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
+    TEST_Expect("what was already said is written", WaitFor(VoiceIdle, 3));
+    TEST_ExpectString("and waits in the prompt", SPACE.new_prompt, "Arregla el menú.");
     SPACE.new_prompt[0] = '\0';
     TestTalkCockpit();
     unsetenv("KC_VOICE");
