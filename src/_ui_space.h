@@ -1435,7 +1435,7 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     int done, total;
     KC_SessionProgress(session, &done, &total);
     // The window's title has its name: the state, the branch, the view
-    GUI_Text(GUI_MakeBoxColor(narrow ? GUI_GridNextX() : GUI_GridNextXn(2), KC_ShipStateTheme(session->state)),
+    GUI_Text(GUI_MakeBoxColor(narrow ? GUI_GridNextX() : GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), KC_ShipStateTheme(session->state))),
         total > 0 ? TextFormat("%s  %d/%d", KC_ShipStateName(session->state), done, total) : KC_ShipStateName(session->state));
     GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 5)), session->branch[0] ? session->branch : session->dir);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
@@ -1837,7 +1837,7 @@ static void KC_HangarRow(int index)
     KC_Session *session = &APP.sessions[index];
     // Two lines: its name and its context; its state and its buttons
     GUI_GridForCols(3, KC_ROW_H);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), session->hangar ? EGUI_ThemeColor_Gray : KC_ShipStateTheme(session->state)), session->name);
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), session->hangar ? EGUI_ThemeColor_Gray : KC_ShipStateTheme(session->state))), session->name);
     char ctx[24] = "ctx ?";
     if (session->ctx_known) snprintf(ctx, sizeof(ctx), "ctx %d%%", (int)session->ctx_percent);
     GUI_Text(GUI_MakeBox(GUI_GridNextX()), ctx);

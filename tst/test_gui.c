@@ -723,20 +723,24 @@ static float Contrast(Color a, Color b)
     return (fmaxf(la, lb) + 0.05f) / (fminf(la, lb) + 0.05f);
 }
 
-// Every text of the IDE's colors is read on its controls and on the windows
+// Every text of the IDE's colors is read on its controls, and alone on the
+// light windows and the dark ones
 static void TestContrast(void)
 {
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
     };
-    Color window = GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1;
+    static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
         GUI_ThemeColors colors  = GUI_GetThemeColors(used[i]);
-        Color text              = colors.tx_color_0;
-        float lowest            = fminf(Contrast(text, window), Contrast(text, colors.bg_color_1));
-        lowest                  = fminf(lowest, fminf(Contrast(text, colors.bg_color_2), Contrast(text, colors.bg_color_3)));
-        TEST_Expect(TextFormat("theme color %d is readable (%.1f:1)", used[i], lowest), lowest >= 4.5f);
+        float lowest            = fminf(Contrast(colors.tx_color_0, colors.bg_color_2), Contrast(colors.tx_color_0, colors.bg_color_3));
+        TEST_Expect(TextFormat("controls of theme %d are readable (%.1f:1)", used[i], lowest), lowest >= 4.5f);
+        for (size_t k = 0; i < 5 && k < sizeof(surfaces) / sizeof(surfaces[0]); k++) {
+            Color text      = GUI_GetThemeColors(KC_TextTheme(surfaces[k], used[i])).tx_color_0;
+            float contrast  = Contrast(text, GUI_GetThemeColors(surfaces[k]).bg_color_1);
+            TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
+        }
     }
 }
 

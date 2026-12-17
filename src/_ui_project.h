@@ -105,7 +105,7 @@ static void KC_ExplorerPrompt(void)
         struct stat info;
         bool is_dir = stat(APP.prompt_path, &info) == 0 && S_ISDIR(info.st_mode);
         GUI_GridForXY(0, KC_ROW_H, 0);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Red),
+        GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Red)),
             TextFormat("Delete %s%s?", KC_Basename(APP.prompt_path), is_dir ? " (only if empty)" : ""));
         GUI_GridForCols(2, KC_ROW_H);
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Delete", NULL)) KC_ExplorerConfirm();
@@ -229,7 +229,7 @@ void KC_ExplorerContents(GUI_Window *window)
         return;
     }
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), ships ? KC_ShipStateTheme(ship->state) : EGUI_ThemeColor_Gray),
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), KC_TextTheme(GUI_GetThemeColor(), ships ? KC_ShipStateTheme(ship->state) : EGUI_ThemeColor_Gray)),
         ships ? TextFormat("%s  -  branch %s", ship->name, ship->branch[0] ? ship->branch : "(not a repository)") : TextFormat("Project %s", APP.project));
     GUI_GridForCols(4, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "+File", NULL)) KC_ExplorerOpenPrompt(EKC_Prompt_NewFile);
@@ -310,7 +310,7 @@ void KC_LauncherContents(GUI_Window *window)
 
     // Recent projects
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Abstractica), "Recent projects");
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Abstractica)), "Recent projects");
     if (APP.history.count == 0) {
         GUI_GridForXY(0, KC_ROW_H, 0);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "(none yet)");
@@ -333,7 +333,7 @@ void KC_LauncherContents(GUI_Window *window)
     // Folder browser
     KC_BrowseLoad();
     GUI_GridForXY(0, KC_ROW_H, 0);
-    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Abstractica), TextFormat("Browse: %s", APP.browse_dir));
+    GUI_Text(GUI_MakeBoxColor(GUI_GridNextY(), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Abstractica)), TextFormat("Browse: %s", APP.browse_dir));
     GUI_GridForCols(3, KC_ROW_H);
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Up", NULL)) {
         char *slash = strrchr(APP.browse_dir, '/');

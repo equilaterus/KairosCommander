@@ -32,24 +32,24 @@ void    KC_DeskFrame(GUI_State *state, bool update);
 static const char *KC_WIN_TITLES[EKC_Win_Count] = { "Project", "Editor", "Terminal" };
 static void (*KC_WIN_CONTENTS[EKC_Win_Count])(GUI_Window *) = { KC_ExplorerContents, KC_EditorContents, KC_TerminalContents };
 
-// ImKairos's pastel palettes (light text on a middle gray, about 2:1) in the
-// same hues with dark backgrounds: every text is read on its own controls and
-// on the windows (Gray), at 4.5:1 or more (TestContrast)
+// ImKairos's pastel palettes, whose light text is hardly read (about 2:1):
+// the same panels with dark text, and controls light enough for it, at 4.5:1
+// or more (TestContrast). On a dark surface their text takes KC_TextTheme
 static void KC_DeskSetupColors(GUI_Theme *theme)
 {
-    theme->colors[EGUI_ThemeColor_Gray]         = GUI_MakeThemeColors(
-        (Color){ 228, 240, 238, 255 }, (Color){ 164, 184, 182, 255 },
-        (Color){ 104, 136, 134, 255 }, (Color){  48,  66,  66, 255 }, (Color){  34,  48,  48, 255 }, (Color){  24,  60,  62, 255 });
-    theme->colors[EGUI_ThemeColor_Green]        = GUI_MakeThemeColors(
-        (Color){ 214, 238, 188, 255 }, (Color){ 164, 190, 138, 255 },
-        (Color){ 128, 160,  92, 255 }, (Color){  60,  78,  42, 255 }, (Color){  54,  78,  36, 255 }, (Color){  38,  60,  24, 255 });
-    theme->colors[EGUI_ThemeColor_Red]          = GUI_MakeThemeColors(
-        (Color){ 255, 204, 194, 255 }, (Color){ 212, 152, 142, 255 },
-        (Color){ 196, 104,  92, 255 }, (Color){  98,  44,  40, 255 }, (Color){ 104,  44,  40, 255 }, (Color){  76,  28,  26, 255 });
-    theme->colors[EGUI_ThemeColor_Orange]       = GUI_MakeThemeColors(
-        (Color){ 255, 220, 180, 255 }, (Color){ 214, 170, 126, 255 },
-        (Color){ 216, 146,  92, 255 }, (Color){ 100,  60,  32, 255 }, (Color){ 112,  66,  32, 255 }, (Color){  82,  46,  20, 255 });
-    theme->colors[EGUI_ThemeColor_Abstractica].tx_color_0 = (Color){ 204, 206, 214, 255 };
+    static const struct { EGUI_ThemeColor theme; Color text, dim, control, focus; } dark_text[] = {
+        { EGUI_ThemeColor_Gray,   { 10, 20, 20, 255 }, { 36, 52, 52, 255 }, { 112, 140, 140, 255 }, { 148, 178, 176, 255 } },
+        { EGUI_ThemeColor_Green,  { 14, 30,  4, 255 }, { 38, 58, 22, 255 }, { 142, 172,  98, 255 }, { 166, 196, 122, 255 } },
+        { EGUI_ThemeColor_Red,    { 52,  6,  4, 255 }, { 84, 28, 24, 255 }, { 214, 140, 128, 255 }, { 232, 164, 152, 255 } },
+        { EGUI_ThemeColor_Orange, { 46, 18,  2, 255 }, { 78, 42, 18, 255 }, { 222, 160, 104, 255 }, { 238, 184, 132, 255 } },
+    };
+    for (size_t i = 0; i < sizeof(dark_text) / sizeof(dark_text[0]); i++) {
+        GUI_ThemeColors *colors = &theme->colors[dark_text[i].theme];
+        colors->tx_color_0      = dark_text[i].text;
+        colors->tx_color_1      = dark_text[i].dim;
+        colors->bg_color_2      = dark_text[i].control;
+        colors->bg_color_3      = dark_text[i].focus;
+    }
 }
 
 // ShareTech for the chrome, Gray windows and bars, the editor and the
@@ -174,7 +174,7 @@ static void KC_DeskMenuBar(void)
     // The last message, at the right
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { 3 * 96 + 16, 0, bar.width - 3 * 96 - 24, KC_MENU_H };
-        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? EGUI_ThemeColor_Red : KC_LOOK_MENU), APP.status);
+        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
     }
 }
 // < MENU

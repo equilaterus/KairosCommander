@@ -36,10 +36,25 @@ void    KC_MonoSetScale(KC_Mono *mono, int scale);
 void    KC_MonoGlyph(const KC_Mono *mono, int codepoint, float x, float y, Color tint);
 float   KC_MonoText(const KC_Mono *mono, const char *text, float x, float y, float max_x, Color tint);
 int     KC_MonoWidth(int codepoint);
+EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color);
 void    KC_DrawScrollbar(Rectangle track, float offset, float content, float visible, bool vertical);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
+
+// The theme for a colored text (GUI_Text has no background) on a surface:
+// Gray, Green, Red and Orange have dark text, for the light windows (Gray)
+EGUI_ThemeColor KC_TextTheme(EGUI_ThemeColor surface, EGUI_ThemeColor color)
+{
+    if (surface == EGUI_ThemeColor_Gray) return color == EGUI_ThemeColor_Abstractica ? EGUI_ThemeColor_Gray : color;
+    switch (color) {
+    case EGUI_ThemeColor_Gray:      return EGUI_ThemeColor_KairosEditor;
+    case EGUI_ThemeColor_Green:     return EGUI_ThemeColor_KairosGreen;
+    case EGUI_ThemeColor_Red:       return EGUI_ThemeColor_KairosRed;
+    case EGUI_ThemeColor_Orange:    return EGUI_ThemeColor_KairosOrange;
+    default:                        return color;
+    }
+}
 
 bool KC_MonoLoad(KC_Mono *mono, int scale)
 {

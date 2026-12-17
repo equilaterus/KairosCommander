@@ -86,7 +86,7 @@ static void KC_EditorBanners(GUI_Document *doc, int index)
 {
     if (doc->conflict) {
         GUI_GridForCols(5, KC_ROW_H);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(3), EGUI_ThemeColor_Red), "Changed on disk while you have unsaved changes");
+        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(3), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Red)), "Changed on disk while you have unsaved changes");
         if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Red), "Reload disk", NULL)) {
             GUI_DocReload(doc);
             KC_AppStatus(false, "Reloaded %s from disk: Ctrl+Z brings your text back", KC_Basename(doc->path));
@@ -97,13 +97,13 @@ static void KC_EditorBanners(GUI_Document *doc, int index)
         }
     } else if (doc->missing) {
         GUI_GridForCols(5, KC_ROW_H);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(3), EGUI_ThemeColor_Red), "Deleted on disk");
+        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(3), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Red)), "Deleted on disk");
         if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save again", NULL)) KC_AppSaveDoc(index);
         if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Close", NULL)) KC_AppCloseDoc(index);
     }
     if (APP.prompt == EKC_Prompt_CloseDoc && APP.prompt_doc == index) {
         GUI_GridForCols(5, KC_ROW_H);
-        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), EGUI_ThemeColor_Red), TextFormat("%s has unsaved changes", KC_Basename(doc->path)));
+        GUI_Text(GUI_MakeBoxColor(GUI_GridNextXn(2), KC_TextTheme(GUI_GetThemeColor(), EGUI_ThemeColor_Red)), TextFormat("%s has unsaved changes", KC_Basename(doc->path)));
         if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), "Save, close", NULL)) {
             APP.prompt = EKC_Prompt_None;
             if (KC_AppSaveDoc(index)) KC_AppCloseDoc(index);

@@ -262,8 +262,8 @@ static void KC_KeyboardDrawKey(const KC_Key *key, Rectangle cell)
            || (key->kind == EKC_Key_Accent && KC_KB.accent);
     bool enter = key->code == KEY_ENTER;
     bool character = key->kind == EKC_Key_Char && key->code != ' ';
-    Color fill = on     ? GUI_GetThemeColors(EGUI_ThemeColor_Orange).bg_color_2
-               : enter  ? GUI_GetThemeColors(EGUI_ThemeColor_Green).bg_color_2
+    Color fill = on     ? GUI_GetThemeColors(EGUI_ThemeColor_KairosOrange).bg_color_1
+               : enter  ? GUI_GetThemeColors(EGUI_ThemeColor_KairosGreen).bg_color_1
                : key->kind == EKC_Key_Char ? (Color){ 62, 62, 70, 255 } : (Color){ 34, 34, 38, 255 };
     DrawRectangleRec(cell, fill);
     GUI_DrawBorders(cell, (Color){ 104, 104, 114, 255 }, (Color){ 16, 16, 18, 255 }, 2, false);
