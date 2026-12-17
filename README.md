@@ -96,6 +96,11 @@ them.
   `sessions/<id>/fleet.md` and carries out the files it writes in
   `sessions/<id>/orders/` (`hangar <ship>`, `launch <ship>`,
   `tell <id> <instruction>`).
+  Its protocol (what it may do, when a ship is done, how the work is integrated,
+  how it speaks) is [`assets/commander.md`](assets/commander.md): it comes with
+  the repository, every commander loads it when its Claude Code starts, and you
+  change how yours works by editing it. It follows each project's own rules
+  (AGENTS.md, CLAUDE.md) first.
 - **Images**: when a ship's messages name image files (paths or markdown
   links, relative to its worktree), the cockpit lists them over the
   instruction field; one opens in the **Image** window (fitted, read again when

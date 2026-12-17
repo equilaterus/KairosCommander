@@ -50,21 +50,14 @@
 // What the Orbit's buttons ask a commander
 #define KC_COMMANDER_PROMPT "Fleet report"
 #define KC_COMMANDER_CLEAN  "Clean up the fleet: hide the ships that are done"
-// And in a commander (its directory, twice): the fleet, its orders, how it speaks
-#define KC_COMMANDER_SYSTEM " You are a COMMANDER. The other ships are Claude Code sessions, each in its own git worktree; " \
-    "you watch over them for the user.\n" \
-    "FLEET: read %s/fleet.md before every report. The IDE keeps it current: id, state, hangar, context, uncommitted " \
-    "changes, branch, directory, task. What is committed, pushed or merged you check with git in each directory, without changing anything.\n" \
-    "ORDERS: with the Write tool, a new file %s/orders/<any name>.txt, one order per line: `hangar <id>` hides a ship " \
-    "(its session goes on), `launch <id>` brings it back, `tell <id> <instruction>` gives its Claude Code an instruction, in the same " \
-    "line, and wakes it up if it was not running: only what the user asked for or approved. A second later fleet.md tells the result under Orders: confirm it there. " \
-    "When the user asks to hide the ships that are done, those are the ones not working, with a conversation, nothing uncommitted " \
-    "and their commits in the development branch; leave the others and say why. Do not do the ships' work nor touch their files unless asked.\n" \
-    "HOW YOU SPEAK: as an executive summary, always the overview first. One line with the verdict; one table, at most 4 narrow " \
-    "columns, a few words per cell; then at most 3 bullets, only what the user has to decide or do. Under 15 lines. No paragraphs, " \
-    "no account of how you checked, no paths or hashes. Zoom into a ship or a subject only when the user asks, again with lists " \
-    "and tables. Use the user's language; until they write, the one of the ships' tasks (`" KC_COMMANDER_PROMPT "` and `" \
-    KC_COMMANDER_CLEAN "` are the IDE's buttons: they do not tell the user's language)."
+// And in a commander: the protocol of this file, its directory for {SESSION}.
+// The other, when the file is missing: enough to give orders
+#define KC_COMMANDER_FILE   "assets/commander.md"
+#define KC_COMMANDER_MAX    24576       // Of the file
+#define KC_COMMANDER_SYSTEM "You are a COMMANDER: you watch over the other ships for the user, in short summaries. " \
+    "They are in {SESSION}/fleet.md; you order with files {SESSION}/orders/<any name>.txt, a line each: " \
+    "`hangar <id>`, `launch <id>` or `tell <id> <instruction>`."
+#define KC_CLAUDE_ARGS_MAX  65536       // Room for the arguments of Claude Code
 #define KC_FLEET_S          1.0         // Between writes of a commander's fleet.md, when it changed
 #define KC_OUTBOX_ENTER_S   0.3         // From the text typed to its Enter
 #define KC_OUTBOX_CONFIRM_S 8.0         // Claude Code idle and no UserPromptSubmit: Enter again, then failed
@@ -1038,6 +1031,29 @@ const char *KC_ClaudePath(char *out, size_t size)
     return out;
 }
 
+// A commander's system prompt: the ships' own, then its protocol with its
+// directory in it. Its length, as snprintf
+static size_t KC_CommanderSystem(const char *directory, char *out, size_t size)
+{
+    static char protocol[KC_COMMANDER_MAX];
+    size_t got = 0;
+    FILE *file = fopen(KC_COMMANDER_FILE, "r");
+    if (file != NULL) {
+        got = fread(protocol, 1, sizeof(protocol) - 1, file);
+        fclose(file);
+    }
+    protocol[got] = '\0';
+    if (got == 0) snprintf(protocol, sizeof(protocol), "%s", KC_COMMANDER_SYSTEM);
+    size_t at = (size_t)snprintf(out, size, "%s\n\n", KC_SESSION_SYSTEM);
+    const char *mark = "{SESSION}", *next;
+    for (const char *p = protocol; *p != '\0' && at < size; p = next != NULL ? next + strlen(mark) : "") {
+        next = strstr(p, mark);
+        int length = next != NULL ? (int)(next - p) : (int)strlen(p);
+        at += (size_t)snprintf(out + at, size - at, "%.*s%s", length, p, next != NULL ? directory : "");
+    }
+    return at;
+}
+
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
 {
     static const char *events_names[] = {
@@ -1083,7 +1099,7 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
         snprintf(orders, sizeof(orders), "%s/orders", status);
         mkdir(orders, 0700);
         system = store + at;
-        at += (size_t)snprintf(system, size - at, KC_SESSION_SYSTEM KC_COMMANDER_SYSTEM, status, status) + 1;
+        at += KC_CommanderSystem(status, system, size - at) + 1;
         if (at >= size) return 0;
     }
     char *claude = store + at;

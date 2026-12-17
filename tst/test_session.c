@@ -314,7 +314,8 @@ static void WriteOrder(const KC_Session *commander, const char *name, const char
 static void TestCommander(void)
 {
     static KC_Session ships[2];
-    char plain[600], store[16384], text[4096], path[KC_PATH_MAX], name[96];
+    static char store[KC_CLAUDE_ARGS_MAX];
+    char plain[600], text[4096], path[KC_PATH_MAX], name[96];
     char *argv[16];
     snprintf(plain, sizeof(plain), "%s/commander", base);
     mkdir(plain, 0755);
@@ -325,6 +326,14 @@ static void TestCommander(void)
     CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
     snprintf(name, sizeof(name), "sessions/%s/orders/", ships[0].id);
     CHECK(strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL && strstr(argv[8], "image") != NULL);
+    // The protocol of the repository, whole: its orders, the buttons, its directory
+    CHECK(strstr(argv[8], "{SESSION}") == NULL && strstr(argv[8], "# You are a COMMANDER") != NULL && strstr(argv[8], "`tell <id> <instruction>`") != NULL);
+    CHECK(strstr(argv[8], "`" KC_COMMANDER_PROMPT "`") != NULL && strstr(argv[8], "`" KC_COMMANDER_CLEAN "`") != NULL);
+    // Without the file, what it needs to give orders
+    char here[KC_PATH_MAX];
+    CHECK(getcwd(here, sizeof(here)) != NULL && chdir(base) == 0);
+    CHECK(KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9 && strstr(argv[8], "COMMANDER") != NULL && strstr(argv[8], name) != NULL);
+    CHECK(chdir(here) == 0 && KC_SessionClaudeArgs(&ships[0], store, sizeof(store), argv, 16) == 9);
     // Its permissions are part of the same JSON, whole
     const char *permissions = KC_JsonGet(argv[2], "permissions");
     CHECK(permissions != NULL && KC_JsonGet(argv[2], "statusLine") != NULL && *KC_JsonSkip(argv[2]) == '\0');

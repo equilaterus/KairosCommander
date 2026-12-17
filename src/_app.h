@@ -950,7 +950,7 @@ void KC_AppSaveSessions(void)
 // a new conversation, or the session's own resumed
 static void KC_AppStartClaude(KC_Session *session)
 {
-    char store[16384];
+    static char store[KC_CLAUDE_ARGS_MAX];
     char *argv[16];
     if (KC_SessionClaudeArgs(session, store, sizeof(store), argv, 16) == 0) return;
     if (session->term >= 0) {

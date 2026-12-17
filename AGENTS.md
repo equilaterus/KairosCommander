@@ -49,6 +49,11 @@
   nearest-neighbor scaling; the art comes from `run/build-art.sh` (`docs/art.md`),
   text and data on it are drawn by the program. A session's worktree is never
   removed by the IDE.
+- A commander's protocol is `assets/commander.md`, read when its Claude Code
+  starts (`KC_CommanderSystem`). What a commander learns that serves every user
+  goes there, not in code nor in a memory of one machine; nothing in it of this
+  project or of one user. A new order goes in `KC_AppPollCommander`, that file and
+  the tests. Keep in it the texts of the Orbit's buttons (`KC_COMMANDER_*`).
 - Unsaved text must survive anything: keep the `unsaved/` copies working.
 - Configuration is human-readable INI outside the project. A project never needs
   a workspace file; `.kairos-commander.ini` is optional and only holds commands.
