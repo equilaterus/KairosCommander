@@ -19,8 +19,10 @@ void    KC_TerminalStartClaude(const char *mode);
 
 void KC_TerminalStartClaude(const char *mode)
 {
-    char *plain[]       = { "claude", NULL };
-    char *with_mode[]   = { "claude", (char *)mode, NULL };
+    char claude[KC_PATH_MAX];
+    KC_ClaudePath(claude, sizeof(claude));
+    char *plain[]       = { claude, NULL };
+    char *with_mode[]   = { claude, (char *)mode, NULL };
     const char *title   = mode == NULL ? "claude" : strcmp(mode, "--continue") == 0 ? "claude -c" : "claude -r";
     KC_AppNewTerminal(title, mode == NULL ? plain : with_mode);
 }

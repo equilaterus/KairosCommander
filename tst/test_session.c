@@ -312,6 +312,51 @@ static void TestAutoName(void)
     CHECK(strcmp(name, "game") == 0);
 }
 
+static void MakeProgram(const char *home, const char *relative)
+{
+    char command[1200];
+    snprintf(command, sizeof(command), "f='%s/%s'; mkdir -p \"$(dirname \"$f\")\" && : > \"$f\" && chmod +x \"$f\"", home, relative);
+    CHECK(Run(command) == 0);
+}
+
+// Where claude is looked for, from the last place to the first
+static void TestClaudePath(void)
+{
+    char home[300], bin[320], found[KC_PATH_MAX], expected[KC_PATH_MAX];
+    char *old_home = strdup(getenv("HOME") ? getenv("HOME") : "");
+    char *old_path = strdup(getenv("PATH") ? getenv("PATH") : "");
+    char *old_claude = getenv("KC_CLAUDE") ? strdup(getenv("KC_CLAUDE")) : NULL;
+    snprintf(home, sizeof(home), "%s/home", base);
+    snprintf(bin, sizeof(bin), "%s/bin", home);
+    unsetenv("KC_CLAUDE");
+    setenv("HOME", home, 1);
+#define FOUND(path_value) (setenv("PATH", path_value, 1), KC_ClaudePath(found, sizeof(found)), setenv("PATH", old_path, 1), found)
+    CHECK(strcmp(FOUND("/nowhere"), "claude") == 0);
+    // The newest version by number (2.1.100 after 2.1.99), only with its binary
+#define EXTENSIONS ".var/app/com.vscodium.codium/data/codium/extensions/anthropic.claude-code-"
+    MakeProgram(home, ".vscode/extensions/anthropic.claude-code-2.1.99-linux-x64/resources/native-binary/claude");
+    MakeProgram(home, EXTENSIONS "2.1.100-linux-x64/resources/native-binary/claude");
+    MakeProgram(home, EXTENSIONS "2.2.0-linux-x64/package.json");
+    snprintf(expected, sizeof(expected), "%s/%s", home, EXTENSIONS "2.1.100-linux-x64/resources/native-binary/claude");
+    CHECK(strcmp(FOUND("/nowhere"), expected) == 0);
+    MakeProgram(home, ".local/bin/claude");
+    snprintf(expected, sizeof(expected), "%s/.local/bin/claude", home);
+    CHECK(strcmp(FOUND("/nowhere"), expected) == 0);
+    MakeProgram(home, "bin/claude");
+    snprintf(expected, sizeof(expected), "%s/claude", bin);
+    CHECK(strcmp(FOUND(bin), expected) == 0);
+    setenv("KC_CLAUDE", "/my/claude", 1);
+    CHECK(strcmp(FOUND(bin), "/my/claude") == 0);
+#undef EXTENSIONS
+#undef FOUND
+    if (old_claude != NULL) setenv("KC_CLAUDE", old_claude, 1);
+    else unsetenv("KC_CLAUDE");
+    setenv("HOME", old_home, 1);
+    free(old_home);
+    free(old_path);
+    free(old_claude);
+}
+
 int main(void)
 {
     snprintf(base, sizeof(base), "/tmp/kc-test-session-XXXXXX");
@@ -327,6 +372,7 @@ int main(void)
     TestEvents();
     TestOutbox();
     TestAutoName();
+    TestClaudePath();
     TestWorktree();
 
     char command[400];

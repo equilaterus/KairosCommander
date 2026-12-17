@@ -173,6 +173,9 @@ bool    KC_SessionEventsDir(const KC_Session *session, char *out, size_t size);
 void    KC_SessionApplyStatus(KC_Session *session, const char *json);
 // Claude Code keeps its conversation: there is something to resume
 bool    KC_SessionHasConversation(const KC_Session *session);
+// The claude executable: KC_CLAUDE, the PATH, its installer's directories, or the
+// one inside the newest VS Code / VSCodium extension; "claude" when there is none
+const char *KC_ClaudePath(char *out, size_t size);
 // The argv to start Claude Code for it (resuming its conversation), in `store`
 int     KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max);
 void    KC_SessionProgress(const KC_Session *session, int *done, int *total);
@@ -928,6 +931,71 @@ bool KC_SessionHasConversation(const KC_Session *session)
     return access(path, F_OK) == 0;
 }
 
+static bool KC_IsProgram(const char *path)
+{
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, X_OK) == 0;
+}
+
+const char *KC_ClaudePath(char *out, size_t size)
+{
+    // KC_CLAUDE: another program in its place (the tests' stand-in)
+    const char *claude = getenv("KC_CLAUDE");
+    if (claude != NULL && claude[0] != '\0') {
+        snprintf(out, size, "%s", claude);
+        return out;
+    }
+    const char *path = getenv("PATH");
+    while (path != NULL && *path != '\0') {
+        size_t length = strcspn(path, ":");
+        snprintf(out, size, "%.*s/claude", (int)length, path);
+        if (length > 0 && KC_IsProgram(out)) return out;
+        path += length + (path[length] == ':');
+    }
+    const char *home = getenv("HOME");
+    if (home != NULL && home[0] != '\0') {
+        static const char *places[] = { ".local/bin/claude", ".claude/local/claude" };
+        for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+            snprintf(out, size, "%s/%s", home, places[i]);
+            if (KC_IsProgram(out)) return out;
+        }
+        // The editors' extension brings its own; an update leaves the old
+        // version's directory for a while, so the newest
+        static const char *editors[] = {
+            ".vscode/extensions", ".vscode-oss/extensions",
+            ".var/app/com.vscodium.codium/data/codium/extensions",
+            ".var/app/com.visualstudio.code/data/vscode/extensions",
+        };
+        char best[KC_PATH_MAX] = "";
+        int newest[3] = { -1, -1, -1 };
+        for (size_t i = 0; i < sizeof(editors) / sizeof(editors[0]); i++) {
+            char directory[KC_PATH_MAX], found[KC_PATH_MAX];
+            snprintf(directory, sizeof(directory), "%s/%s", home, editors[i]);
+            DIR *dir = opendir(directory);
+            if (dir == NULL) continue;
+            struct dirent *entry;
+            while ((entry = readdir(dir)) != NULL) {
+                int v[3];
+                if (sscanf(entry->d_name, "anthropic.claude-code-%d.%d.%d", &v[0], &v[1], &v[2]) != 3) continue;
+                int order = 0;
+                for (int n = 0; n < 3 && order == 0; n++) order = (v[n] > newest[n]) - (v[n] < newest[n]);
+                if (order <= 0) continue;
+                snprintf(found, sizeof(found), "%s/%s/resources/native-binary/claude", directory, entry->d_name);
+                if (!KC_IsProgram(found)) continue;
+                memcpy(newest, v, sizeof(newest));
+                snprintf(best, sizeof(best), "%s", found);
+            }
+            closedir(dir);
+        }
+        if (best[0] != '\0') {
+            snprintf(out, size, "%s", best);
+            return out;
+        }
+    }
+    snprintf(out, size, "claude");
+    return out;
+}
+
 int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, char *argv[], int max)
 {
     static const char *events_names[] = {
@@ -960,10 +1028,10 @@ int KC_SessionClaudeArgs(const KC_Session *session, char *store, size_t size, ch
     char *id = store + at;
     at += (size_t)snprintf(id, size - at, "%s", session->id) + 1;
     if (at >= size) return 0;
+    char *claude = store + at;
+    KC_ClaudePath(claude, size - at);
     int count = 0;
-    // KC_CLAUDE: another program in its place (the tests' stand-in)
-    const char *claude = getenv("KC_CLAUDE");
-    argv[count++] = (char *)(claude != NULL && claude[0] != '\0' ? claude : "claude");
+    argv[count++] = claude;
     argv[count++] = "--settings";
     argv[count++] = settings;
     argv[count++] = "-n";

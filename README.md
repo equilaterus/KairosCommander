@@ -86,7 +86,9 @@ How Claude Code reports: it runs unchanged in a terminal, started with
 end of turn) to `~/.config/kairos-commander/sessions/<id>/events/`, read and
 deleted by the IDE, and a status line command that writes its context window
 to `sessions/<id>/status.json` (in these sessions it replaces your own status
-line). Nothing is changed in your Claude Code configuration.
+line). Nothing is changed in your Claude Code configuration. `claude` is taken
+from the `PATH`, `~/.local/bin`, `~/.claude/local` or, without those, the newest
+Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
 
 - **Steam Deck mode** (Options, on by default): a see-through keyboard on the
   screen while a text field, the editor or a terminal is written. It goes to the
