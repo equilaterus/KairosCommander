@@ -636,6 +636,29 @@ static void TestShips(void)
     TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
         || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
     TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Back].width > KC_BUTTON_W);
+    // File > Restart: the ships awake and their cockpits, told to the next one
+    char ships[200], expected[200];
+    GUI_RestoreWindow(KC_SHIP_WIN_ID(0)); Frame();
+    KC_DeskAwakeShips(ships, sizeof(ships));
+    snprintf(expected, sizeof(expected), "%s:1,", session->id);
+    TEST_Expect("restart: the running ship and its cockpit are kept", strcmp(ships, expected) == 0);
+    KC_SpaceCloseCockpit(0);
+    KC_AppFreeTerminal(session->term);
+    KC_AppListTerminals();
+    session->term = -1; session->state = EKC_Ship_Dormant; Frame();
+    KC_DeskWakeShips("unknown:1,"); Frame();
+    TEST_Expect("restart: a ship that is gone wakes nothing", session->state == EKC_Ship_Dormant && !KC_SpaceCockpitShown(0));
+    KC_DeskWakeShips(ships); Frame();
+    TEST_Expect("restart: Claude Code and the cockpit are back", session->term >= 0 && APP.terms[session->term].running && KC_SpaceCockpitShown(0));
+    char executable[KC_PATH_MAX];
+    snprintf(executable, sizeof(executable), "%s", APP.executable);
+    snprintf(APP.executable, sizeof(APP.executable), "%s/none", base);
+    KC_AppRestart();
+    TEST_Expect("restart: without an executable the IDE goes on", !APP.quit && !APP.restart && APP.status_error);
+    snprintf(APP.executable, sizeof(APP.executable), "%s", executable);
+    KC_AppRestart();
+    TEST_Expect("restart: it quits to start again", APP.quit && APP.restart);
+    APP.quit = APP.restart = false;
     TEST_Expect("sessions are saved", KC_SessionsSave(APP.sessions, APP.session_count));
 }
 

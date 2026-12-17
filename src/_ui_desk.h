@@ -25,6 +25,10 @@ void    KC_DeskDockAll(void);
 void    KC_DeskCapture(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
+// Across a restart: the ships whose Claude Code runs, "id:cockpit shown," each,
+// the selected one last; the same ships resumed, their cockpits open again
+void    KC_DeskAwakeShips(char *out, size_t size);
+void    KC_DeskWakeShips(const char *ships);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -120,10 +124,11 @@ static bool KC_MenuItem(Rectangle menu, int row, const char *label)
 
 static void KC_MenuFile(void)
 {
-    Rectangle menu = KC_MenuBegin(3, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
     if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, "Exit"))                   APP.quit = true;
+    if (KC_MenuItem(menu, 2, "Restart"))                KC_AppRestart();
+    if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
 
@@ -178,6 +183,37 @@ static void KC_DeskMenuBar(void)
     }
 }
 // < MENU
+
+// > RESTART
+static void KC_DeskAwakeShip(int index, char *out, size_t size)
+{
+    const KC_Session *session = &APP.sessions[index];
+    if (session->term < 0 || !APP.terms[session->term].running) return;
+    size_t at = strlen(out);
+    snprintf(out + at, size - at, "%s:%d,", session->id, KC_SpaceCockpitShown(index));
+}
+
+void KC_DeskAwakeShips(char *out, size_t size)
+{
+    out[0] = '\0';
+    for (int i = 0; i < APP.session_count; i++)
+        if (i != APP.session) KC_DeskAwakeShip(i, out, size);
+    if (KC_AppSession() != NULL) KC_DeskAwakeShip(APP.session, out, size);
+}
+
+void KC_DeskWakeShips(const char *ships)
+{
+    char id[sizeof(APP.sessions[0].id)];
+    int shown, length;
+    for (; sscanf(ships, "%39[^:]:%d,%n", id, &shown, &length) == 2; ships += length) {
+        for (int i = 0; i < APP.session_count; i++) {
+            if (strcmp(APP.sessions[i].id, id) != 0) continue;
+            if (shown) KC_SpaceOpenCockpit(i);
+            else if (APP.sessions[i].state == EKC_Ship_Dormant) KC_AppStartClaude(&APP.sessions[i]);
+        }
+    }
+}
+// < RESTART
 
 static bool KC_DeskVisible(EKC_Win win)
 {

@@ -40,6 +40,23 @@ static void KC_OnSignal(int signal_number)
     APP.quit = true;
 }
 
+// The executable again in this same process (a debugger goes on with it), as it
+// was started but for the project in its arguments: it is already a ship
+static int KC_RestartNow(const char *program, const char *ships)
+{
+    char *rest = KC_ScriptRest() != NULL ? strdup(KC_ScriptRest()) : NULL;
+    if (rest != NULL) setenv("KC_SCRIPT", rest, 1);
+    else unsetenv("KC_SCRIPT");
+    free(rest);
+    setenv("KC_RESTART_SHIPS", ships, 1);
+    if (chdir(APP.launch_dir) != 0) perror(APP.launch_dir);
+    // What the libraries left open is not for the new one
+    for (int fd = 3, count = (int)sysconf(_SC_OPEN_MAX); fd < count && fd < 4096; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    execl(APP.executable, program, (char *)NULL);
+    perror(APP.executable);
+    return 1;
+}
+
 static double KC_Milliseconds(struct timespec from)
 {
     struct timespec now;
@@ -128,6 +145,11 @@ int main(int argc, char **argv)
     KC_DeskOpenLauncher(false);
     KC_DeskSetupLayout();
     KC_DeskDockAll();
+    // After File > Restart: not for the processes started from here
+    char ships[KC_MAX_SESSIONS * 48] = "";
+    if (getenv("KC_RESTART_SHIPS") != NULL) snprintf(ships, sizeof(ships), "%s", getenv("KC_RESTART_SHIPS"));
+    unsetenv("KC_RESTART_SHIPS");
+    KC_DeskWakeShips(ships);
     if (argc > 1 || APP.session_count == 0) KC_SpaceOpenNewShip(argc > 1 ? argv[1] : NULL);
     KC_AppStatus(false, "Kairos Commander ready: %d ship%s in orbit", APP.session_count, APP.session_count == 1 ? "" : "s");
 
@@ -149,6 +171,7 @@ int main(int argc, char **argv)
         if (frames == 180) fprintf(stderr, "KC_METRICS rss_kib=%ld\n", KC_DeskMemoryKiB());
     }
 
+    KC_DeskAwakeShips(ships, sizeof(ships));
     KC_SaveWindowSettings();
     KC_AppCloseProject();
     // Claude Code ends with the IDE; each session resumes the next time
@@ -166,5 +189,6 @@ int main(int argc, char **argv)
     GUI_UnloadSetup(&KC_GUI_SETUP);
     GUI_UnloadState(&KC_GUI_STATE);
     CloseWindow();
+    if (APP.restart) return KC_RestartNow(argv[0], ships);
     return 0;
 }

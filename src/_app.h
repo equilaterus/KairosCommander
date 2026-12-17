@@ -153,6 +153,8 @@ typedef struct {
     double          last_activity;
     bool            opening_project;
     bool            quit;
+    bool            restart;        // After quitting, the executable again (File > Restart)
+    char            executable[KC_PATH_MAX];
 } KC_App;
 
 static KC_App APP;
@@ -190,6 +192,7 @@ KC_Session *KC_AppSession(void);
 bool    KC_AppSendToClaude(const char *text);
 void    KC_AppAnswerPermission(bool allow);
 void    KC_AppSaveSessions(void);
+void    KC_AppRestart(void);        // Quits, and starts the executable on the disk
 void    KC_AppCloseTerminal(int order_index);
 KC_Terminal *KC_AppSelectedTerminal(void);
 bool    KC_AppTerminalFocused(void);    // Any terminal's screen has the keyboard
@@ -231,6 +234,9 @@ void KC_AppStatus(bool error, const char *format, ...)
 
 void KC_AppInit(void)
 {
+    // Now: once a build replaces it, its link says "(deleted)"
+    ssize_t length = readlink("/proc/self/exe", APP.executable, sizeof(APP.executable) - 1);
+    APP.executable[length > 0 ? length : 0] = '\0';
     APP.doc_selected    = -1;
     APP.term_selected   = -1;
     APP.doc_strip       = (GUI_Tabs){ .selected = &APP.doc_selected, .tabs = APP.doc_tabs, .clicked = -1, .right_clicked = -1 };
@@ -239,6 +245,16 @@ void KC_AppInit(void)
     KC_SettingsLoad(&APP.settings);
     KC_HistoryLoad(&APP.history);
     KC_WorkspaceDefault(&APP.workspace);
+}
+
+// Not while a build has it removed or it did not compile: the IDE goes on
+void KC_AppRestart(void)
+{
+    if (access(APP.executable, X_OK) != 0) {
+        KC_AppStatus(true, "Cannot restart: no executable in %s", APP.executable);
+        return;
+    }
+    APP.restart = APP.quit = true;
 }
 
 // > UNSAVED TEXT

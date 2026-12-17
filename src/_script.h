@@ -15,6 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
+//   restart                  File > Restart; the commands after it run in the new one
 //   hide                     every window minimized
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
@@ -36,6 +37,7 @@
 
 // > INDEX
 void    KC_ScriptStep(double now);
+const char *KC_ScriptRest(void);    // The commands not run yet, NULL without any
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -123,6 +125,7 @@ static void KC_ScriptRun(char *command)
             if (GUI_CTX.state->window_s[i].id != 0) GUI_MinimizeWindow(GUI_CTX.state->window_s[i].id);
     }
     else if (strcmp(command, "quit") == 0)      APP.quit = true;
+    else if (strcmp(command, "restart") == 0)   KC_AppRestart();
     else if (strcmp(command, "ship") == 0) {
         char *name = strchr(argument, '|'), *prompt = NULL;
         if (name != NULL) { *name++ = '\0'; prompt = strchr(name, '|'); }
@@ -153,19 +156,25 @@ static void KC_ScriptRun(char *command)
     }
 }
 
+static const char *KC_SCRIPT_AT;
+
+const char *KC_ScriptRest(void)
+{
+    return KC_SCRIPT_AT != NULL && *KC_SCRIPT_AT != '\0' ? KC_SCRIPT_AT : NULL;
+}
+
 // Runs the next command when the last wait is over
 void KC_ScriptStep(double now)
 {
-    static const char *script;
     static double resume_at;
-    if (script == NULL) script = getenv("KC_SCRIPT");
-    if (script == NULL || *script == '\0' || now < resume_at) return;
-    const char *end = strchr(script, ';');
-    size_t length = end ? (size_t)(end - script) : strlen(script);
+    if (KC_SCRIPT_AT == NULL) KC_SCRIPT_AT = getenv("KC_SCRIPT");
+    if (KC_SCRIPT_AT == NULL || *KC_SCRIPT_AT == '\0' || now < resume_at) return;
+    const char *end = strchr(KC_SCRIPT_AT, ';');
+    size_t length = end ? (size_t)(end - KC_SCRIPT_AT) : strlen(KC_SCRIPT_AT);
     char command[1024];
-    snprintf(command, sizeof(command), "%.*s", (int)length, script);
-    script = end ? end + 1 : script + length;
-    while (*script == ' ') script++;
+    snprintf(command, sizeof(command), "%.*s", (int)length, KC_SCRIPT_AT);
+    KC_SCRIPT_AT = end ? end + 1 : KC_SCRIPT_AT + length;
+    while (*KC_SCRIPT_AT == ' ') KC_SCRIPT_AT++;
     char *text = command;
     while (*text == ' ') text++;
     if (strncmp(text, "wait ", 5) == 0) resume_at = now + atof(text + 5);
