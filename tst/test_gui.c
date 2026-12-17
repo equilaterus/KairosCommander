@@ -582,6 +582,15 @@ static void TestShipRestart(const char *repo)
         repo, session->dir, repo, repo);
     TEST_Expect("a project that builds the IDE, ahead of its ship", system(command) == 0);
     KC_SpaceOpenCockpit(0); Frames(2);
+    TEST_Expect("the IDE's own project, integrating: Run integrated, no Restart", KC_AppIsItself(repo) && KC_AppShipRun(0) == EKC_ShipRun_Integrated
+        && KC_SpaceButtonRect(0, EKC_Button_Restart).width == 0 && KC_SpaceButtonRect(0, EKC_Button_Run).width > 0);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Run));
+    TEST_ExpectString("which restarts the IDE with the main checkout", APP.restart_root, repo);
+    RestartEnds();
+    TEST_Expect("not a second IDE", APP.quit && APP.restart && strncmp(APP.executable, repo, strlen(repo)) == 0);
+    APP.quit = APP.restart = false;
+    KC_AppSetIntegrate(0, false); Frames(2);
+    TEST_Expect("not integrating: Restart instead of Run", KC_AppShipRun(0) == EKC_ShipRun_Restart && KC_SpaceButtonRect(0, EKC_Button_Run).width == 0);
     Click(KC_SpaceButtonRect(0, EKC_Button_Restart));
     GUI_Window *window = GUI_GetWindow(KC_RESTART_ID);
     TEST_Expect("RESTART asks first", window != NULL && !window->minimized && !APP.rebuild.running && !APP.quit && KC_RESTART_GO.width > 0);
@@ -875,9 +884,32 @@ static void TestShips(void)
     TEST_Click(Center(run)); Frame();
     TEST_Release(); Frame();
     TEST_Expect("RUN starts the run", KC_ShipCommandTerm(session, EKC_Cmd_Run) != NULL && KC_ShipCommandTerm(session, EKC_Cmd_Run)->running);
+    TEST_Expect("Integrate on: the integrated version, built first, in the ship's terminal", KC_AppShipRun(0) == EKC_ShipRun_Integrated
+        && WaitTerminal("built-in-repo", 5));
     KC_SpaceButton(0, EKC_Button_Stop);
     TEST_Expect("STOP stops the run", WaitFor(ShipRunStopped, 5));
     TEST_Expect("and Claude Code goes on", APP.terms[session->term].running && APP.terms[session->term].stop_time == 0);
+    session->integrate = false;
+    KC_SpaceButton(0, EKC_Button_Run);
+    KC_Terminal *version = KC_ShipCommandTerm(session, EKC_Cmd_Run);
+    char where[KC_PATH_MAX] = "", link[64];
+    snprintf(link, sizeof(link), "/proc/%d/cwd", (int)version->pid);
+    for (double until = RealTime() + 5; strcmp(where, session->dir) != 0 && RealTime() < until; Frame()) {
+        ssize_t length = readlink(link, where, sizeof(where) - 1);
+        where[length > 0 ? length : 0] = '\0';
+    }
+    TEST_Expect("Integrate off: the ship's own version", KC_AppShipRun(0) == EKC_ShipRun_Version);
+    TEST_ExpectString("in its worktree", where, session->dir);
+    KC_SpaceButton(0, EKC_Button_Stop);
+    TEST_Expect("it stops too", WaitFor(ShipRunStopped, 5));
+    session->integrate = true;
+    char branch[96];
+    KC_AppMainBranch(branch, sizeof(branch));
+    KC_AppRunIntegrated();
+    TEST_Expect("Project > Run dev: the main checkout's branch", branch[0] != '\0' && strcmp(branch, session->branch) != 0
+        && KC_ShipCommandTerm(session, EKC_Cmd_Run)->running && WaitTerminal("built-in-repo", 5));
+    KC_SpaceButton(0, EKC_Button_Stop);
+    TEST_Expect("and stops", WaitFor(ShipRunStopped, 5));
     KC_SpaceButton(0, EKC_Button_Code); Frame();
     GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
     TEST_Expect("CODE shows the editor", editor != NULL && !editor->minimized);
@@ -1547,7 +1579,7 @@ static void TestRules(void)
 {
     KC_DeskShowProject(project); Frames(3);
     SPACE.new_prompt[0] = '\0';
-    Vector2 menu = { 3 * 96 + 48, KC_MENU_H / 2.0f }, item = { 3 * 96 + 60, KC_MENU_H + KC_ROW_H * 0.5f };
+    Vector2 menu = { 3 * 96 + 48, KC_MENU_H / 2.0f }, item = { 3 * 96 + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
     for (int i = 0; i < 2; i++) {
         TEST_IN.mouse = i == 0 ? menu : item; Frame();
         TEST_Click(TEST_IN.mouse); Frame();

@@ -351,13 +351,18 @@ static void KC_MenuOptions(void)
     GUI_EndOverlay(menu, !sizing);
 }
 
-// What its ships are told, and whether it is as the other projects
+// Its main checkout run; what its ships are told, and whether it is as the
+// other projects
 static void KC_MenuProject(void)
 {
     static const char *labels[EKC_Rules_Count] = { "AGENTS.md...", "Check structure...", "Check tests...", "Base instructions...", "Commander's instructions..." };
-    Rectangle menu = KC_MenuBegin(EKC_Rules_Count, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(EKC_Rules_Count + 1, KC_MENU_W);
+    char branch[96], home[KC_PATH_MAX];
+    bool open = KC_AppMainBranch(branch, sizeof(branch));
+    if (open) KC_SyncMainCheckout(APP.project, home, sizeof(home));
+    if (KC_MenuItem(menu, 0, TextFormat("Run %s%s", open ? branch : "dev", open && KC_AppIsItself(home) ? ": build and restart" : ""))) KC_AppRunIntegrated();
     for (int i = 0; i < EKC_Rules_Count; i++)
-        if (KC_MenuItem(menu, i, labels[i])) KC_RulesOpen((EKC_Rules)i);
+        if (KC_MenuItem(menu, i + 1, labels[i])) KC_RulesOpen((EKC_Rules)i);
     GUI_EndOverlay(menu, true);
 }
 

@@ -15,6 +15,7 @@
 //   sh command        an outside process (as Claude Code editing files)
 //   key enter|up|down|esc|tab|space|ctrl-c
 //   build | run | test | stop | dock | float <window> | quit
+//   run dev                  Project > Run dev
 //   restart [N]              File > Build and restart, or ship N's version (synced and built first); the commands after it run in the new one
 //   layout                   Options > Reset layout
 //   tasks text               the selected ship's tasks.md (\n: a new line)
@@ -128,7 +129,7 @@ static void KC_ScriptRun(char *command)
         if (system(argument) != 0) fprintf(stderr, "KC_SCRIPT sh failed\n");
     }
     else if (strcmp(command, "build") == 0)     KC_AppRunCommand(EKC_Cmd_Build);
-    else if (strcmp(command, "run") == 0)       KC_AppRunCommand(EKC_Cmd_Run);
+    else if (strcmp(command, "run") == 0)       { if (strcmp(argument, "dev") == 0) KC_AppRunIntegrated(); else KC_AppRunCommand(EKC_Cmd_Run); }
     else if (strcmp(command, "test") == 0)      KC_AppRunCommand(EKC_Cmd_Test);
     else if (strcmp(command, "stop") == 0)      KC_AppStop();
     else if (strcmp(command, "dock") == 0)      KC_DeskDockAll();

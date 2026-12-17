@@ -79,6 +79,14 @@ typedef enum {
     EKC_Restart_Waits,          // Built; a ship's worktree is being made
 } EKC_Restart;
 
+// What a ship's first button runs (KC_AppShipRun)
+typedef enum {
+    EKC_ShipRun_Project,        // No branch of its own: the project, as F5
+    EKC_ShipRun_Version,        // Integrate off: its worktree
+    EKC_ShipRun_Integrated,     // Integrate on: the main checkout, where its work goes
+    EKC_ShipRun_Restart,        // Integrate off on Kairos Commander itself: the IDE restarts with its version
+} EKC_ShipRun;
+
 // Monospaced text for the editor and the terminals: Unifont, drawn in cells
 typedef struct {
     Font            font;
@@ -245,6 +253,13 @@ void    KC_AppSaveSessions(void);
 // ship's worktree), then quits and starts it; conflicts or a build that fails
 // leave the IDE as it was. Without a checkout, the executable on the disk again
 void    KC_AppRestart(void);
+bool    KC_AppIsItself(const char *root);   // A checkout of Kairos Commander, the IDE's own project
+EKC_ShipRun KC_AppShipRun(int index);
+// The main checkout of the open project (dev), built first: nobody built there
+// what was integrated. In a terminal of the open project, its run; of Kairos
+// Commander itself, the IDE restarts with it instead of opening a second one
+void    KC_AppRunIntegrated(void);
+bool    KC_AppMainBranch(char *out, size_t size);      // The one it runs; false without a project
 // The same with a ship's worktree: its version, without merging it to dev
 void    KC_AppRestartShip(int index);
 void    KC_AppRestartAsk(int index);        // The Restart window for it, anew
@@ -456,12 +471,23 @@ void KC_AppRestart(void)
     KC_AppRestartFrom(KC_AppBuilds(home) ? home : root, -1);
 }
 
-bool KC_AppShipRestarts(int index)
+bool KC_AppIsItself(const char *root)
 {
     char path[KC_PATH_MAX + 32];
-    if (index < 0 || index >= APP.session_count || !APP.sessions[index].worktree) return false;
-    snprintf(path, sizeof(path), "%s/src/_ui_desk.h", APP.sessions[index].dir);
-    return access(path, R_OK) == 0 && KC_AppBuilds(APP.sessions[index].dir);
+    snprintf(path, sizeof(path), "%s/src/_ui_desk.h", root);
+    return access(path, R_OK) == 0 && KC_AppBuilds(root);
+}
+
+bool KC_AppShipRestarts(int index)
+{
+    return index >= 0 && index < APP.session_count && APP.sessions[index].worktree && KC_AppIsItself(APP.sessions[index].dir);
+}
+
+EKC_ShipRun KC_AppShipRun(int index)
+{
+    if (index < 0 || index >= APP.session_count || !KC_SessionCanIntegrate(&APP.sessions[index])) return EKC_ShipRun_Project;
+    if (APP.sessions[index].integrate) return EKC_ShipRun_Integrated;
+    return KC_AppShipRestarts(index) ? EKC_ShipRun_Restart : EKC_ShipRun_Version;
 }
 
 void KC_AppRestartShip(int index)
@@ -844,17 +870,10 @@ int KC_AppCommandSlot(EKC_Cmd command)
     return -1;
 }
 
-// Build, run, test or clean, in its own terminal tab (reused next time).
-// Unsaved files are saved first.
-void KC_AppRunCommand(EKC_Cmd command)
+// `text` in `directory`, as the `command` of the open project: in its own
+// terminal tab (reused next time). Unsaved files are saved first.
+static void KC_AppRunIn(EKC_Cmd command, const char *name, const char *directory, const char *text)
 {
-    const char *text = KC_CommandText(command);
-    const char *name = KC_CommandName(command);
-    if (!APP.project_open) return;
-    if (text[0] == '\0') {
-        KC_AppStatus(true, "No %s command: add it to %s (Commands button)", name, KC_PROJECT_INI);
-        return;
-    }
     int slot = KC_AppCommandSlot(command);
     if (slot >= 0 && APP.terms[slot].running) {
         KC_AppSelectTermSlot(slot);
@@ -868,18 +887,21 @@ void KC_AppRunCommand(EKC_Cmd command)
         KC_TermInit(&APP.terms[slot], 24, 80);
         APP.term_view[slot] = 0;
         APP.term_sb_seen[slot] = 0;
-        if (!KC_TermSpawnCommand(&APP.terms[slot], name, APP.project, text)) {
+        if (!KC_TermSpawnCommand(&APP.terms[slot], name, directory, text)) {
             KC_AppStatus(true, "Cannot start %s", name);
             return;
         }
         KC_AppSelectTermSlot(slot);
     } else {
         char *argv[] = { "/bin/sh", "-c", (char *)text, NULL };
-        slot = KC_AppNewTerminal(name, argv);
+        slot = KC_AppSpawnTerminal(directory, name, argv);
         if (slot < 0) return;
+        APP.term_owner[slot] = APP.owner;       // Also when it runs somewhere else
+        KC_AppListTerminals();
+        KC_AppSelectTermSlot(slot);
         APP.term_command[slot] = command;
     }
-    char banner[KC_COMMAND_MAX + 64];
+    char banner[2 * KC_COMMAND_MAX + 200];
     snprintf(banner, sizeof(banner), "\033[7m %s \033[0m %s\r\n", name, text);
     KC_TermEcho(&APP.terms[slot], banner);
     APP.last_command        = command;
@@ -889,6 +911,47 @@ void KC_AppRunCommand(EKC_Cmd command)
     APP.term_started[slot]  = APP.command_started;
     APP.term_ended[slot]    = 0;
     KC_AppStatus(false, "Running %s: %s", name, text);
+}
+
+// Build, run, test or clean of the open project
+void KC_AppRunCommand(EKC_Cmd command)
+{
+    const char *text = KC_CommandText(command);
+    const char *name = KC_CommandName(command);
+    if (!APP.project_open) return;
+    if (text[0] == '\0') KC_AppStatus(true, "No %s command: add it to %s (Commands button)", name, KC_PROJECT_INI);
+    else KC_AppRunIn(command, name, APP.project, text);
+}
+
+bool KC_AppMainBranch(char *out, size_t size)
+{
+    char home[KC_PATH_MAX];
+    out[0] = '\0';
+    if (!APP.project_open) return false;
+    KC_SyncMainCheckout(APP.project, home, sizeof(home));
+    if (!KC_SyncBranch(home, out, size)) snprintf(out, size, "main checkout");
+    return true;
+}
+
+void KC_AppRunIntegrated(void)
+{
+    char home[KC_PATH_MAX], branch[96], name[110], text[2 * KC_COMMAND_MAX + 16];
+    KC_Commands commands;
+    if (!KC_AppMainBranch(branch, sizeof(branch))) { KC_AppStatus(true, "No project is open"); return; }
+    KC_SyncMainCheckout(APP.project, home, sizeof(home));
+    if (KC_AppIsItself(home)) {
+        if (!APP.rebuild.running) KC_AppRestartFrom(home, -1);
+        return;
+    }
+    KC_CommandsLoad(home, &commands);
+    if (commands.run[0] == '\0') {
+        KC_AppStatus(true, "No run command in %s: add it to its %s", home, KC_PROJECT_INI);
+        return;
+    }
+    if (commands.build[0] != '\0') snprintf(text, sizeof(text), "(%s) && (%s)", commands.build, commands.run);
+    else snprintf(text, sizeof(text), "%s", commands.run);
+    snprintf(name, sizeof(name), "run %s", branch);
+    KC_AppRunIn(EKC_Cmd_Run, name, home, text);
 }
 
 // Stops the last command if it runs, otherwise the selected terminal

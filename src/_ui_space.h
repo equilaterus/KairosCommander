@@ -88,7 +88,7 @@ typedef enum {
     EKC_Button_Diff,
     EKC_Button_Terminal,
     EKC_Button_Hangar,      // To the hangar; launched again when it is there
-    EKC_Button_Restart,     // Only on a ship of Kairos Commander itself
+    EKC_Button_Restart,     // Instead of Run on a ship of Kairos Commander itself that does not integrate
     EKC_Button_Count
 } EKC_Button;
 
@@ -256,15 +256,28 @@ static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST"
 static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
 #define KC_COCKPIT_BUTTON_COUNT 5
 
-// Those of a ship, RESTART after STOP when it has one; how many
+// Those of a ship, RESTART instead of RUN when that is how its version is
+// tried; how many
 static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
 {
     int count = 0;
     for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        out[count++] = KC_COCKPIT_BUTTONS[k];
-        if (KC_COCKPIT_BUTTONS[k] == EKC_Button_Stop && KC_AppShipRestarts(index)) out[count++] = EKC_Button_Restart;
+        bool restarts = KC_COCKPIT_BUTTONS[k] == EKC_Button_Run && KC_AppShipRun(index) == EKC_ShipRun_Restart;
+        out[count++] = restarts ? EKC_Button_Restart : KC_COCKPIT_BUTTONS[k];
     }
     return count;
+}
+
+// What the button says: RUN, which of the two versions; NULL, its own label
+static const char *KC_CockpitLabel(int index, EKC_Button button, bool caps)
+{
+    if (button == EKC_Button_Hangar && APP.sessions[index].hangar) return caps ? "LAUNCH" : "Launch";
+    if (button != EKC_Button_Run) return NULL;
+    switch (KC_AppShipRun(index)) {
+    case EKC_ShipRun_Version:       return caps ? "RUN THIS VERSION" : "Run this version";
+    case EKC_ShipRun_Integrated:    return caps ? "RUN INTEGRATED" : "Run integrated";
+    default:                        return NULL;
+    }
 }
 
 // Colorway of each button in buttons.png: gray, petrol, orange, red
@@ -1044,7 +1057,10 @@ void KC_SpaceButton(int index, EKC_Button button)
     }
     switch (button) {
     case EKC_Button_Build:  KC_AppRunCommand(EKC_Cmd_Build); break;
-    case EKC_Button_Run:    KC_AppRunCommand(EKC_Cmd_Run); break;
+    case EKC_Button_Run:
+        if (KC_AppShipRun(index) == EKC_ShipRun_Integrated) KC_AppRunIntegrated();
+        else KC_AppRunCommand(EKC_Cmd_Run);
+        break;
     case EKC_Button_Test:   KC_AppRunCommand(EKC_Cmd_Test); break;
     case EKC_Button_Stop:   KC_AppStop(); break;
     case EKC_Button_Code: {
@@ -1834,7 +1850,7 @@ static void KC_OutputScreen(int index, Rectangle screen)
     float row = APP.mono.ch;
     Rectangle area = { screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 };
     KC_Terminal *run = KC_ShipCommandTerm(&APP.sessions[index], EKC_Cmd_Run);
-    if (run == NULL) KC_ScreenText("RUN starts the project here", area.x, area.y, area.x + area.width, KC_CRT_DIM);
+    if (run == NULL) KC_ScreenText(KC_AppShipRun(index) == EKC_ShipRun_Integrated ? "RUN starts the integrated version here" : "RUN starts the project here", area.x, area.y, area.x + area.width, KC_CRT_DIM);
     else KC_TermTail(run, area, run->running ? KC_CRT_TEXT : KC_CRT_DIM);
 }
 // < MONITORS
@@ -1854,8 +1870,16 @@ static bool KC_CockpitButton(Rectangle rect, int colorway, const char *label, bo
         DrawRectangleLinesEx(rect, 1, (Color){ 20, 22, 24, 255 });
     }
     Rectangle face = { rect.x, rect.y + (pressed ? 1 : 0), rect.width, rect.height * 0.9f };
-    KC_ScreenCentered(label, (Rectangle){ face.x + 1, face.y + 1, face.width, face.height }, (Color){ 10, 10, 12, 220 });
-    KC_ScreenCentered(label, face, colorway == 0 ? KC_CRT_WHITE : (Color){ 250, 236, 210, 255 });
+    // A label wider than the button in two lines, its last word below
+    const char *rest = strlen(label) * APP.mono.cw > face.width - 8 ? strrchr(label, ' ') : NULL;
+    char first[32];
+    snprintf(first, sizeof(first), "%.*s", (int)(rest != NULL ? rest - label : (long)strlen(label)), label);
+    const char *lines[2] = { first, rest != NULL ? rest + 1 : "" };
+    for (int i = 0; i < (rest != NULL ? 2 : 1); i++) {
+        Rectangle line = { face.x, face.y + (rest != NULL ? (i - 0.5f) * APP.mono.ch : 0), face.width, face.height };
+        KC_ScreenCentered(lines[i], (Rectangle){ line.x + 1, line.y + 1, line.width, line.height }, (Color){ 10, 10, 12, 220 });
+        KC_ScreenCentered(lines[i], line, colorway == 0 ? KC_CRT_WHITE : (Color){ 250, 236, 210, 255 });
+    }
     if (over) GUI_CTX.temp->cursor = EGUI_Cursor_Default;
     return over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
@@ -1937,7 +1961,7 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
         if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
         if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]),
-                b == EKC_Button_Hangar && session->hangar ? "Launch" : labels[b], NULL))
+                KC_CockpitLabel(index, b, false) != NULL ? KC_CockpitLabel(index, b, false) : labels[b], NULL))
             KC_SpaceButton(index, b);
     }
     if (narrow && integrates) {
@@ -1984,6 +2008,7 @@ void KC_CockpitContents(GUI_Window *window)
     }
     bool with_art = KC_CockpitWantsArt(window, index);
     cockpit->art = with_art;
+    memset(cockpit->buttons, 0, sizeof(cockpit->buttons));      // Not all of them are drawn every time
     if (!with_art) KC_CockpitCompact(window, index);
     float scale = fminf(area.width / KC_SPACE_W, area.height / KC_SPACE_H);
     if (scale >= 2 || (APP.settings.whole_scale && scale >= 1)) scale = floorf(scale);
@@ -2000,7 +2025,7 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    // Five or six buttons in the eight sockets: the middle ones
+    // Five buttons in the eight sockets: the middle ones
     EKC_Button buttons[KC_SOCKETS];
     int count = KC_CockpitButtons(index, buttons);
     for (int k = 0; k < count; k++) {
@@ -2018,7 +2043,8 @@ void KC_CockpitContents(GUI_Window *window)
             KC_Terminal *term = KC_ShipCommandTerm(session, (EKC_Cmd)c);
             lit = term != NULL && term->running;
         }
-        const char *label = b == EKC_Button_Hangar && session->hangar ? "LAUNCH" : KC_BUTTON_LABELS[b];
+        const char *label = KC_CockpitLabel(index, b, true);
+        if (label == NULL) label = KC_BUTTON_LABELS[b];
         if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], label, lit)) KC_SpaceButton(index, b);
     }
     }
