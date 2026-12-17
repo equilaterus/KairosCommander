@@ -170,7 +170,9 @@ static void TestEditorFind(void)
     TEST_Expect("Escape closes it and gives the editor the keyboard", !APP.find_open && GUI_IsFocused(doc) && !doc->show_matches);
     Press(KEY_LEFT_CONTROL, KEY_EQUAL);
     Frame();
-    TEST_Expect("Text + zooms the editor's text", APP.mono.scale == 2 && doc->zoom == 2);
+    TEST_Expect("Text + zooms the editor's text", APP.mono.scale == 1.5f && doc->zoom == 1.5f);
+    TEST_Expect("1.5x has its own glyphs, the same characters", IsFontValid(APP.mono.font_half) && APP.mono.font_half.glyphCount == APP.mono.font.glyphCount
+        && APP.mono.font_half.glyphs[APP.mono.glyph[0x2588]].value == 0x2588);
     Press(KEY_LEFT_CONTROL, KEY_MINUS);
     Frame();
     TEST_Expect("Text - back", doc->zoom == 1);
@@ -480,7 +482,7 @@ static void TestShips(void)
     }
     KC_Settings kept;
     KC_SettingsLoad(&kept);
-    TEST_Expect("Options > Text size + twice, the menu open", APP.mono.scale == 3 && kept.font_scale == 3);
+    TEST_Expect("Options > Text size + twice, the menu open", APP.mono.scale == 2 && kept.font_scale == 2);
     for (int i = 0; i < 3; i++) {
         TEST_IN.mouse = less; Frame();
         TEST_Click(less); Frame();

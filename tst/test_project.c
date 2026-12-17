@@ -77,11 +77,11 @@ static void TestWorkspace(void)
 
     KC_Settings settings;
     KC_SettingsLoad(&settings);
-    settings.font_scale = 2;
+    settings.font_scale = 1.5f;
     settings.width = 1000;
     CHECK(KC_SettingsSave(&settings));
     KC_SettingsLoad(&settings);
-    CHECK(settings.font_scale == 2 && settings.width == 1000);
+    CHECK(settings.font_scale == 1.5f && settings.width == 1000);
 }
 
 static void TestCommands(void)

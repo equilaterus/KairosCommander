@@ -62,7 +62,8 @@ typedef struct {
     Font            font;
     int16_t         *glyph;         // Glyph index of each BMP codepoint, -1 if none
     int             fallback;
-    int             scale;
+    Font            font_half;      // The same at 24 px for 1.5x, loaded the first time it is used
+    float           scale;          // 1, 1.5, 2, 3 or 4
     float           cw, ch;         // Cell size in pixels
     bool            pixel;          // ASCII and Latin-1 from raylib's pixel font, the rest from Unifont
 } KC_Mono;
