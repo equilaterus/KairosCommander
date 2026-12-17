@@ -54,6 +54,13 @@ static void KC_DeskSetupColors(GUI_Theme *theme)
         colors->bg_color_2      = dark_text[i].control;
         colors->bg_color_3      = dark_text[i].focus;
     }
+    // The same windows with a dark title bar, darker in front, its text white
+    GUI_ThemeColors *light  = &theme->colors[KC_LOOK_TITLE_LIGHT], *dark = &theme->colors[KC_LOOK_TITLE_DARK];
+    *light                  = theme->colors[EGUI_ThemeColor_Gray];
+    light->bg_color_2       = (Color){ 52, 70, 70, 255 };
+    light->bg_color_3       = (Color){ 24, 36, 36, 255 };
+    *dark                   = theme->colors[EGUI_ThemeColor_Abstractica];
+    light->tx_color_0       = dark->tx_color_0 = WHITE;
 }
 
 // ShareTech for the chrome, Gray windows and bars, the editor and the
@@ -255,7 +262,7 @@ void KC_DeskOpenWindow(EKC_Win win)
     GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_WIN_ID(win), KC_WIN_CONTENTS[win]);
     opt.title           = KC_WIN_TITLES[win];
     opt.focused_face    = false;
-    opt.colors          = win == EKC_Win_Terminal ? KC_LOOK_TERM : win == EKC_Win_Editor ? KC_LOOK_EDITOR : KC_LOOK_WINDOWS;
+    opt.colors          = win == EKC_Win_Explorer ? KC_LOOK_WINDOWS : KC_LOOK_TITLE_DARK;
     opt.shape           = (Rectangle){ placement->x, placement->y, placement->width, placement->height };
     // The project is part of the desk: no title bar, it is not closed nor moved
     if (win == EKC_Win_Explorer) opt.no_title = opt.no_close = opt.no_menu = opt.no_move = opt.no_resize = true;
@@ -270,7 +277,7 @@ void KC_DeskOpenLauncher(bool show)
     if (window == NULL) {
         GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_LAUNCHER_ID, KC_LauncherContents);
         opt.title           = "Choose a project";
-        opt.colors          = KC_LOOK_WINDOWS;
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
         opt.focused_face    = true;
         float width = fminf(860, (float)GetScreenWidth() - 40), height = fminf(620, (float)GetScreenHeight() - 120);
         opt.shape           = (Rectangle){ ((float)GetScreenWidth() - width) / 2, 70, width, height };

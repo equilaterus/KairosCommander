@@ -43,7 +43,7 @@ static Color KC_DiffColor(const char *line)
 
 void KC_DiffContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     if (KC_DIFF.proc.running && KC_ProcPoll(&KC_DIFF.proc)) {
         free(KC_DIFF.text);
         KC_DIFF.text = KC_DIFF.proc.out;

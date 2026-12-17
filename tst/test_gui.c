@@ -839,6 +839,7 @@ static void TestContrast(void)
     static const EGUI_ThemeColor used[] = {
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red, EGUI_ThemeColor_Orange,
         EGUI_ThemeColor_Abstractica, EGUI_ThemeColor_KairosEditor, EGUI_ThemeColor_KairosSky,
+        KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK,
     };
     static const EGUI_ThemeColor surfaces[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_MENU };
     for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++) {
@@ -850,6 +851,19 @@ static void TestContrast(void)
             float contrast  = Contrast(text, GUI_GetThemeColors(surfaces[k]).bg_color_1);
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
+    }
+    // Title bars: white on dark; what is inside keeps the window's own colors
+    static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK };
+    static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR };
+    for (int i = 0; i < 2; i++) {
+        GUI_ThemeColors title   = GUI_GetThemeColors(titles[i]);
+        float lowest            = fminf(Contrast(title.tx_color_0, title.bg_color_2), Contrast(title.tx_color_0, title.bg_color_3));
+        TEST_Expect(TextFormat("title bar %d is white on dark (%.1f:1)", i, lowest), ColorIsEqual(title.tx_color_0, WHITE) && lowest >= 7);
+        GUI_Window window       = { .colors = titles[i] };
+        EGUI_ThemeColor before  = GUI_GetThemeColor();
+        KC_WindowSurface(&window);
+        TEST_Expect("a window's contents keep their colors", GUI_GetThemeColor() == inside[i]);
+        GUI_SetThemeColors(before);
     }
 }
 

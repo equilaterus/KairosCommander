@@ -298,7 +298,7 @@ static void KC_TerminalScreen(int slot, Rectangle area)
 // > WINDOW
 void KC_TerminalContents(GUI_Window *window)
 {
-    (void)window;
+    KC_WindowSurface(window);
     if (!APP.project_open) {
         GUI_GridForY(KC_ROW_H);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), "Open a project to start terminals in it.");
