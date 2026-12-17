@@ -593,15 +593,17 @@ static void TestShipRestart(const char *repo)
         repo, session->dir, repo, repo);
     TEST_Expect("a project that builds the IDE, ahead of its ship", system(command) == 0);
     KC_SpaceOpenCockpit(0); Frames(2);
-    TEST_Expect("the IDE's own project, integrating: Run integrated, no Restart", KC_AppIsItself(repo) && KC_AppShipRun(0) == EKC_ShipRun_Integrated
-        && KC_SpaceButtonRect(0, EKC_Button_Restart).width == 0 && KC_SpaceButtonRect(0, EKC_Button_Run).width > 0);
-    Click(KC_SpaceButtonRect(0, EKC_Button_Run));
+    TEST_Expect("the IDE's own project: Build and restart instead of Run, no Stop", KC_AppIsItself(repo) && KC_AppShipRun(0) == EKC_ShipRun_Integrated
+        && KC_SpaceButtonRect(0, EKC_Button_Restart).width > 0 && KC_SpaceButtonRect(0, EKC_Button_Run).width == 0
+        && KC_SpaceButtonRect(0, EKC_Button_Stop).width == 0);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Restart));
     TEST_ExpectString("which restarts the IDE with the main checkout", APP.restart_root, repo);
     RestartEnds();
     TEST_Expect("not a second IDE", APP.quit && APP.restart && strncmp(APP.executable, repo, strlen(repo)) == 0);
     APP.quit = APP.restart = false;
     KC_AppSetIntegrate(0, false); Frames(2);
-    TEST_Expect("not integrating: Restart instead of Run", KC_AppShipRun(0) == EKC_ShipRun_Restart && KC_SpaceButtonRect(0, EKC_Button_Run).width == 0);
+    TEST_Expect("not integrating: Build and restart too", KC_AppShipRun(0) == EKC_ShipRun_Restart && KC_SpaceButtonRect(0, EKC_Button_Run).width == 0
+        && KC_SpaceButtonRect(0, EKC_Button_Restart).width > 0);
     Click(KC_SpaceButtonRect(0, EKC_Button_Restart));
     GUI_Window *window = GUI_GetWindow(KC_RESTART_ID);
     TEST_Expect("RESTART asks first", window != NULL && !window->minimized && !APP.rebuild.running && !APP.quit && KC_RESTART_GO.width > 0);
@@ -875,8 +877,17 @@ static void TestShips(void)
     KC_AppAnswerPermission(true);
     TEST_Expect("answered, it works again", session->state == EKC_Ship_Working && session->permission[0] == '\0');
 
-    // The cockpit shows Run, Stop, Diff, Terminal, Hangar; Build (F7)
-    // runs the worktree's build; CODE and DIFF open their windows
+    // The cockpit shows [Integrate] [Run] [Stop] and below [Terminal]
+    // [Diff] [Rename] [Hangar]; Build (F7) runs the worktree's build; CODE
+    // and DIFF open their windows
+    static const EKC_Button order[] = { EKC_Button_Integrate, EKC_Button_Run, EKC_Button_Stop,
+                                        EKC_Button_Terminal, EKC_Button_Diff, EKC_Button_Rename, EKC_Button_Hangar };
+    bool in_order = true;
+    for (int k = 1; k < 7; k++) {
+        Rectangle a = KC_SpaceButtonRect(0, order[k - 1]), b = KC_SpaceButtonRect(0, order[k]);
+        in_order &= a.width > 0 && b.width > 0 && (k == 3 ? b.y > a.y : b.y == a.y && b.x > a.x);
+    }
+    TEST_Expect("the buttons: Integrate, Run, Stop; Terminal, Diff, Rename, Hangar below", in_order);
     TEST_Expect("no Build, Test or Code button in the cockpit", SPACE.cockpits[0].buttons[EKC_Button_Code].width == 0 && SPACE.cockpits[0].buttons[EKC_Button_Build].width == 0
         && SPACE.cockpits[0].buttons[EKC_Button_Test].width == 0 && SPACE.cockpits[0].buttons[EKC_Button_Run].width > 0);
     KC_SpaceButton(0, EKC_Button_Build); Frame();
@@ -963,11 +974,11 @@ static void TestShips(void)
     snprintf(own, sizeof(own), "sessions/%s/integrate", session->id);
     KC_ConfigPath(own, integrate, sizeof(integrate));
     TEST_Expect("a ship integrates at first", session->integrate && FileExists(integrate));
-    Click(SPACE.cockpits[0].integrate_rect); Frame();
+    Click(KC_SpaceButtonRect(0, EKC_Button_Integrate)); Frame();
     char *told = LoadFileText(integrate);
     TEST_Expect("a click: Integrate off, told to its Claude Code", !session->integrate && told != NULL && strstr(told, "Integrate is OFF") != NULL);
     UnloadFileText(told);
-    Click(SPACE.cockpits[0].integrate_rect); Frame();
+    Click(KC_SpaceButtonRect(0, EKC_Button_Integrate)); Frame();
     TEST_Expect("and on again", session->integrate);
 
     // Its tasks, a row each; the subtasks of one, with a click on it
@@ -1179,7 +1190,7 @@ static void TestRename(void)
     snprintf(old, sizeof(old), "%s", session->name);
     snprintf(branch, sizeof(branch), "%s", session->branch);
     KC_SpaceOpenCockpit(0); Frames(3);
-    Click(SPACE.cockpits[0].rename_rect); Frames(2);
+    Click(KC_SpaceButtonRect(0, EKC_Button_Rename)); Frames(2);
     TEST_Expect("Rename opens with the name, the keyboard in it", !GUI_GetWindow(KC_RENAME_ID)->minimized && GUI_IsFocused(SPACE.rename_text)
         && strcmp(SPACE.rename_text, old) == 0);
     snprintf(SPACE.rename_text, sizeof(SPACE.rename_text), "  ");

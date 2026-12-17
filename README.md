@@ -66,9 +66,12 @@ them.
   Claude Code is up and without a dialog, and stays there until Claude Code
   says it arrived; if it does not, it comes back to the field), the worktree (branch, changed files, lines
   added and deleted) and the systems (build, test, run, running processes, the
-  run's output). The buttons act on that ship's worktree: **Run this version** (its worktree,
-  with **Integrate** off) or **Run integrated** (with it on: the main checkout, where its work goes, built
-  first); on a ship of Kairos Commander itself, **Restart** with it off (below); **Stop**
+  run's output). The buttons, in two rows, act on that ship's worktree:
+  **Integrate** · **Run** · **Stop**, then **Terminal** · **Diff** · **Rename** · **Hangar**.
+  **Run** runs its worktree with **Integrate** off, or with it on the main checkout,
+  where its work goes, built first; on a ship of Kairos Commander itself it is
+  **Build and restart**, without **Stop**: with Integrate on the IDE restarts with
+  the main checkout, with it off with the ship's version (below); **Stop**
   (its build, run or test; never Claude Code),
   **Diff** (the ship's work: what its branch has and the
   development branch does not, committed or not, new files too; once integrated,
@@ -164,8 +167,8 @@ them.
   also what a new one starts from ([`assets/project.md`](assets/project.md));
   **Edit** makes your copy, `project.md` in the configuration directory (delete it
   to go back). **Commander**: its protocol, only to read.
-- **Restart on a ship** (the cockpit's button, instead of Run, only on ships of Kairos Commander
-  itself with **Integrate** off: integrated work is in `dev` already) tries that ship's version **without merging it to `dev`**: it merges
+- **Build and restart on a ship** (the cockpit's button, instead of Run, on ships of Kairos Commander
+  itself; with **Integrate** on it restarts with `dev`: integrated work is there already) with it off tries that ship's version **without merging it to `dev`**: it merges
   `dev` (the main checkout's branch) and its upstream into the ship's branch,
   builds its worktree, uncommitted changes too, and restarts with it. `dev` does
   not change and nothing is pushed. The menu bar says which version is being

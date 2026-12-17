@@ -88,7 +88,9 @@ typedef enum {
     EKC_Button_Diff,
     EKC_Button_Terminal,
     EKC_Button_Hangar,      // To the hangar; launched again when it is there
-    EKC_Button_Restart,     // Instead of Run on a ship of Kairos Commander itself that does not integrate
+    EKC_Button_Restart,     // Instead of Run on a ship of Kairos Commander itself: Build and restart
+    EKC_Button_Integrate,   // On or off: its finished work to the development branch, or kept on its own
+    EKC_Button_Rename,
     EKC_Button_Count
 } EKC_Button;
 
@@ -113,9 +115,7 @@ typedef struct {
     bool            tasks_moved;
     Rectangle       tasks_rect;         // Where its tasks were drawn
     Rectangle       screen_button;      // Where the button that changes it was drawn
-    Rectangle       integrate_rect;     // Where its Integrate was drawn
     Rectangle       talk_rect;          // Where its Talk was drawn
-    Rectangle       rename_rect;        // And its Rename
     Rectangle       send_rect;          // And its Send, beside it
 } KC_Cockpit;
 
@@ -248,40 +248,46 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART" };
-// The buttons a cockpit shows (BUILD and TEST stay for F7, F6 and
-// scripts, CODE for scripts: a file of the Project window opens the editor);
-// HANGAR sends the ship to the hangar and puts its cockpit away, its session
-// goes on; a ship in the hangar has LAUNCH there (Escape only puts it away)
-static const EKC_Button KC_COCKPIT_BUTTONS[] = { EKC_Button_Run, EKC_Button_Stop, EKC_Button_Diff, EKC_Button_Terminal, EKC_Button_Hangar };
-#define KC_COCKPIT_BUTTON_COUNT 5
-
-// Those of a ship, RESTART instead of RUN when that is how its version is
-// tried; how many
-static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS])
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART", "INTEGRATE", "RENAME" };
+// The buttons a cockpit shows, in two groups: what it runs, [Integrate]
+// [Run] [Stop], and the rest, [Terminal] [Diff] [Rename] [Hangar] (BUILD and
+// TEST stay for F7, F6 and scripts, CODE for scripts: a file of the Project
+// window opens the editor). On Kairos Commander itself Run is Build and
+// restart, without Stop: the IDE is what would run. HANGAR sends the ship to
+// the hangar and puts its cockpit away, its session goes on; a ship in the
+// hangar has LAUNCH there (Escape only puts it away)
+static bool KC_CockpitItself(int index)
 {
-    int count = 0;
-    for (int k = 0; k < KC_COCKPIT_BUTTON_COUNT; k++) {
-        bool restarts = KC_COCKPIT_BUTTONS[k] == EKC_Button_Run && KC_AppShipRun(index) == EKC_ShipRun_Restart;
-        out[count++] = restarts ? EKC_Button_Restart : KC_COCKPIT_BUTTONS[k];
-    }
+    return KC_AppIsItself(APP.sessions[index].dir);
+}
+
+// Those of a ship; how many, and where the second group starts
+static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS], int *second)
+{
+    int count   = 0;
+    bool itself = KC_CockpitItself(index);
+    if (KC_SessionCanIntegrate(&APP.sessions[index])) out[count++] = EKC_Button_Integrate;
+    out[count++] = itself ? EKC_Button_Restart : EKC_Button_Run;
+    if (!itself) out[count++] = EKC_Button_Stop;
+    *second = count;
+    static const EKC_Button rest[] = { EKC_Button_Terminal, EKC_Button_Diff, EKC_Button_Rename, EKC_Button_Hangar };
+    for (int k = 0; k < 4; k++) out[count++] = rest[k];
     return count;
 }
 
-// What the button says: RUN, which of the two versions; NULL, its own label
+// What the button says, when it is not its own label: NULL
 static const char *KC_CockpitLabel(int index, EKC_Button button, bool caps)
 {
     if (button == EKC_Button_Hangar && APP.sessions[index].hangar) return caps ? "LAUNCH" : "Launch";
-    if (button != EKC_Button_Run) return NULL;
-    switch (KC_AppShipRun(index)) {
-    case EKC_ShipRun_Version:       return caps ? "RUN THIS VERSION" : "Run this version";
-    case EKC_ShipRun_Integrated:    return caps ? "RUN INTEGRATED" : "Run integrated";
-    default:                        return NULL;
-    }
+    if (button == EKC_Button_Integrate)
+        return APP.sessions[index].integrate ? caps ? "INTEGRATE ON" : "Integrate: On" : caps ? "INTEGRATE OFF" : "Integrate: Off";
+    if (button == EKC_Button_Restart) return caps ? "BUILD AND RESTART" : "Build and restart";
+    return NULL;
 }
 
 // Colorway of each button in buttons.png: gray, petrol, orange, red
-static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 1 };
+// (Integrate's, gray when off)
+static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 2, 1, 0 };
 
 // > ART
 static Texture2D KC_SpaceTexture(const char *name)
@@ -1049,6 +1055,8 @@ void KC_SpaceButton(int index, EKC_Button button)
 {
     if (index < 0 || index >= APP.session_count) return;
     KC_Session *session = &APP.sessions[index];
+    if (button == EKC_Button_Integrate) { KC_AppSetIntegrate(index, !session->integrate); return; }
+    if (button == EKC_Button_Rename)    { KC_SpaceOpenRename(index); return; }
     if (APP.session != index || !APP.project_open) KC_AppEnterSession(index);
     bool here = APP.project_open && strcmp(APP.project, session->dir) == 0;
     if (!here && button != EKC_Button_Hangar) {
@@ -1097,7 +1105,11 @@ void KC_SpaceButton(int index, EKC_Button button)
         break;
     }
     case EKC_Button_Hangar: KC_SpaceSetHangar(index, !session->hangar); break;
-    case EKC_Button_Restart: KC_AppRestartAsk(index); break;
+    case EKC_Button_Restart:
+        // Its own version asks first; integrated, the main checkout's
+        if (KC_AppShipRun(index) == EKC_ShipRun_Restart) KC_AppRestartAsk(index);
+        else KC_AppRunIntegrated();
+        break;
     default: break;
     }
 }
@@ -1498,22 +1510,6 @@ static void KC_ScreenButton(int index, Rectangle shape)
     if (GUI_Button(GUI_MakeBox(shape), embedded ? "Screen: Claude" : "Screen: Chat", NULL)) KC_SpaceSetScreen(index, embedded ? 1 : 2);
 }
 
-// What it does with its finished work: to the development branch, or kept on its own
-static void KC_IntegrateButton(int index, Rectangle shape)
-{
-    bool integrate = APP.sessions[index].integrate;
-    SPACE.cockpits[index].integrate_rect = shape;
-    if (GUI_Button(GUI_MakeBoxColor(shape, integrate ? EGUI_ThemeColor_Green : EGUI_ThemeColor_Gray),
-            integrate ? "Integrate: on" : "Integrate: off", NULL))
-        KC_AppSetIntegrate(index, !integrate);
-}
-
-static void KC_RenameButton(int index, Rectangle shape)
-{
-    SPACE.cockpits[index].rename_rect = shape;
-    if (GUI_Button(GUI_MakeBox(shape), "Rename", NULL)) KC_SpaceOpenRename(index);
-}
-
 // The map of its tasks and their percentage, then a row per task, "2 [IN
 // PROGRESS] its text"; a click on one with subtasks shows them. At most
 // `max_rows` in sight, the one in progress among them; the wheel moves them
@@ -1850,7 +1846,9 @@ static void KC_OutputScreen(int index, Rectangle screen)
     float row = APP.mono.ch;
     Rectangle area = { screen.x + 4, screen.y + row + 4, screen.width - 8, screen.height - row - 6 };
     KC_Terminal *run = KC_ShipCommandTerm(&APP.sessions[index], EKC_Cmd_Run);
-    if (run == NULL) KC_ScreenText(KC_AppShipRun(index) == EKC_ShipRun_Integrated ? "RUN starts the integrated version here" : "RUN starts the project here", area.x, area.y, area.x + area.width, KC_CRT_DIM);
+    const char *what = KC_CockpitItself(index) ? "BUILD AND RESTART: the IDE starts again with it"
+                     : KC_AppShipRun(index) == EKC_ShipRun_Integrated ? "RUN starts the integrated version here" : "RUN starts the project here";
+    if (run == NULL) KC_ScreenText(what, area.x, area.y, area.x + area.width, KC_CRT_DIM);
     else KC_TermTail(run, area, run->running ? KC_CRT_TEXT : KC_CRT_DIM);
 }
 // < MONITORS
@@ -1934,40 +1932,33 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     KC_Cockpit *cockpit = &SPACE.cockpits[index];
     Rectangle area      = window->workspace;
     KC_SCREEN           = KC_IDE_COLORS;
-    // Narrow (a column of the desk): the buttons in two rows, the monitors
-    // one over the other
+    // Narrow (a column of the desk): the monitors one over the other
     bool narrow = area.width < 760;
-    bool integrates = KC_SessionCanIntegrate(session);
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
     // The window's title has its name, the monitor its state: the branch, the view
-    GUI_Text(GUI_MakeBox(narrow && !integrates ? GUI_GridNextX() : GUI_GridNextXn(narrow ? 2 : integrates ? 4 : 5)), session->branch[0] ? session->branch : session->dir);
-    if (!narrow && integrates) KC_IntegrateButton(index, GUI_GridNextX());
-    if (!narrow || !integrates) KC_RenameButton(index, GUI_GridNextX());
+    GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 6)), session->branch[0] ? session->branch : session->dir);
     KC_ScreenButton(index, GUI_GridNextX());
     if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
+    // Its buttons, a row for each group
     EKC_Button buttons[KC_SOCKETS];
-    int count   = KC_CockpitButtons(index, buttons);
-    int per_row = narrow ? (count + 1) / 2 : count;
-    GUI_GridForCols(per_row, KC_ROW_H);
+    int second;
+    int count = KC_CockpitButtons(index, buttons, &second);
     static const EGUI_ThemeColor colors[EKC_Button_Count] = {
         EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red,
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
-        EGUI_ThemeColor_Orange,
+        EGUI_ThemeColor_Orange, EGUI_ThemeColor_Green, EGUI_ThemeColor_Gray,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart" };
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart", "Integrate", "Rename" };
     for (int k = 0; k < count; k++) {
         EKC_Button b = buttons[k];
-        if (k > 0 && k % per_row == 0) GUI_GridForCols(per_row, KC_ROW_H);
+        if (k == 0)      GUI_GridForCols(second, KC_ROW_H);
+        if (k == second) GUI_GridForCols(count - second, KC_ROW_H);
         cockpit->buttons[b] = GUI_GridNextX();
-        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], colors[b]),
+        EGUI_ThemeColor color = b == EKC_Button_Integrate && !session->integrate ? EGUI_ThemeColor_Gray : colors[b];
+        if (GUI_Button(GUI_MakeBoxColor(cockpit->buttons[b], color),
                 KC_CockpitLabel(index, b, false) != NULL ? KC_CockpitLabel(index, b, false) : labels[b], NULL))
             KC_SpaceButton(index, b);
-    }
-    if (narrow && integrates) {
-        GUI_GridForCols(2, KC_ROW_H);
-        KC_IntegrateButton(index, GUI_GridNextX());
-        KC_RenameButton(index, GUI_GridNextX());
     }
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
@@ -2025,12 +2016,14 @@ void KC_CockpitContents(GUI_Window *window)
     if (SPACE.screen_count > 0) KC_WorktreeScreen(index, KC_ART(SPACE.screens[0]));
     if (SPACE.screen_count > 1) KC_SystemsScreen(index, KC_ART(SPACE.screens[1]), SPACE.screen_count < 3);
     if (SPACE.screen_count > 2) KC_OutputScreen(index, KC_ART(SPACE.screens[2]));
-    // Five buttons in the eight sockets: the middle ones
+    // In the eight sockets: the first group from the left, the second
+    // ending at the right
     EKC_Button buttons[KC_SOCKETS];
-    int count = KC_CockpitButtons(index, buttons);
+    int second;
+    int count = KC_CockpitButtons(index, buttons, &second);
     for (int k = 0; k < count; k++) {
         EKC_Button b = buttons[k];
-        int at = k + (KC_SOCKETS - count) / 2;
+        int at = k < second ? k : KC_SOCKETS - (count - k);
         Rectangle socket = { SPACE.button_at[at].x, SPACE.button_at[at].y, KC_BUTTON_W, KC_BUTTON_H };
         cockpit->buttons[b] = KC_ART(socket);
         bool lit = false;
@@ -2045,7 +2038,8 @@ void KC_CockpitContents(GUI_Window *window)
         }
         const char *label = KC_CockpitLabel(index, b, true);
         if (label == NULL) label = KC_BUTTON_LABELS[b];
-        if (KC_CockpitButton(cockpit->buttons[b], KC_BUTTON_COLORWAY[b], label, lit)) KC_SpaceButton(index, b);
+        int colorway = b == EKC_Button_Integrate && !session->integrate ? 0 : KC_BUTTON_COLORWAY[b];
+        if (KC_CockpitButton(cockpit->buttons[b], colorway, label, lit || (b == EKC_Button_Integrate && session->integrate))) KC_SpaceButton(index, b);
     }
     }
     #undef KC_ART
@@ -2054,13 +2048,6 @@ void KC_CockpitContents(GUI_Window *window)
         if (GUI_Button(GUI_MakeBox(mode), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
         mode.x += mode.width + 4;
         KC_ScreenButton(index, mode);
-        mode.x += mode.width + 4;
-        if (KC_SessionCanIntegrate(session)) {
-            KC_IntegrateButton(index, mode);
-            mode.x += mode.width + 4;
-        }
-        mode.width = 80;
-        KC_RenameButton(index, mode);
     }
     // Escape, while nothing in it has the keyboard, puts it away
     if (GUI_GetWindowZ(window->id) == 0 && GUI_CTX.temp->control_focus_ptr == NULL && IsKeyPressed(KEY_ESCAPE))
