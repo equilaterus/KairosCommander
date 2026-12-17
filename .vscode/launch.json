@@ -3,19 +3,23 @@
     "configurations": [
         {
             "name": "Kairos Commander (this project)",
-            "type": "lldb",
+            "type": "gdb",
             "request": "launch",
-            "program": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
-            "args": ["${workspaceFolder}"],
+            "target": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
+            "arguments": "\"${workspaceFolder}\"",
             "cwd": "${workspaceFolder}",
+            "autorun": ["handle SIGPIPE nostop noprint pass"],
+            "valuesFormatting": "parseText",
             "preLaunchTask": "build Kairos Commander"
         },
         {
             "name": "Kairos Commander (project launcher)",
-            "type": "lldb",
+            "type": "gdb",
             "request": "launch",
-            "program": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
+            "target": "${workspaceFolder}/bin/dbg-linux/kairos-commander",
             "cwd": "${workspaceFolder}",
+            "autorun": ["handle SIGPIPE nostop noprint pass"],
+            "valuesFormatting": "parseText",
             "preLaunchTask": "build Kairos Commander"
         }
     ]

@@ -6,6 +6,10 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
 
+# A raylib of this checkout (bin/raylib), where the system has none
+if ! pkg-config --exists raylib 2>/dev/null && [ -f bin/raylib/lib/pkgconfig/raylib.pc ]; then
+    export PKG_CONFIG_PATH="$ROOT_DIR/bin/raylib/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 if ! pkg-config --exists raylib 2>/dev/null; then
     echo "raylib 5.5 is required (pkg-config package: raylib)." >&2
     exit 1

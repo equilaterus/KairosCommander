@@ -16,6 +16,10 @@ INCLUDES="-Isrc -Ilib/libvterm/include"
 # functions are wrapped at link time, as in ImKairos's tests. Its clock too
 # (GetTime advances 1/60 s a frame, SetTargetFPS does nothing): frames do not
 # wait for 60 FPS.
+# A raylib of this checkout (bin/raylib), where the system has none
+if ! pkg-config --exists raylib 2>/dev/null && [ -f bin/raylib/lib/pkgconfig/raylib.pc ]; then
+    export PKG_CONFIG_PATH="$ROOT_DIR/bin/raylib/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 if ! pkg-config --exists raylib 2>/dev/null; then
     echo "raylib is required for the GUI test." >&2
     exit 1
