@@ -797,7 +797,7 @@ static void TestKeyboard(void)
     SPACE.new_prompt[0] = '\0';
     KC_KEYS.physical = false; Frames(2);
     TEST_Expect("New ship's prompt: the keyboard, at the bottom", KC_KeyboardShown() && KC_KeyboardShape().y > 400);
-    Tap("Shift"); Tap("h"); Tap("o"); Tap("l"); Tap("´"); Tap("a"); Tap("Space"); Tap("ñ"); Tap("Enter"); Tap("#+="); Tap("{");
+    Tap("Shift"); Tap("h"); Tap("o"); Tap("l"); Tap("´"); Tap("a"); Tap("Space"); Tap("ñ"); Tap("Shift"); Tap("Enter"); Tap("#+="); Tap("{");
     TEST_ExpectString("its keys type in the prompt", SPACE.new_prompt, "Holá ñ\n{");
     TEST_Expect("which keeps the focus", GUI_IsFocused(SPACE.new_prompt));
     Tap("Erase"); Tap("Erase");
@@ -847,6 +847,35 @@ static void TestFullscreen(void)
     TEST_Expect("settings.ini has it", saved.fullscreen && saved.keep_focus);
     TEST_Key(KEY_F11); Frame(); Frames(2);
     TEST_Expect("F11 again: the window as before", !IsFull() && GetScreenWidth() == (int)before.width && GetScreenHeight() == (int)before.height);
+}
+
+// New ship's prompt: Enter launches, Shift+Enter is a new line
+static void TestNewShipEnter(void)
+{
+    int count = APP.session_count;
+    KC_SpaceOpenNewShip("/no/such/project"); Frames(2);
+    SPACE.new_name[0] = SPACE.new_prompt[0] = '\0'; Frame();
+    TEST_Type("one"); Frame();
+    Press(KEY_LEFT_SHIFT, KEY_ENTER); Frame();
+    TEST_Type("two"); Frame();
+    TEST_ExpectString("Shift+Enter is a new line", SPACE.new_prompt, "one\ntwo");
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("Enter without a project: no ship, the dialog stays", APP.session_count == count && !GUI_GetWindow(KC_NEW_SHIP_ID)->minimized);
+    TEST_Type("!"); Frame();
+    TEST_ExpectString("the prompt and its caret as they were", SPACE.new_prompt, "one\ntwo!");
+    // The Enter that chooses the project in the launcher
+    GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
+    KC_LauncherFor(false);
+    KC_DeskOpenLauncher(true); Frames(2);
+    snprintf(APP.launcher_path, sizeof(APP.launcher_path), "%s", project);
+    GUI_SetFocus(APP.launcher_path); Frame();
+    Press(0, KEY_ENTER); Frames(2);
+    TEST_ExpectString("Enter in the launcher chooses the project", SPACE.new_repo, project);
+    TEST_Expect("and does not launch yet", APP.session_count == count && !GUI_GetWindow(KC_NEW_SHIP_ID)->minimized);
+    TEST_ExpectString("nor touches the prompt", SPACE.new_prompt, "one\ntwo!");
+    Press(0, KEY_ENTER); Frame();
+    TEST_Expect("Enter launches", APP.session_count == count + 1 && GUI_GetWindow(KC_NEW_SHIP_ID)->minimized && SPACE.new_prompt[0] == '\0');
+    if (APP.session_count > count) TEST_ExpectString("with the prompt, without that Enter", APP.sessions[count].prompt, "one\ntwo!");
 }
 
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
@@ -1019,6 +1048,7 @@ int main(void)
     TestKeyboard();
     TestFullscreen();
     TestTalk();
+    TestNewShipEnter();
 
     KC_AppCloseProject();
     KC_AppCloseAllTerminals();

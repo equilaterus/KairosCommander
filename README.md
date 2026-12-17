@@ -34,7 +34,7 @@ them.
 - **Orbit**: the Earth and a ship per agent session, in its own window. A session is Claude Code
   working on a project in its own git worktree (`kc/<name>-<id>` branch; a project
   that is not a repository is worked on directly). **NEW SHIP** (or `N`) asks for
-  the project, a name and an optional first prompt (several lines: Enter is a new line, Ctrl+Enter or **Launch** sends it). Each ship flies its own lane, in order, top
+  the project, a name and an optional first prompt (several lines: Enter or **Launch** sends it, Shift+Enter is a new line). Each ship flies its own lane, in order, top
   to bottom, and moves right toward the Earth as its context window fills
   (Claude Code's own numbers, from its status line: `CTX 45%`); the dotted
   **LIMIT** before the Earth is the window's end. With nothing reported yet it
