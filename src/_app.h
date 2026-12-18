@@ -1313,7 +1313,7 @@ static void KC_AppPark(int index, bool any)
     // Which work ended, not only which ship: said longer than other messages
     if (!away) {
         char asked[120];
-        KC_SessionAsked(session, asked, sizeof(asked));
+        KC_SessionTitle(session, asked, sizeof(asked));
         if (asked[0] != '\0') KC_AppStatus(false, "Done: %s (%s, in the hangar)", asked, session->name);
         else KC_AppStatus(false, "%s is done: in the hangar", session->name);
         APP.status_time += 12;
