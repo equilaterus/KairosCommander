@@ -116,11 +116,11 @@ them.
   prices; a plan does not bill it), its tokens out, in and read from the cache, from its
   conversation's file and its subagents'.
 - **Commander**: a ship that watches over the others. **Commander**,
-  under the Orbit's tabs (or `C`), launches one on the selected ship's project and
-  it reports on the fleet; then the button is **Talk to commander**: its cockpit,
-  with the keyboard in it. **Status** asks it how every ship is, **Clean up** to
-  send those that are done to the hangar (without a commander, they launch it
-  with that). While there is one, the three use it, and launch no other until its
+  under the Orbit's tabs Active, Hangar and Stats (or `C`), launches one on the
+  selected ship's project and it reports on the fleet; then the button is **Talk
+  to commander**: its cockpit, with the keyboard in it. There, before **Hangar**,
+  **Status** asks it how every ship is, **Clean up** to send those that are done
+  to the hangar. While there is one, these buttons use it, and launch no other until its
   context grows to 100K tokens (`renew_at` in `settings.ini`, in thousands; 0
   never), or to 50K when it has not answered for an hour (`renew_cold_at`: its
   context is no longer cached, and going on would pay all of it again): then your next instruction, from those buttons or the cockpit's Send,

@@ -107,6 +107,8 @@ typedef enum {
     EKC_Button_Restart,     // Instead of Run on a ship of Kairos Commander itself: Build and restart
     EKC_Button_Integrate,   // On or off: its finished work to the development branch, or kept on its own
     EKC_Button_Rename,
+    EKC_Button_Status,      // A commander's: a report of the fleet
+    EKC_Button_Clean,       // A commander's: the ships that are done to the hangar
     EKC_Button_Count
 } EKC_Button;
 
@@ -182,7 +184,7 @@ typedef struct {
     Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list, or in the Tasks tab's last built
     bool            talk_request;               // A commander's button: next frame, as open_request
     const char      *talk_text;                 // What it asks, NULL to talk
-    Rectangle       commander_rect, status_rect, clean_rect;    // Where they were drawn
+    Rectangle       commander_rect;             // Where it was drawn (none on the Tasks tab)
     // Logical size of the canvas being drawn (the orbit)
     int             width, height;
     Vector2         mouse;          // In the orbit's logical pixels
@@ -275,7 +277,7 @@ void    KC_MusicToggle(void);
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART", "INTEGRATE", "RENAME" };
+static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST", "STOP", "CODE", "DIFF", "TERMINAL", "HANGAR", "RESTART", "INTEGRATE", "RENAME", "STATUS", "CLEAN UP" };
 // The buttons a cockpit shows, in two groups: what it runs, [Integrate]
 // [Run] [Stop], and the rest, [Terminal] [Diff] [Rename] [Hangar] (BUILD and
 // TEST stay for F7, F6 and scripts, CODE for scripts: a file of the Project
@@ -283,7 +285,8 @@ static const char *KC_BUTTON_LABELS[EKC_Button_Count] = { "BUILD", "RUN", "TEST"
 // restart, without Stop: the IDE is what would run. HANGAR sends the ship to
 // the hangar and puts its cockpit away, its session goes on; a ship in the
 // hangar has LAUNCH there (Escape only puts it away). A commander neither
-// runs the project nor changes code: it talks and gives orders, so only HANGAR
+// runs the project nor changes code: it talks and gives orders, so what is
+// asked of it most, in one click, [Status] [Clean up], and [Hangar]
 static bool KC_CockpitItself(int index)
 {
     return KC_AppIsItself(APP.sessions[index].dir);
@@ -296,6 +299,8 @@ static int KC_CockpitButtons(int index, EKC_Button out[KC_SOCKETS], int *second)
     bool itself = KC_CockpitItself(index);
     if (APP.sessions[index].commander) {
         *second = 0;
+        out[count++] = EKC_Button_Status;
+        out[count++] = EKC_Button_Clean;
         out[count++] = EKC_Button_Hangar;
         return count;
     }
@@ -320,7 +325,7 @@ static const char *KC_CockpitLabel(int index, EKC_Button button, bool caps)
 
 // Colorway of each button in buttons.png: gray, petrol, orange, red
 // (Integrate's, gray when off)
-static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 2, 1, 0 };
+static const int KC_BUTTON_COLORWAY[EKC_Button_Count] = { 1, 1, 1, 3, 0, 0, 0, 2, 2, 1, 0, 0, 0 };
 
 // > ART
 static Texture2D KC_SpaceTexture(const char *name)
@@ -1093,6 +1098,12 @@ void KC_SpaceButton(int index, EKC_Button button)
     KC_Session *session = &APP.sessions[index];
     if (button == EKC_Button_Integrate) { KC_AppSetIntegrate(index, !session->integrate); return; }
     if (button == EKC_Button_Rename)    { KC_SpaceOpenRename(index); return; }
+    // To the commander, in the next frame (as Talk to commander)
+    if (button == EKC_Button_Status || button == EKC_Button_Clean) {
+        SPACE.talk_request  = true;
+        SPACE.talk_text     = button == EKC_Button_Status ? KC_COMMANDER_PROMPT : KC_COMMANDER_CLEAN;
+        return;
+    }
     if (APP.session != index || !APP.project_open) KC_AppEnterSession(index);
     bool here = APP.project_open && strcmp(APP.project, session->dir) == 0;
     if (!here && button != EKC_Button_Hangar) {
@@ -1993,9 +2004,9 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     static const EGUI_ThemeColor colors[EKC_Button_Count] = {
         EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Green, EGUI_ThemeColor_Red,
         EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Abstractica,
-        EGUI_ThemeColor_Orange, EGUI_ThemeColor_Green, EGUI_ThemeColor_Gray,
+        EGUI_ThemeColor_Orange, EGUI_ThemeColor_Green, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray, EGUI_ThemeColor_Gray,
     };
-    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart", "Integrate", "Rename" };
+    static const char *labels[EKC_Button_Count] = { "Build", "Run", "Test", "Stop", "Code", "Diff", "Terminal", "Hangar", "Restart", "Integrate", "Rename", "Status", "Clean up" };
     for (int k = 0; k < count; k++) {
         EKC_Button b = buttons[k];
         if (k == 0 && second > 0) GUI_GridForCols(second, KC_ROW_H);
@@ -2834,26 +2845,19 @@ void KC_OrbitContents(GUI_Window *window)
     GUI_GridForCols(4, KC_ROW_H);
     GUI_TabStrip(GUI_MakeBox(GUI_GridNextXn(3)), &strip);
     if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Green), "New ship", NULL)) KC_SpaceOpenNewShip(NULL);
-    int commander = KC_AppCommander();
-    GUI_GridForCols(4, KC_ROW_H);
-    SPACE.commander_rect = GUI_GridNextXn(2);
-    if (GUI_Button(GUI_MakeBoxColor(SPACE.commander_rect, EGUI_ThemeColor_Orange),
-            commander < 0 ? "Commander" : "Talk to commander", NULL)) {
-        SPACE.talk_request  = true;
-        SPACE.talk_text     = NULL;
+    // The commander, over the fleet's tabs (Status and Clean up are in its
+    // cockpit); the Tasks tab has its own field there
+    SPACE.commander_rect = (Rectangle){ 0 };
+    if (SPACE.orbit_tab != 3) {
+        GUI_GridForCols(1, KC_ROW_H);
+        SPACE.commander_rect = GUI_GridNextX();
+        if (GUI_Button(GUI_MakeBoxColor(SPACE.commander_rect, EGUI_ThemeColor_Orange),
+                KC_AppCommander() < 0 ? "Commander" : "Talk to commander", NULL)) {
+            SPACE.talk_request  = true;
+            SPACE.talk_text     = NULL;
+        }
     }
-    // What is asked of it most, in one click
-    SPACE.status_rect = GUI_GridNextX();
-    if (GUI_Button(GUI_MakeBox(SPACE.status_rect), "Status", NULL)) {
-        SPACE.talk_request  = true;
-        SPACE.talk_text     = KC_COMMANDER_PROMPT;
-    }
-    SPACE.clean_rect = GUI_GridNextX();
-    if (GUI_Button(GUI_MakeBox(SPACE.clean_rect), "Clean up", NULL)) {
-        SPACE.talk_request  = true;
-        SPACE.talk_text     = KC_COMMANDER_CLEAN;
-    }
-    if (SPACE.orbit_tab == 3) KC_BacklogTop();
+    else KC_BacklogTop();
     GUI_GridForXY(0, -1, 0);
     Rectangle view = GUI_GridNextY();
     if (SPACE.orbit_tab != 0) {
