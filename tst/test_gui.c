@@ -467,6 +467,9 @@ static bool ShipRunStopped(void)  { KC_Terminal *t = KC_ShipCommandTerm(&APP.ses
 static bool ShipAnswered(void)    { return APP.sessions[0].message_count > 0 && strstr(APP.sessions[0].messages[APP.sessions[0].message_count - 1].text, "look.png") != NULL; }
 static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outbox_Empty; }
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
+static bool ShipIdle(void)     { return APP.sessions[0].state == EKC_Ship_Waiting; }
+static bool ShipOutOfHangar(void) { return !APP.sessions[0].hangar; }
+static bool ShipRenamed(void)  { return strcmp(APP.sessions[0].name, "repo") != 0; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
 
 // The Claude Code stand-in's screen (cat: it shows what it is sent)
@@ -1063,6 +1066,23 @@ static void TestShips(void)
     TEST_Expect("and the instruction reaches Claude Code", ClaudeShows("back to work", 3) && WaitFor(OutboxSent, 3));
     HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"back to work\"}");
     TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
+    // Sent to the hangar while it works, it stays; spoken to there by any
+    // way (here its terminal), its turn brings it back to the orbit
+    KC_SpaceSetHangar(0, true); Frames(2);
+    TEST_Expect("sent to the hangar while it works, it stays there", session->hangar && session->state == EKC_Ship_Working);
+    HookEvent(session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Back.\"}");
+    TEST_Expect("its turn ends in the hangar", WaitFor(ShipIdle, 3) && session->hangar);
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"typed in its terminal\"}");
+    TEST_Expect("a new turn in the hangar: back in its lane", WaitFor(ShipOutOfHangar, 3) && SPACE.lane_of[0] == 0 && !session->parked);
+    // Launched without a task, it has the project's name: its first
+    // instruction names it. One named by the user keeps its name
+    snprintf(session->name, sizeof(session->name), "repo");
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"again\"}");
+    TEST_Expect("without a task, its first instruction names it", WaitFor(ShipRenamed, 3) && strcmp(session->name, "Port") == 0);    // "Port it", the oldest kept
+    snprintf(session->name, sizeof(session->name), "Probe");
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"once more\"}");
+    Frames(30);
+    TEST_Expect("a name of its own stays", strcmp(session->name, "Probe") == 0);
     KC_SpaceOpenCockpit(0); Frame();
 
     // Integrate: on at first; a click turns it off, and its hook has it
