@@ -214,6 +214,7 @@ int main(int argc, char **argv)
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);
     if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
+    if (IsTextureValid(APP.plates)) UnloadTexture(APP.plates);
     KC_LandFree(&APP.land);
     GUI_UnloadSetup(&KC_GUI_SETUP);
     GUI_UnloadState(&KC_GUI_STATE);

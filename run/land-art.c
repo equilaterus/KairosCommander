@@ -18,6 +18,7 @@
 #define BAND_FOOT   0.50f   // Its foot in the painting, a part of its height: the canyon past it is the program's ground
 #define SPRITE_DIV  2       // The sprites' masters, this much smaller than Codex's
 #define PLANET_W    140     // The planet's width at most, in the wallpaper's pixels
+#define ROOM_H      400     // The room's height, in the wallpaper's pixels: more than a screen's
 
 // The flat magenta around the pieces, and the pink that bleeds into their edges
 // (only near the pure one, red and blue alike: a mushroom's pinkish red stays)
@@ -267,6 +268,27 @@ static Image Planet(void)
     return out;
 }
 
+// The room in front: its opening onto the land is magenta in the middle, not
+// at the edges, so every magenta pixel goes, then the pink bled into its rim
+static Image Room(void)
+{
+    Image raw = LoadImage(RAW "room.png");
+    if (raw.data == NULL) { fprintf(stderr, "land-art: no " RAW "room.png\n"); exit(1); }
+    ImageFormat(&raw, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    Color *p = (Color *)raw.data;
+    for (int i = 0; i < raw.width * raw.height; i++) if (Key(p[i])) p[i].a = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int y = 1; y < raw.height - 1; y++)
+            for (int x = 1; x < raw.width - 1; x++) {
+                int i = y * raw.width + x;
+                if (p[i].a && Bleed(p[i]) && (p[i - 1].a == 0 || p[i + 1].a == 0 || p[i - raw.width].a == 0 || p[i + raw.width].a == 0)) p[i].a = 1;
+            }
+    for (int i = 0; i < raw.width * raw.height; i++) if (p[i].a == 1) p[i].a = 0;
+    Image out = Shrink(&raw, raw.width * ROOM_H / raw.height, ROOM_H);
+    UnloadImage(raw);
+    return out;
+}
+
 // > PALETTE
 typedef struct { int first, count; } Box;
 static Color *SAMPLES;
@@ -328,13 +350,14 @@ int main(void)
     Image trees    = Strip("trees", KC_LAND_TREES, 2, SPRITE_DIV);
     Image clouds   = Strip("clouds", KC_LAND_CLOUDS, 2, SPRITE_DIV);
     Image planet   = Planet();
+    Image room     = Room();
     // The colors of all the art, for the palette's free entries
-    Image *all[4] = { &backdrop, &trees, &clouds, &planet };
+    Image *all[5] = { &backdrop, &trees, &clouds, &planet, &room };
     int count = 0;
-    for (int i = 0; i < 4; i++) count += all[i]->width * all[i]->height;
+    for (int i = 0; i < 5; i++) count += all[i]->width * all[i]->height;
     SAMPLES = (Color *)malloc(sizeof(Color) * (size_t)count);
     count = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         Color *p = (Color *)all[i]->data;
         for (int j = 0; j < all[i]->width * all[i]->height; j++) if (p[j].a) SAMPLES[count++] = p[j];
     }
@@ -342,12 +365,12 @@ int main(void)
     KC_LandRamps(palette);
     int made = MedianCut(count, 256 - KC_LAND_ART, palette + KC_LAND_ART);
     for (int i = KC_LAND_ART + made; i < 256; i++) palette[i] = palette[KC_LAND_ART];
-    for (int i = 0; i < 4; i++) Remap(all[i], palette);
+    for (int i = 0; i < 5; i++) Remap(all[i], palette);
     Image strip = GenImageColor(256, 1, BLANK);
     for (int i = 0; i < 256; i++) ((Color *)strip.data)[i] = palette[i];
     bool ok = ExportImage(strip, OUT "palette.png") && ExportImage(backdrop, OUT "backdrop.png")
-           && ExportImage(trees, OUT "trees.png") && ExportImage(clouds, OUT "clouds.png") && ExportImage(planet, OUT "planet.png");
-    printf("land-art: backdrop %dx%d, trees %dx%d, clouds %dx%d, planet %dx%d, %d colors of the art\n",
-        backdrop.width, backdrop.height, trees.width, trees.height, clouds.width, clouds.height, planet.width, planet.height, made);
+           && ExportImage(trees, OUT "trees.png") && ExportImage(clouds, OUT "clouds.png") && ExportImage(planet, OUT "planet.png") && ExportImage(room, OUT "room.png");
+    printf("land-art: backdrop %dx%d, trees %dx%d, clouds %dx%d, planet %dx%d, room %dx%d, %d colors of the art\n",
+        backdrop.width, backdrop.height, trees.width, trees.height, clouds.width, clouds.height, planet.width, planet.height, room.width, room.height, made);
     return ok ? 0 : 1;
 }

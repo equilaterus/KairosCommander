@@ -1,21 +1,21 @@
 #pragma once
 // > MODULE: WALLPAPER
-// The desk's background: the splash's land drawn as early-1990s DOS golf
-// simulators drew their courses, in 256 colors. A banded sky with clouds that
-// drift, the faster the higher; the painted horizon (the canyon of the
-// splash's window, its mesas and giant mushrooms) across it; under it the
-// ground in perspective, olive and gold grass in patches, and a river between
-// sandstone banks whose water shimmers by palette cycling; on the ground the
-// trees, rocks and bushes as sprites scaled by their distance, far to near,
-// each with its dithered shadow; a giant planet behind the clouds; now and
-// then a ship or birds crossing.
-// Its colors are the splash's: indigo shadows, gold light, no meadow green.
+// The desk's background: the splash's land seen from a still wooden
+// pavilion, as Budokan's dojos (1989), drawn as early-1990s DOS golf
+// simulators drew their courses, in 256 sober colors. Through the room's
+// opening: a banded sky with clouds that drift, the faster the higher; a giant
+// planet behind them; the painted horizon (mesas, giant mushrooms) across it;
+// under it the ground in perspective, grass in patches, and a river between
+// its banks whose water shimmers by palette cycling; on the ground the trees,
+// rocks and bushes as sprites scaled by their distance, far to near, each
+// with its dithered shadow; now and then a ship or birds crossing.
 //
 // The art is in assets/land, made by run/build-land-art.sh from Codex's
 // masters (docs/art.md, "Land"); all of it and what is drawn here share its
 // palette.png: 256 colors, the first KC_LAND_ART reserved for the sky, the
 // water's cycle, the grass and the shore. A new land for each seed, made for
 // the screen; then only the sky and the water change. Only raylib in it.
+// Options > Wallpaper turns it off for the Voronoi plates (KC_WallpaperImage).
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +50,7 @@ typedef struct {
 typedef struct {
     Color           palette[256];
     unsigned char   *nearest;       // 32x32x32: the palette's index nearest to a color
-    Image           backdrop, trees, clouds, planet, ships;     // The art; what is missing is not drawn
+    Image           backdrop, trees, clouds, planet, room, ships;  // The art; what is missing is not drawn
     Rectangle       tree_box[KC_LAND_TREES], cloud_box[KC_LAND_CLOUDS];
     int             width, height;
     unsigned        seed;
@@ -63,6 +63,7 @@ typedef struct {
     KC_LandCloud    drift[KC_LAND_DRIFT];
     int             drift_count;
     Image           ship[2];        // To the right, to the left
+    Image           band;           // The horizon's art at this size: lower on a low screen
     int             step;           // Of the last frame made
 } KC_Land;
 
@@ -73,6 +74,11 @@ bool    KC_LandFrame(KC_Land *land, double time);       // Its pixels at that ti
 void    KC_LandFree(KC_Land *land);
 void    KC_LandRamps(Color *palette);                   // The reserved ramps into a palette
 int     KC_LandNearest(const Color *palette, int first, int count, Color color);
+// The other background, Options > Wallpaper: Voronoi plates in pixel art, after
+// ImKairos's wallpaper (examples/voronoi.h), quieter than the windows: the
+// chrome's teal, dark, few tones, a lit side and a seam on each plate, some in
+// the controls' orange. The caller unloads it
+Image   KC_WallpaperImage(int width, int height, unsigned seed);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
@@ -135,16 +141,17 @@ static void KC_LandRamp(Color *out, int count, const Color *keys, int key_count)
 
 void KC_LandRamps(Color *palette)
 {
-    // The splash's colors: a deep blue sky to lavender haze, the ground's
-    // shadows indigo and violet, its grass olive and gold in the sun
-    static const Color sky[]    = { { 4, 24, 92, 255 }, { 4, 50, 164, 255 }, { 40, 96, 214, 255 }, { 84, 132, 238, 255 }, { 124, 126, 234, 255 } };
-    static const Color grass[]  = { { 12, 22, 54, 255 }, { 32, 30, 74, 255 }, { 74, 46, 100, 255 }, { 78, 82, 52, 255 }, { 118, 116, 44, 255 },
-                                    { 178, 146, 44, 255 }, { 226, 176, 60, 255 }, { 150, 120, 190, 255 } };
-    static const Color shore[]  = { { 40, 36, 112, 255 }, { 120, 52, 98, 255 }, { 232, 118, 40, 255 }, { 252, 186, 78, 255 } };
-    // The water's cycle: mostly its blues, white foam once
+    // Sober, as the late-80s DOS backgrounds (Budokan's): a dull grey-blue
+    // sky going pale at the horizon, shadows grey-violet, olive and dry straw
+    // in the sun, dusty sienna rock, a slate river
+    static const Color sky[]    = { { 38, 50, 78, 255 }, { 53, 68, 98, 255 }, { 82, 99, 133, 255 }, { 128, 139, 164, 255 }, { 152, 156, 174, 255 } };
+    static const Color grass[]  = { { 24, 26, 30, 255 }, { 44, 42, 48, 255 }, { 62, 56, 56, 255 }, { 68, 62, 46, 255 }, { 104, 92, 62, 255 },
+                                    { 132, 116, 72, 255 }, { 164, 146, 96, 255 }, { 136, 134, 148, 255 } };
+    static const Color shore[]  = { { 46, 44, 52, 255 }, { 91, 65, 67, 255 }, { 150, 106, 90, 255 }, { 178, 140, 110, 255 } };
+    // The water's cycle: mostly its slate blues, grey-white foam once
     static const Color water[KC_LAND_WATER_N] = {
-        { 12, 36, 84, 255 }, { 16, 46, 112, 255 }, { 24, 62, 146, 255 }, { 36, 80, 180, 255 }, { 50, 100, 207, 255 }, { 84, 136, 230, 255 },
-        { 160, 196, 248, 255 }, { 252, 252, 255, 255 }, { 120, 164, 240, 255 }, { 50, 100, 207, 255 }, { 30, 72, 166, 255 }, { 18, 50, 120, 255 } };
+        { 40, 50, 66, 255 }, { 46, 58, 76, 255 }, { 54, 68, 88, 255 }, { 64, 80, 102, 255 }, { 76, 92, 116, 255 }, { 92, 108, 132, 255 },
+        { 130, 142, 160, 255 }, { 200, 204, 208, 255 }, { 116, 128, 148, 255 }, { 80, 96, 120, 255 }, { 62, 76, 98, 255 }, { 48, 60, 80, 255 } };
     KC_LandRamp(palette + KC_LAND_SKY, KC_LAND_SKY_N, sky, 5);
     KC_LandRamp(palette + KC_LAND_GRASS, KC_LAND_GRASS_N, grass, 8);
     KC_LandRamp(palette + KC_LAND_SHORE, KC_LAND_SHORE_N, shore, 4);
@@ -212,6 +219,7 @@ bool KC_LandLoad(KC_Land *land, const char *dir)
     land->trees     = KC_LandArt(dir, "trees.png");
     land->clouds    = KC_LandArt(dir, "clouds.png");
     land->planet    = KC_LandArt(dir, "planet.png");
+    land->room      = KC_LandArt(dir, "room.png");
     land->ships     = KC_LandArt(dir, "../space/ships.png");
     for (int i = 0; land->trees.data != NULL && i < KC_LAND_TREES; i++)    land->tree_box[i]  = KC_LandBox(&land->trees, i, KC_LAND_TREES);
     for (int i = 0; land->clouds.data != NULL && i < KC_LAND_CLOUDS; i++)  land->cloud_box[i] = KC_LandBox(&land->clouds, i, KC_LAND_CLOUDS);
@@ -307,12 +315,18 @@ static void KC_LandFreeMade(KC_Land *land)
     land->drift_count = 0;
     for (int i = 0; i < 2; i++) if (land->ship[i].data != NULL) UnloadImage(land->ship[i]);
     land->ship[0] = land->ship[1] = (Image){ 0 };
+    if (land->band.data != NULL) UnloadImage(land->band);
+    land->band = (Image){ 0 };
 }
 
-// The nearest distance on the screen: the ground's last row
+// The nearest distance seen: the ground's last row, or the room's railing
+// (KC_LAND_SILL of the height), which hides what is nearer
+#define KC_LAND_SILL        0.76f
+
 static float KC_LandClosest(const KC_Land *land)
 {
-    return KC_LAND_EYE * KC_LAND_FOCAL * (float)land->width / (float)(land->height - land->horizon);
+    int last = land->room.data != NULL ? (int)((float)land->height * KC_LAND_SILL) : land->height;
+    return KC_LAND_EYE * KC_LAND_FOCAL * (float)land->width / (float)(last > land->horizon + 4 ? last - land->horizon : 4);
 }
 
 // Which side the near river turns to, and the near big tree stands on the other
@@ -416,14 +430,15 @@ static void KC_LandThings(KC_Land *land, unsigned char *tone)
         // In three planes: near, trees only to the sides; in the middle the
         // river between its woods, far enough that the mountains show above
         float across = fabsf(wx * focal / z) / (float)w;
-        if (z < nearest * 7 && across < 0.30f + 0.08f * KC_LandHash(i, 8, land->seed, 20)) continue;
+        if (z < nearest * (land->room.data != NULL ? 5.0f : 7.0f) && across < 0.30f + 0.08f * KC_LandHash(i, 8, land->seed, 20)) continue;
         if (kind < 0.05f)       { t.sprite = KC_LAND_ROCK; t.tall = 1.4f + 1.4f * KC_LandHash(i, 3, land->seed, 20); }
         else if (kind < 0.10f)  { t.sprite = KC_LAND_BUSH; t.tall = 1.0f + 0.8f * KC_LandHash(i, 3, land->seed, 20); }
         else {
             if (woods < 0.52f && KC_LandHash(i, 4, land->seed, 20) > 0.06f) continue;  // Meadow, a tree alone now and then
             float which = KC_LandHash(i, 5, land->seed, 20);
             t.sprite = which < 0.28f ? 0 : which < 0.50f ? 1 : which < 0.64f ? KC_LAND_PINES : which < 0.84f ? 2 : 3;
-            t.tall   = (t.sprite < 2 || t.sprite == KC_LAND_PINES ? 5.5f : 4.5f) * (0.75f + 0.5f * KC_LandHash(i, 6, land->seed, 20));
+            t.tall   = (t.sprite < 2 || t.sprite == KC_LAND_PINES ? 5.5f : 4.5f) * (0.75f + 0.5f * KC_LandHash(i, 6, land->seed, 20))
+                     * (land->room.data != NULL ? 0.8f : 1);    // From the room, the horizon shows above them
         }
         things[count++] = t;
     }
@@ -505,8 +520,8 @@ static void KC_LandThings(KC_Land *land, unsigned char *tone)
 // screen wider than all of it
 static void KC_LandBackdrop(KC_Land *land)
 {
-    if (land->backdrop.data == NULL) return;
-    Image *b = &land->backdrop;
+    if (land->band.data == NULL) return;
+    Image *b = &land->band;
     int top = land->horizon - b->height, spare = b->width - land->width, shift = 0;
     // Of the stretches, one whose edges cut no mushroom and, of those, one
     // with its highest land in a third at a side (mountains to one side, the
@@ -554,6 +569,28 @@ static void KC_LandBackdrop(KC_Land *land)
     }
 }
 
+// The room the land is seen from, still in front of it: as high as the
+// screen; its left half at the left, its right half at the right, and on a
+// wider screen a stretch of its middle (only the lintel, the railing and the
+// floor) repeated between them. Nothing moves behind it
+static void KC_LandRoom(KC_Land *land)
+{
+    if (land->room.data == NULL) return;
+    int w = land->width, h = land->height;
+    int rw = (int)((float)land->room.width * (float)h / (float)land->room.height + 0.5f);
+    Image room = KC_LandScale(land, &land->room, (Rectangle){ 0, 0, (float)land->room.width, (float)land->room.height }, rw, h, false);
+    int left = rw / 2, right = rw - left, stretch = rw / 6 > 8 ? rw / 6 : 8;
+    for (int y = 0; y < h && y < room.height; y++)
+        for (int x = 0; x < w; x++) {
+            int sx = x < w / 2 && x < left ? x : x >= w / 2 && w - 1 - x < right ? rw - w + x : left - stretch / 2 + (x - left) % stretch;
+            Color c = ((Color *)room.data)[y * room.width + sx];
+            if (c.a == 0) continue;
+            land->land[y * w + x]  = c;
+            land->water[y * w + x] = 0;
+        }
+    UnloadImage(room);
+}
+
 void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
 {
     KC_LandFreeMade(land);
@@ -561,9 +598,19 @@ void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
     land->height = height;
     land->seed   = seed;
     land->step   = -1;
-    // The ground from a little under the middle; the horizon's art over it
-    land->horizon = (int)((float)height * 0.55f);
-    if (land->backdrop.data != NULL && land->horizon - land->backdrop.height < height / 6) land->horizon = height / 6 + land->backdrop.height;
+    // The horizon's art at most a little over a third of the height, but
+    // always wider than the land with room to choose where
+    if (land->backdrop.data != NULL) {
+        Image *b = &land->backdrop;
+        int high = (int)fmaxf(fminf((float)b->height, (float)height * 0.36f), (float)width * 1.2f * (float)b->height / (float)b->width + 1);
+        if (high > b->height) high = b->height;
+        land->band = high == b->height ? ImageCopy(*b)
+                   : KC_LandScale(land, b, (Rectangle){ 0, 0, (float)b->width, (float)b->height }, b->width * high / b->height, high, false);
+    }
+    // The ground from a little under the middle (higher behind the room's
+    // railing, which hides the nearest); the horizon's art over it
+    land->horizon = (int)((float)height * (land->room.data != NULL ? 0.52f : 0.55f));
+    if (land->band.data != NULL && land->horizon - land->band.height < height / 8) land->horizon = height / 8 + land->band.height;
     if (land->horizon > height - 8) land->horizon = height - 8;
     size_t n = (size_t)width * (size_t)height;
     land->sky    = (Color *)calloc(n, sizeof(Color));
@@ -591,9 +638,10 @@ void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
         UnloadImage(disc);
     }
     KC_LandThings(land, tone);
+    KC_LandRoom(land);
     free(tone);
     // Clouds: bigger and faster the higher, small and slow by the horizon
-    int sky_h = land->horizon - (land->backdrop.data != NULL ? land->backdrop.height / 3 : 0);
+    int sky_h = land->horizon - (land->band.data != NULL ? land->band.height / 3 : 0);
     land->drift_count = land->clouds.data == NULL ? 0 : (int)fminf(KC_LAND_DRIFT, 4.0f + (float)width / 110);
     for (int i = 0; i < land->drift_count; i++) {
         float high  = 1 - ((float)i + KC_LandHash(i, 0, seed, 40)) / (float)land->drift_count;
@@ -674,11 +722,92 @@ bool KC_LandFrame(KC_Land *land, double time)
 void KC_LandFree(KC_Land *land)
 {
     KC_LandFreeMade(land);
-    Image *art[5] = { &land->backdrop, &land->trees, &land->clouds, &land->planet, &land->ships };
-    for (int i = 0; i < 5; i++) if (art[i]->data != NULL) UnloadImage(*art[i]);
+    Image *art[6] = { &land->backdrop, &land->trees, &land->clouds, &land->planet, &land->room, &land->ships };
+    for (int i = 0; i < 6; i++) if (art[i]->data != NULL) UnloadImage(*art[i]);
     free(land->nearest);
     memset(land, 0, sizeof(*land));
 }
 // < FRAME
+
+// > VORONOI
+#define KC_PLATE_SIZE   84      // Side of the grid's square with one plate, in texels
+#define KC_PLATE_JITTER 0.76f   // How far its center goes in it: 0 a grid, 1 anywhere (slivers)
+#define KC_PLATE_EDGE   2.2f    // The seam and the lit or dark line by it
+#define KC_PLATE_TONES  7
+
+static const Color KC_PLATE_COLORS[3][KC_PLATE_TONES] = {
+    // Teal, blue and ember; the first tone is the seam's
+    { { 10, 17, 21, 255 }, { 18, 30, 35, 255 }, { 23, 39, 44, 255 }, { 29, 49, 54, 255 }, { 36, 60, 64, 255 }, { 45, 73, 76, 255 }, { 62, 95, 96, 255 } },
+    { { 10, 17, 21, 255 }, { 19, 27, 40, 255 }, { 24, 35, 51, 255 }, { 30, 44, 62, 255 }, { 37, 54, 74, 255 }, { 46, 66, 87, 255 }, { 64, 88, 109, 255 } },
+    { { 10, 17, 21, 255 }, { 36, 27, 27, 255 }, { 47, 34, 31, 255 }, { 59, 42, 36, 255 }, { 73, 52, 42, 255 }, { 90, 65, 50, 255 }, { 124, 91, 66, 255 } },
+};
+
+// 0 to 1, always the same for the same square of the grid
+static float KC_PlateRandom(int column, int row, unsigned seed, unsigned what)
+{
+    unsigned hash = (unsigned)column * 374761393u + (unsigned)row * 668265263u + seed * 2246822519u + what * 3266489917u;
+    hash = (hash ^ (hash >> 15)) * 2246822519u;
+    hash = (hash ^ (hash >> 13)) * 3266489917u;
+    return (float)((hash ^ (hash >> 16)) & 0xffff) / 65535.0f;
+}
+
+static Vector2 KC_PlateCenter(int column, int row, unsigned seed)
+{
+    return (Vector2){ ((float)column + 0.5f + (KC_PlateRandom(column, row, seed, 0) - 0.5f) * KC_PLATE_JITTER) * KC_PLATE_SIZE,
+                      ((float)row    + 0.5f + (KC_PlateRandom(column, row, seed, 1) - 0.5f) * KC_PLATE_JITTER) * KC_PLATE_SIZE };
+}
+
+Image KC_WallpaperImage(int width, int height, unsigned seed)
+{
+    static const int dither[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    Image image     = GenImageColor(width, height, BLACK);
+    Color *pixels   = (Color *)image.data;
+    if (pixels == NULL) return image;
+    for (int y = 0; y < height; y++) {
+        Vector2 around[25];     // The centers around the square, two squares away at most
+        for (int x = 0; x < width; x++) {
+            int column = x / KC_PLATE_SIZE, row = y / KC_PLATE_SIZE, own = 0;
+            if (x % KC_PLATE_SIZE == 0)
+                for (int i = 0; i < 25; i++) around[i] = KC_PlateCenter(column + i % 5 - 2, row + i / 5 - 2, seed);
+            float squared[25], closest = INFINITY;
+            for (int i = 0; i < 25; i++) {
+                float dx = around[i].x - (float)x, dy = around[i].y - (float)y;
+                squared[i] = dx * dx + dy * dy;
+                if (squared[i] < closest) {
+                    closest = squared[i];
+                    own = i;
+                }
+            }
+            // The closest side, if it is near: how far, and how much it faces
+            // the light (top left). It is (squared[i] - closest) / 2 / length
+            // away, and the plates with a side in common are 3 squares apart at most
+            float side = INFINITY, facing = 0;
+            for (int i = 0; i < 25; i++) {
+                if (i == own || squared[i] - closest > 2 * KC_PLATE_EDGE * 3 * KC_PLATE_SIZE) continue;
+                float nx = around[i].x - around[own].x, ny = around[i].y - around[own].y;
+                float length = sqrtf(nx * nx + ny * ny);
+                float distance = (squared[i] - closest) / 2 / length;
+                if (distance < side) {
+                    side    = distance;
+                    facing  = -(nx * 0.5f + ny * 0.86f) / length;
+                }
+            }
+            int plate_column = column + own % 5 - 2, plate_row = row + own / 5 - 2;
+            float kind  = KC_PlateRandom(plate_column, plate_row, seed, 2);
+            int   ramp  = kind > 0.94f ? 2 : kind > 0.60f ? 1 : 0;
+            // Each plate its tone, darker away from the light; whole tones, dithered
+            float light = 1.9f + 1.7f * KC_PlateRandom(plate_column, plate_row, seed, 3)
+                        - ((float)x - around[own].x + 1.7f * ((float)y - around[own].y)) / (KC_PLATE_SIZE * 1.9f);
+            int tone = (int)floorf(light + ((float)dither[y & 3][x & 3] + 0.5f) / 16.0f);
+            if (side < 1.0f)        tone = 0;
+            else if (side < KC_PLATE_EDGE)   tone += facing > 0.25f ? 2 : facing < -0.25f ? -1 : 0;
+            if (side >= 1.0f && tone < 1) tone = 1;
+            if (tone >= KC_PLATE_TONES) tone = KC_PLATE_TONES - 1;
+            pixels[y * width + x] = KC_PLATE_COLORS[ramp][tone];
+        }
+    }
+    return image;
+}
+// < VORONOI
 #endif
 // < MODULE: WALLPAPER

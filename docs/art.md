@@ -97,31 +97,40 @@ layout format's “as many as the art has” rule.
 
 # Land
 
-The desk's wallpaper (`src/_wallpaper.h`) draws the splash's land the way
-early-1990s DOS golf simulators drew their courses: a painted horizon
-backdrop, a ground plane in perspective, and trees as sprites scaled by their
-distance and drawn far to near, each with its dithered shadow; in one
-256-color palette, as VGA had. Its look is the splash's, not a new one: the
-horizon is a painting of the land seen through the splash's window, and every
-sprite and cloud was painted with that painting as reference; the ramps the
-program draws with (sky, grass, shore, water) are sampled from it: indigo and
-violet shadows, olive and gold in the sun, orange sandstone, no meadow green.
+The desk's wallpaper (`src/_wallpaper.h`) is the splash's land seen from a
+quiet wooden pavilion, as the dojo interiors of Budokan: The Martial Spirit
+(EA, 1989) are: the room in front is still, and through its wide opening the
+land lives: clouds drift, the river shimmers, birds and a ship cross. The land
+is drawn as early-1990s DOS golf simulators drew their courses: a painted
+horizon, a ground plane in perspective, trees as sprites scaled by their
+distance and drawn far to near, each with its dithered shadow; all in one
+256-color palette, as VGA had.
+
+Its look is sober, as the DOS backgrounds of the late 1980s: naturalistic,
+nothing cartoonish, a muted earthy palette (dusty ochre and sienna rock,
+grey-violet shadows, olive and dry straw, a dull grey-blue sky, a slate
+river). Every piece was painted from one painting of that land, and the ramps
+the program draws with (`KC_LandRamps`) are sampled from it.
+
+Options > Wallpaper (`[desk] wallpaper` in settings.ini) turns it off for the
+Voronoi plates of before (`KC_WallpaperImage`), quieter and still.
 
 It is made at the screen's size divided by `KC_LandPixel` and drawn that many
 times bigger, nearest-neighbor: `KC_WALLPAPER_PIXEL` (3), or more on a screen
-so wide that the land would be wider than five sixths of its horizon (so it is
-never repeated, and there is room to choose a stretch of it that cuts no
-mushroom: `KC_LandBackdrop` looks at the caps' red on its edges).
+so wide that the land would be wider than five sixths of its horizon. The
+view does not move.
 
 ## Composition
 
-In three planes, as the splash's window: far, the horizon's stretch with its
-highest land in a third at one side (`land->mountains`) and the planet high
-on the other; in the middle, the river coming out of the view's middle
-between wooded banks, far enough that the mountains show above them; near,
-an open meadow with rocks and bushes, the river turning to one bottom corner
-(`KC_LandSide`) and, on the other side, a big tree and foliage cut by the
-screen's edges, framing it.
+The room: its posts at the sides, the lintel above, the floor and a low
+railing below (`KC_LAND_SILL`, which hides the nearest ground); fit to the
+screen's height, its halves at the sides and a stretch of its plain middle
+repeated between them on a wider screen (`KC_LandRoom`). Through it, in three
+planes: far, the horizon's stretch with its highest land at one side
+(`land->mountains`), never a mushroom cut by an edge (found by its shape: sky
+under its cap), and the planet high on the other side; in the middle, woods
+and the river coming out of the view's middle, small enough that the
+mountains show above them; near, a meadow with rocks and bushes.
 
 ## What moves
 
@@ -129,9 +138,9 @@ Only the sky and the water, at `KC_LAND_FPS` steps a second; the land itself
 is made once per seed and size.
 
 - Clouds drift right, bigger and faster the higher they are, never bigger
-  than painted.
+  than painted, behind the room's beams and in front of the planet.
 - The river shimmers by palette cycling: each water pixel keeps its step in
-  the 12 colors of `KC_LAND_WATER` (deep blues and a white foam) and the
+  the 12 colors of `KC_LAND_WATER` (slate blues and a grey-white foam) and the
   colors turn, so bands of glints come down the river.
 - A flock of birds in a V crosses every `KC_LAND_FLOCK_S`, flapping, and a
   ship from `assets/space/ships.png` every `KC_LAND_SHIP_S`.
@@ -140,19 +149,18 @@ is made once per seed and size.
 
 `assets/land/raw` holds Codex's masters unchanged, each with the prompt that
 made it (`<name>.prompt.txt`), made as the jeep's scenes are: one painting
-first, the rest from it, as edits or with it as the technique reference:
+first, the rest from it, as edits or with it as the style reference:
 
-- `painting.png`: the land of the splash's window, without the cockpit (the
-  splash, `lib/imkairos/art/broky/ai/commander.png`, its reference).
+- `painting.png`: the land of the splash's window in the sober style.
 - `backdrop.png`: an edit of the painting, its sky flat magenta: the horizon.
+- `planet.png`: an edit of the painting with only its planet, made whole.
 - `trees.png`: 8 sprites painted like the painting's, in reading order: slender
-  pine, broad pine, gold and ember trees, giant mushroom, bush, rock, three
-  pines. Each one's foot is finished (roots on a tuft of grass), never cut by
-  a straight line. The order is the program's (`KC_LAND_MUSHROOM`...).
+  pine, broad pine, ochre and rust trees, giant mushroom, bush, rock, three
+  pines; each one's foot finished, never cut by a straight line. The order is
+  the program's (`KC_LAND_MUSHROOM`...).
 - `clouds.png`: 6 cumulus painted like the painting's.
-- `planet.png`: an edit of the painting with only its giant planet, made
-  whole where clouds covered it; the program paints it high in the sky, on
-  the side away from the mountains, and the clouds drift in front of it.
+- `room.png`: the pavilion's inside, its opening flat magenta, its middle the
+  same in every column so it can be stretched.
 
 A new master: `sh run/illustrate.sh assets/land/raw/NAME.png PROMPT.txt
 REFERENCE.png...`, which runs Codex signed in with the user's ChatGPT account.
@@ -160,14 +168,16 @@ Then `sh run/build-land-art.sh` (`run/land-art.c`, only raylib) makes what the
 program loads:
 
 1. keys out the background: near-pure magenta, or Codex's own transparency and
-   its soft halo, flooded from the edges so purple and a cap's pinkish red
-   inside the art stay, then the pink that bled into the edges;
+   its soft halo, flooded from the edges so purple and a cap's red inside the
+   art stay, then the pink that bled into the edges (the room's opening, in
+   its middle, keyed wherever it is);
 2. cuts the sheets into their biggest blots (a speck goes with the piece whose
    box holds it; one outside every box goes), in reading order, half Codex's
    size, standing on the bottom of equal cells of one strip;
 3. drops what the key left floating in the backdrop and cuts its band, from
-   the highest mesa down to half the painting, to 120 pixels high; cuts the
-   planet round, 140 pixels wide;
+   the highest mesa down to half the painting, to 120 pixels high (the program
+   makes it lower on a low screen); cuts the planet round, 140 pixels wide;
+   the room 400 high;
 4. makes `palette.png`: the first 48 colors reserved (`KC_LandRamps`: 16 sky,
    12 water cycle, 16 grass, 4 shore), the other 208 by median cut of the art,
    and remaps every piece to it.
@@ -177,4 +187,4 @@ opaque ones under it, sharpened against its neighbors when it was shrunk (as
 the jeep's `scene_lab` does, so a small tree keeps its lights and shadows),
 snapped to the palette's nearest color (a 32x32x32 table), so everything on
 screen stays in the 256 colors; `tst/test_gui.c` checks it, that the colors
-are the splash's, and that only the sky and the water move.
+are sober, that only the sky and the water move, and Options > Wallpaper.

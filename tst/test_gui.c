@@ -1686,8 +1686,8 @@ static void TestContrast(void)
 }
 
 // The land behind the windows: its art loads; the same seed makes the same
-// land; it is in the palette's 256 colors, the splash's (a blue sky, orange
-// rock, gold and olive in the sun, no meadow green); only the sky and the
+// land, seen from a room; it is in the palette's 256 colors, sober ones (a
+// grey-blue sky, warm wood and rock, nothing vivid); only the sky and the
 // water move; the desk's is made for the screen's size
 static bool LandInPalette(const KC_Land *land)
 {
@@ -1703,23 +1703,23 @@ static void TestWallpaper(void)
 {
     static KC_Land land, same;
     TEST_Expect("the land's art loads", KC_LandLoad(&land, KC_LAND_DIR) && KC_LandLoad(&same, KC_LAND_DIR));
-    TEST_Expect("with its giant planet", land.planet.data != NULL && land.planet.width > 60);
+    TEST_Expect("with its giant planet and the room it is seen from", land.planet.data != NULL && land.planet.width > 60 && land.room.height >= 300);
     KC_LandMake(&land, 320, 200, 7);
     KC_LandMake(&same, 320, 200, 7);
     TEST_Expect("a frame is made", KC_LandFrame(&land, 1.0) && KC_LandFrame(&same, 1.0));
     TEST_Expect("and not again in the same step", !KC_LandFrame(&land, 1.0 + 0.01));
     TEST_Expect("the same land for the same seed", memcmp(land.pixels, same.pixels, 320 * 200 * sizeof(Color)) == 0);
     TEST_Expect("in the palette's 256 colors", LandInPalette(&land));
-    int sky = 0, rock = 0, gold = 0, green = 0;
-    for (int i = 0; i < 320 * 200; i++) {
+    int sky = 0, warm = 0, vivid = 0, n = 320 * 200;
+    for (int i = 0; i < n; i++) {
         Color c = land.pixels[i];
-        if (c.b > 150 && c.b > c.r + 60)                    sky++;
-        if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
-        if (c.g > 80 && c.g > c.b + 40 && c.r > c.b + 40)   gold++;
-        if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   green++;
+        int high = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b), low = c.r < c.g ? (c.r < c.b ? c.r : c.b) : (c.g < c.b ? c.g : c.b);
+        if (c.b > c.r + 15 && c.b >= c.g)   sky++;
+        if (c.r > c.b + 30)                 warm++;
+        if (high - low > 150)               vivid++;
     }
-    TEST_Expect(TextFormat("the splash's colors: sky %d, orange %d, gold %d, green %d", sky, rock, gold, green),
-        sky > 320 * 200 / 10 && rock > 320 * 200 / 100 && gold > 320 * 200 / 10 && green < 320 * 200 / 100);
+    TEST_Expect(TextFormat("sober colors, as Budokan's: sky %d, wood and rock %d, vivid %d", sky, warm, vivid),
+        sky > n / 12 && warm > n / 10 && vivid < n / 100);
     // Later: clouds drifted, the water cycled; the ground and its things stayed
     KC_LandFrame(&same, 7.5);
     int moved_sky = 0, moved_water = 0, moved_else = 0;
@@ -1742,6 +1742,34 @@ static void TestWallpaper(void)
         KC_LandPixel(&APP.land, 1280) == KC_WALLPAPER_PIXEL
         && (3840 + KC_LandPixel(&APP.land, 3840) - 1) / KC_LandPixel(&APP.land, 3840) <= APP.land.backdrop.width
         && (2560 + KC_LandPixel(&APP.land, 2560) - 1) / KC_LandPixel(&APP.land, 2560) <= APP.land.backdrop.width);
+}
+
+// Options > Wallpaper: the land, or the Voronoi plates instead; kept in
+// settings.ini
+static void ClickOptions(int item)
+{
+    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, at = { options.x, KC_MENU_H + KC_ROW_H * (item + 0.5f) };
+    TEST_IN.mouse = options; Frame();
+    TEST_Click(options); Frame();
+    TEST_Release(); Frame();
+    TEST_IN.mouse = at; Frame();
+    TEST_Click(at); Frame();
+    TEST_Release(); Frame();
+}
+
+static void TestWallpaperOption(void)
+{
+    TEST_Expect("the land by default", APP.settings.land);
+    ClickOptions(9);
+    Frames(2);
+    KC_Settings kept;
+    KC_SettingsLoad(&kept);
+    TEST_Expect("Options > Wallpaper: Voronoi, kept in settings.ini", !APP.settings.land && !kept.land);
+    TEST_Expect("its plates drawn, for the screen", IsTextureValid(APP.plates) && APP.plates.width * 2 >= GetScreenWidth());
+    ClickOptions(9);
+    Frames(2);
+    KC_SettingsLoad(&kept);
+    TEST_Expect("and the land again", APP.settings.land && kept.land && IsTextureValid(APP.wallpaper));
 }
 
 // The commander: its button launches it, then opens its cockpit with the
@@ -2208,6 +2236,7 @@ int main(void)
 
     TestContrast();
     TestWallpaper();
+    TestWallpaperOption();
     TestTerminalColors();
     TestHomeTab();
     TestExplorerOpensFile();

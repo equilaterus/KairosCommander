@@ -189,6 +189,7 @@ typedef struct {
     Texture2D       splash;
     Texture2D       wallpaper;      // _wallpaper.h's land, under the windows
     KC_Land         land;           // Its art and its frame
+    Texture2D       plates;         // The Voronoi wallpaper instead, Options > Wallpaper
     unsigned        wallpaper_seed; // The same landscape again at another size
     double          wallpaper_resized;  // When the screen took a size the wallpaper is not made for
     double          started;

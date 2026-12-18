@@ -1,0 +1,10 @@
+Image 1 is the STYLE AND LIGHT reference (same sober palette, same pixel technique, same calm late-afternoon light from the upper left); do not copy its landscape.
+Paint the INSIDE of a quiet wooden mountain pavilion, like the dojo interiors of "Budokan: The Martial Spirit" (Electronic Arts, 1989): the viewer stands inside, in the shade, looking out through the pavilion's wide open side. Everything seen OUTSIDE through the opening is one perfectly flat pure magenta (#ff00ff) with crisp hard pixel edges: no sky, no landscape, nothing out there.
+Framing, measured, landscape 3:2, 1536x1024:
+- Left and right: a thick dark wooden post at each side, about 9% of the width each, from the floor to the ceiling, with a little of the inner wall beside it at the very edge.
+- Top: a straight horizontal wooden lintel beam across the whole width, about 10% of the height, with the dark ceiling above it in the top 4%.
+- Bottom: the polished wooden floor in the lower 16%, its boards running across, and along the opening a low straight wooden railing about 6% high, perfectly horizontal.
+- The opening between them is the rest: about 82% of the width and 68% of the height, magenta.
+- IMPORTANT: between 30% and 70% of the width, every column must be the same: only the straight lintel, the straight railing and the floor boards running horizontally, nothing else there (no lamps, no objects), so the picture can be stretched sideways. A few quiet objects may stand by the posts: a low wooden bench at one side, a hanging paper lantern near one post, a potted bonsai on the floor by the other post.
+Style: authentic late-1980s / early-1990s VGA PC game background, naturalistic and restrained, nothing cartoonish: muted browns, dark umber and warm grey wood, dull brass, soft shadows. Hand-placed pixel art, small clusters, ordered dithering, crisp edges, no blur.
+No text, letters, logo, border, people, animals.

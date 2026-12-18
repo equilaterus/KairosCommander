@@ -112,6 +112,7 @@ typedef struct {
     // The ships stopped at the plan's limit go on by themselves when it resets
     bool            wake_after_limit;
     float           keyboard_opacity;
+    bool            land;                       // The desk's background: the land (_wallpaper.h), or Voronoi plates
 } KC_Settings;
 
 // > INDEX
@@ -462,6 +463,8 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
     } else if (strcmp(section, "steam_deck") == 0) {
         if (strcmp(key, "mode") == 0)               settings->deck_mode = atoi(value) != 0;
         if (strcmp(key, "keyboard_opacity") == 0)   settings->keyboard_opacity = strtof(value, NULL);
+    } else if (strcmp(section, "desk") == 0 && strcmp(key, "wallpaper") == 0) {
+        settings->land = strcmp(value, "voronoi") != 0;
     } else if (strcmp(section, "plan") == 0 && strcmp(key, "wake_after_limit") == 0) {
         settings->wake_after_limit = atoi(value) != 0;
     } else if (strcmp(section, "commander") == 0) {
@@ -484,7 +487,7 @@ void KC_SettingsLoad(KC_Settings *settings)
     *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .maximized = true, .fullscreen = true, .keep_focus = true,
                                .font_scale = 1, .pixel_font = false, .music_volume = 0.5f, .music_on = true,
                                .ship_speed = 1, .side_width = KC_SIDE_WIDTH, .orbit_height = KC_ORBIT_HEIGHT, .agents_split = KC_AGENTS_SPLIT,
-                               .renew_at = KC_RENEW_AT, .renew_cold_at = KC_RENEW_COLD_AT, .deck_mode = false, .keyboard_opacity = 0.75f };
+                               .renew_at = KC_RENEW_AT, .renew_cold_at = KC_RENEW_COLD_AT, .deck_mode = false, .keyboard_opacity = 0.75f, .land = true };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
     if (settings->width < 640)  settings->width = 640;
     if (settings->height < 400) settings->height = 400;
@@ -531,6 +534,8 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# wake_after_limit: 1 tells the ships whose turn the plan's limit stopped to go on\n"
         "# when it resets (as Claude Code's status line says), 0 leaves them waiting for you\n"
         "[plan]\nwake_after_limit = %d\n\n"
+        "# wallpaper: land (the animated landscape) or voronoi (the plates); Options > Wallpaper\n"
+        "[desk]\nwallpaper = %s\n\n"
         "# mode: 1 shows a keyboard on the screen while a text field, the editor or a terminal\n"
         "# is written; keyboard_opacity from 0.3 to 1\n"
         "[steam_deck]\nmode = %d\nkeyboard_opacity = %.2f\n",
@@ -539,7 +544,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->clock_24h, settings->music, settings->music_volume, settings->music_on,
         settings->ship_speed, settings->cockpit_art ? "art" : "compact",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split,
-        settings->renew_at, settings->renew_cold_at, settings->wake_after_limit, settings->deck_mode, settings->keyboard_opacity);
+        settings->renew_at, settings->renew_cold_at, settings->wake_after_limit, settings->land ? "land" : "voronoi", settings->deck_mode, settings->keyboard_opacity);
     return KC_WriteFileAtomic(path, text);
 }
 // < SETTINGS

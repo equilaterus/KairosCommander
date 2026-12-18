@@ -229,6 +229,13 @@ void KC_DeskToggleFullscreen(void)
     if (APP.settings.fullscreen) KC_AppStatus(false, "Fullscreen: F11 leaves it");
 }
 
+void KC_DeskToggleWallpaper(void)
+{
+    APP.settings.land = !APP.settings.land;
+    KC_SettingsSave(&APP.settings);
+    KC_AppStatus(false, APP.settings.land ? "Wallpaper: the land" : "Wallpaper: Voronoi plates");
+}
+
 void KC_DeskToggleWakeAfterLimit(void)
 {
     APP.settings.wake_after_limit = !APP.settings.wake_after_limit;
@@ -425,7 +432,7 @@ static void KC_MenuRecent(void)
 
 static void KC_MenuOptions(void)
 {
-    Rectangle menu = KC_MenuBegin(9, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(10, KC_MENU_W);
     if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
     if (KC_MenuItem(menu, 2, APP.settings.music_on ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
@@ -436,6 +443,7 @@ static void KC_MenuOptions(void)
     if (KC_MenuItem(menu, 7, APP.settings.deck_mode ? "Steam Deck mode: on" : "Steam Deck mode: off")) KC_DeskToggleDeckMode();
     if (KC_MenuItem(menu, 8, APP.settings.wake_after_limit ? "Wake ships when the limit resets: on" : "Wake ships when the limit resets: off"))
         KC_DeskToggleWakeAfterLimit();
+    if (KC_MenuItem(menu, 9, APP.settings.land ? "Wallpaper: land" : "Wallpaper: Voronoi"))     KC_DeskToggleWallpaper();
     GUI_EndOverlay(menu, !sizing);
 }
 
@@ -907,8 +915,25 @@ static void KC_DeskSplash(double elapsed)
 // again for it
 #define KC_WALLPAPER_SETTLE_S   0.3
 
+// Options > Wallpaper off: the Voronoi plates, at half the screen's size and
+// drawn twice as big (more on a bigger screen, at a whole factor), made again
+// only for a bigger screen
+static void KC_DeskPlates(void)
+{
+    int width = (GetScreenWidth() + 1) / 2, height = (GetScreenHeight() + 1) / 2;
+    if (!IsTextureValid(APP.plates) || APP.plates.width < width || APP.plates.height < height) {
+        if (IsTextureValid(APP.plates)) UnloadTexture(APP.plates);
+        Image image = KC_WallpaperImage(width, height, APP.wallpaper_seed);
+        APP.plates  = LoadTextureFromImage(image);
+        UnloadImage(image);
+    }
+    float scale = ceilf(fmaxf(2, fmaxf((float)GetScreenWidth() / APP.plates.width, (float)GetScreenHeight() / APP.plates.height)));
+    DrawTextureEx(APP.plates, (Vector2){ 0, 0 }, 0, scale, WHITE);
+}
+
 static void KC_DeskWallpaper(void)
 {
+    if (!APP.settings.land) { KC_DeskPlates(); return; }
     int pixel   = KC_LandPixel(&APP.land, GetScreenWidth());
     int width   = (GetScreenWidth() + pixel - 1) / pixel;
     int height  = (GetScreenHeight() + pixel - 1) / pixel;
