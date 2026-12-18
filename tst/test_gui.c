@@ -1633,15 +1633,21 @@ static void TestContrast(void)
     }
 }
 
-// The background stays behind: darker than the windows, whatever its landscape,
-// and is made for the screen's size
+// The background is the splash's landscape in its colors: a blue sky, orange
+// rock, green forest; the same for the same seed, made for the screen's size
 static void TestWallpaper(void)
 {
     Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
     Color *pixels   = (Color *)image.data;
-    float lightest  = 0;
-    for (int i = 0; i < 320 * 200; i++) lightest = fmaxf(lightest, Luminance(pixels[i]));
-    TEST_Expect("the wallpaper is darker than the windows", lightest > 0 && lightest < Luminance(GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1) * 0.6f);
+    int   sky = 0, rock = 0, forest = 0;
+    for (int i = 0; i < 320 * 200; i++) {
+        Color c = pixels[i];
+        if (c.b > 150 && c.b > c.r + 60)                    sky++;
+        if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
+        if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   forest++;
+    }
+    TEST_Expect(TextFormat("the wallpaper is vivid: sky %d, rock %d, forest %d", sky, rock, forest),
+        sky > 320 * 200 / 10 && rock > 320 * 200 / 20 && forest > 320 * 200 / 40);
     TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
     TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
         APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
@@ -1804,6 +1810,33 @@ static void TestCommander(void)
     HookEvent(asleep, "{\"hook_event_name\":\"SessionStart\",\"source\":\"resume\"}");
     TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
     TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
+
+    // The hangar's ships as they got there, the last first, under Today,
+    // Yesterday and Older (those of before it was kept)
+    int ships = APP.session_count;
+    long now = (long)time(NULL);
+    long arrived[4] = { now - 100, 0, now - 50, now - 2 * 86400 - 3600 };    // Today, not known, today later, before yesterday
+    for (int i = 0; i < 4; i++) {
+        KC_Session *away = &APP.sessions[APP.session_count++];
+        *away = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+        snprintf(away->name, sizeof(away->name), "Away %d", i);
+        away->hangar = true;
+    }
+    for (int i = 0; i < 4; i++) APP.sessions[ships + i].hangar_at = arrived[i];
+    KC_SpaceSetHangar(ships, false);
+    KC_SpaceSetHangar(ships, true);
+    TEST_Expect("a ship sent to the hangar keeps when", labs(APP.sessions[ships].hangar_at - now) <= 2);
+    APP.sessions[ships].hangar_at = now - 100;
+    GUI_RaiseWindow(KC_ORBIT_ID);
+    SPACE.orbit_tab = 1; Frames(2);
+    SPACE.hangar_scroll = 1e6f; Frames(2);         // To the end, now that the list's height is known
+    float y[4];
+    for (int i = 0; i < 4; i++) y[i] = SPACE.open_rect[ships + i].y;
+    TEST_Expect("the hangar by arrival: the last first, those not known last",
+        SPACE.open_rect[ships + 1].width > 0 && y[2] < y[0] && y[0] < y[3] && y[3] < y[1]);
+    TEST_Expect("today's apart from the older: a row between", y[3] - y[0] >= 2 * KC_ROW_H - 1 && y[0] - y[2] < 2 * KC_ROW_H - 1);
+    SPACE.orbit_tab = 0; SPACE.hangar_scroll = 0;
+    APP.session_count = ships; Frames(2);
 
     // Full, the orbit takes no more; a ship in the hangar makes room
     int kept = APP.session_count;

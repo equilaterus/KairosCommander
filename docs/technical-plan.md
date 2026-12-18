@@ -32,7 +32,7 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 - **Look**: ShareTech for the chrome; dark title bars with white text; Gray
   windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
-  a landscape wallpaper (`_wallpaper.h`: the splash's mesas, planet, clouds and river, made by code in pixel art, at a third of the size); no
+  a landscape wallpaper (`_wallpaper.h`: the splash's buttes, planet, clouds, forest and river in its vivid colors, made by code in pixel art, at a third of the size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
   are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
   `_highlight.h`.
