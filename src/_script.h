@@ -20,6 +20,7 @@
 //   layout                   Options > Reset layout
 //   tasks text               the selected ship's tasks.md (\n: a new line)
 //   hide                     every window minimized
+//   minimize editor|terminal|orbit|N   as its menu's Minimize: into the tray at the bottom (N: ship N's cockpit)
 //   ship dir|name|prompt    a new session (a ship) on a project
 //   cockpit N | orbital      ship N's cockpit window (from 1); every cockpit away
 //   rename [name]            the selected ship; without a name, its dialog
@@ -189,6 +190,12 @@ static void KC_ScriptRun(char *command)
     else if (strcmp(command, "hide") == 0) {
         for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)
             if (GUI_CTX.state->window_s[i].id != 0) GUI_MinimizeWindow(GUI_CTX.state->window_s[i].id);
+    }
+    else if (strcmp(command, "minimize") == 0) {
+        int id = strcasecmp(argument, "orbit") == 0 ? KC_ORBIT_ID : atoi(argument) > 0 ? KC_SHIP_WIN_ID(atoi(argument) - 1) : 0;
+        for (int i = 0; i < EKC_Win_Count; i++)
+            if (strcasecmp(argument, KC_WIN_TITLES[i]) == 0) id = KC_WIN_ID(i);
+        KC_DeskMinimize(id);
     }
     else if (strcmp(command, "fullscreen") == 0) KC_DeskToggleFullscreen();
     else if (strcmp(command, "quit") == 0)      APP.quit = true;

@@ -1354,6 +1354,27 @@ static void KC_AppNameByWork(int index)
     KC_AppRenameSession(index, name);
 }
 
+// A ship with the name it got by itself takes the one of its work, once its
+// Claude Code gives that work a title: the words as dictated say little
+static void KC_AppNameByTitle(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    if (session->summary[0] == '\0' || !KC_SessionAutoNamed(session)) return;
+    char base[sizeof(session->name) - 8], name[sizeof(session->name)];
+    KC_SessionNameFromTitle(session->summary, base, sizeof(base));
+    if (base[0] == '\0' || strcasecmp(base, session->name) == 0) return;
+    // Never a commander's name, nor another ship's: renamed only when it can be, quietly
+    static const char *taken[] = { "commander", "comandante", "commandante" };
+    for (size_t i = 0; i < sizeof(taken) / sizeof(taken[0]); i++) if (strcasecmp(base, taken[i]) == 0) return;
+    snprintf(name, sizeof(name), "%s", base);
+    for (int number = 2, i = 0; i < APP.session_count; i++) {
+        if (i == index || strcasecmp(APP.sessions[i].name, name) != 0) continue;
+        snprintf(name, sizeof(name), "%s %d", base, number++);
+        i = -1;
+    }
+    if (strcmp(name, session->name) != 0) KC_AppRenameSession(index, name);
+}
+
 // A commander's `new <task>`: a ship on its project with that task. A full
 // orbit makes room with the ships that are done. What stopped it, NULL if nothing
 static const char *KC_AppOrderNew(int commander, const char *task)
@@ -1478,6 +1499,7 @@ static void KC_AppPollSessions(double now)
         const char *heard = session->message_count > 0 ? session->messages[session->message_count - 1].text : NULL;
         KC_SessionPoll(session, now);
         if (session->message_count > 0 && session->messages[session->message_count - 1].text != heard) KC_AppNameByWork(i);     // A new one: the oldest go when full
+        KC_AppNameByTitle(i);
         // A turn begun in the hangar, however it was spoken to: what works
         // is in the orbit. Sent there while it works, it stays until its next turn
         if (session->hangar && session->state == EKC_Ship_Working && was != EKC_Ship_Working && was != EKC_Ship_Permission)
