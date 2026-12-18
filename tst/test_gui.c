@@ -174,20 +174,34 @@ static void TestHomeTab(void)
     Frames(2);
 }
 
-// File lists the recent projects; a click on one opens it
-static void TestFileRecent(void)
+// Recent, a plain button of the menu bar, opens a small window with the
+// recent projects: a click on one opens it; Open another... the folder browser
+static bool RecentOpen(void)
+{
+    GUI_Window *window = GUI_GetWindow(KC_RECENT_ID);
+    return window != NULL && !window->minimized;
+}
+
+static void TestRecentWindow(void)
 {
     char other[600];
     snprintf(other, sizeof(other), "%s/other", base);
     mkdir(other, 0755);
     TEST_Expect("another project opens", KC_AppOpenProject(other));
-    KC_MenuRequest = &KC_MenuFileOwner; Frames(2);
+    Frames(2);
+    Click(KC_MenuRecentButton); Frames(2);
     int row = -1;
     for (int i = 0; i < APP.history.count; i++)
         if (strcmp(APP.history.items[i].path, project) == 0) row = i;
-    TEST_Expect("File lists the first project among the recent ones", row >= 0 && KC_MenuShape.width > 0);
-    Click((Rectangle){ KC_MenuShape.x, KC_MenuShape.y + (3 + row) * KC_ROW_H, KC_MenuShape.width, KC_ROW_H });
-    TEST_Expect("a click on it in File opens it again", strcmp(APP.project, project) == 0 && !GUI_OverlayOpenedBy(&KC_MenuFileOwner));
+    TEST_Expect("Recent opens its window, the first project in it", RecentOpen() && row >= 0 && KC_RecentRows[row].width > 0);
+    TEST_Expect("no dropdown: a window", !GUI_OverlayOpenedBy(&KC_MenuFileOwner));
+    Click(KC_RecentRows[row]); Frames(2);
+    TEST_Expect("a click on it opens it, the window closes", strcmp(APP.project, project) == 0 && !RecentOpen());
+    Click(KC_MenuRecentButton); Frames(2);
+    Click(KC_RecentAnother); Frames(2);
+    GUI_Window *launcher = GUI_GetWindow(KC_LAUNCHER_ID);
+    TEST_Expect("Open another... brings the folder browser", !RecentOpen() && launcher != NULL && !launcher->minimized);
+    GUI_MinimizeWindow(KC_LAUNCHER_ID); KC_LauncherFor(false); Frames(2);
 }
 
 static void TestExplorerOpensFile(void)
@@ -843,8 +857,8 @@ static void TestShips(void)
     }
 
     // Options > Text size: - and + leave the menu open, the size is kept
-    Vector2 options = { 1 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f };
-    Vector2 more    = { 1 * KC_MENU_BUTTON_W + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
+    Vector2 options = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { 2 * KC_MENU_BUTTON_W + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
     Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
@@ -1436,7 +1450,7 @@ static void TestWakeAfterLimit(void)
     TEST_Expect("its status line is read", WaitFor(LimitAtReset, 3));
     Frames(2);
     TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
-    Vector2 options = { 1 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
+    Vector2 options = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
@@ -2130,7 +2144,7 @@ static void TestRules(void)
 {
     KC_DeskShowProject(project); Frames(3);
     SPACE.new_prompt[0] = '\0';
-    Vector2 menu = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { 2 * KC_MENU_BUTTON_W + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
+    Vector2 menu = { 3 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { 3 * KC_MENU_BUTTON_W + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
     for (int i = 0; i < 2; i++) {
         TEST_IN.mouse = i == 0 ? menu : item; Frame();
         TEST_Click(TEST_IN.mouse); Frame();
@@ -2232,7 +2246,7 @@ int main(void)
     TestWallpaper();
     TestTerminalColors();
     TestHomeTab();
-    TestFileRecent();
+    TestRecentWindow();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();
