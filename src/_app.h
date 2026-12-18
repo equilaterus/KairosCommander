@@ -187,7 +187,9 @@ typedef struct {
     bool            status_error;
     double          status_time;
     Texture2D       splash;
-    Texture2D       wallpaper;      // _wallpaper.h's Voronoi, under the windows
+    Texture2D       wallpaper;      // _wallpaper.h's landscape, under the windows
+    unsigned        wallpaper_seed; // The same landscape again at another size
+    double          wallpaper_resized;  // When the screen took a size the wallpaper is not made for
     double          started;
     double          last_activity;
     bool            opening_project;

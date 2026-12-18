@@ -12,8 +12,8 @@
 #include "gui.h"
 #include "tests/input.h"
 
-#include "_script.h"
 #include "_wallpaper.h"
+#include "_script.h"
 
 // A gamepad, scripted as the rest of the input: there or not, its R1 this frame
 static bool TEST_PAD, TEST_PAD_R1;
@@ -1567,7 +1567,8 @@ static void TestContrast(void)
     }
 }
 
-// The background stays behind: darker than the windows, whatever its plates
+// The background stays behind: darker than the windows, whatever its landscape,
+// and is made for the screen's size
 static void TestWallpaper(void)
 {
     Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
@@ -1576,6 +1577,9 @@ static void TestWallpaper(void)
     for (int i = 0; i < 320 * 200; i++) lightest = fmaxf(lightest, Luminance(pixels[i]));
     TEST_Expect("the wallpaper is darker than the windows", lightest > 0 && lightest < Luminance(GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1) * 0.6f);
     TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
+    TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
+        APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
+        && APP.wallpaper.height == (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL);
     UnloadImage(image);
     UnloadImage(same);
 }

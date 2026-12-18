@@ -857,13 +857,29 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
-// The Voronoi plates behind every window (_wallpaper.h). The texture is half
-// the size of the largest monitor at the start; larger plates on a larger one
-// connected later, at a whole factor: its dither stays even
+// The landscape behind every window (_wallpaper.h), made for the screen
+// divided by KC_WALLPAPER_PIXEL and drawn that much bigger: its pixels are the
+// art's, whole. When the screen changes size, the one there is stretched by a
+// whole factor to cover it until the size holds a moment; then the same
+// landscape (its seed) is made again for it
+#define KC_WALLPAPER_SETTLE_S   0.3
+
 static void KC_DeskWallpaper(void)
 {
+    int width   = (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
+    int height  = (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
+    bool fits   = IsTextureValid(APP.wallpaper) && APP.wallpaper.width == width && APP.wallpaper.height == height;
+    if (fits) APP.wallpaper_resized = 0;
+    else if (APP.wallpaper_resized == 0) APP.wallpaper_resized = GetTime();
+    if (!fits && (!IsTextureValid(APP.wallpaper) || GetTime() - APP.wallpaper_resized >= KC_WALLPAPER_SETTLE_S)) {
+        Image image = KC_WallpaperImage(width, height, APP.wallpaper_seed);
+        if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
+        APP.wallpaper = LoadTextureFromImage(image);
+        UnloadImage(image);
+        APP.wallpaper_resized = 0;
+    }
     if (!IsTextureValid(APP.wallpaper)) return;
-    float scale = ceilf(fmaxf(2, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
+    float scale = ceilf(fmaxf(KC_WALLPAPER_PIXEL, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
     DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, WHITE);
 }
 
