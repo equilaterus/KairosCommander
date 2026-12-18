@@ -179,7 +179,7 @@ typedef struct {
     Rectangle       backlog_input_rect, backlog_add_rect, backlog_talk_rect, backlog_auto_rect, backlog_project_rect;
     Rectangle       backlog_launch_rect[KC_BACKLOG_TASKS], backlog_edit_rect[KC_BACKLOG_TASKS], backlog_up_rect[KC_BACKLOG_TASKS];
     float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
-    Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
+    Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list, or in the Tasks tab's last built
     bool            talk_request;               // A commander's button: next frame, as open_request
     const char      *talk_text;                 // What it asks, NULL to talk
     Rectangle       commander_rect, status_rect, clean_rect;    // Where they were drawn
@@ -1405,6 +1405,14 @@ static void KC_TalkListening(bool listening)
     else            ResumeMusicStream(SPACE.music);
 }
 
+// Talking while it waits for an answer: what is said may not arrive
+static void KC_TalkWarnDialog(int index)
+{
+    const KC_Session *session = &APP.sessions[index];
+    KC_AppStatus(true, session->question ? "%s asks you something: answer it first, what you say may not arrive until then"
+                                         : "%s waits for an authorization: answer it first, what you say may not arrive until then", session->name);
+}
+
 // Nothing heard since it listens: Talk says so. Not a pause after words
 bool KC_SpaceVoiceDeaf(void)
 {
@@ -1482,6 +1490,12 @@ void KC_SpaceVoicePoll(void)
         }
     }
     if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_TalkListening(false);
+    // Talking to a ship that asks something, from the start or since it
+    // asked: once, while it listens
+    static bool warned;
+    bool asks = recording && index >= 0 && APP.sessions[index].state == EKC_Ship_Permission;
+    if (asks && !warned) KC_TalkWarnDialog(index);
+    warned = asks || (warned && recording);
 }
 
 static void KC_TalkButton(int index, Rectangle shape)
@@ -1685,7 +1699,10 @@ static void KC_MainScreen(int index, Rectangle screen)
         else GUI_SetFocus(cockpit->input);
     }
     // Its tasks, as its Claude Code reports them; a commander has none
-    if (!session->commander) KC_CockpitTasks(index, embedded ? Clamp(floorf(screen.height * 0.25f / row), 3, 8) : fmaxf(2, floorf(screen.height * 0.3f / row)));
+    // Compact, the only place they are: more of the height
+    float share = cockpit->art ? 0.25f : 0.4f;
+    if (!session->commander) KC_CockpitTasks(index, embedded ? Clamp(floorf(screen.height * share / row), 3, cockpit->art ? 8 : 16)
+                                                             : fmaxf(2, floorf(screen.height * (share + 0.05f) / row)));
     GUI_GridForXY(0, row, 0);
     // Not taken by Claude Code: back into the field, to send again or change
     if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
@@ -1720,7 +1737,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     int lines = 0;
     for (int m = 0; m < session->message_count; m++) lines += KC_ScreenWrap(session->messages[m].text, columns, NULL, NULL);
     // The instruction on its way, after the conversation, until Claude Code takes it
-    const char *outbox_state = session->outbox_state == EKC_Outbox_Queued ? (session->claude_ready ? "[waits: Claude Code is busy with a dialog]" : "[waits for Claude Code to start]")
+    const char *outbox_state = session->outbox_state == EKC_Outbox_Queued ? (session->claude_ready ? session->question ? "[waits: answer its question first]" : "[waits: Claude Code is busy with a dialog]" : "[waits for Claude Code to start]")
                              : session->outbox_state == EKC_Outbox_Empty || session->outbox_state == EKC_Outbox_Failed ? NULL : "[sending]";
     if (outbox_state != NULL) lines += KC_ScreenWrap(session->outbox, columns, NULL, NULL) + 1;
     int visible = (int)(conversation.height / APP.mono.ch);
@@ -1750,8 +1767,17 @@ static void KC_MainScreen(int index, Rectangle screen)
         }
     }
 
+    // A question of its, with its choices: answered in its screen, where
+    // they are; Talk there only waits in the field until then
+    if (permission && session->question) {
+        GUI_GridForCols(6, row + 6);
+        Rectangle what = GUI_GridNextXn(5);
+        DrawRectangleRec(what, (Color){ 60, 22, 16, 255 });
+        KC_ScreenText(TextFormat("ASKS: %s", session->permission), what.x + 4, what.y + 3, what.x + what.width - 4, KC_CRT_WHITE);
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Orange), "Answer", NULL)) KC_SpaceSetScreen(index, 2);
+    }
     // The authorization: ImKairos buttons answer Claude Code's prompt
-    if (permission) {
+    else if (permission) {
         GUI_GridForCols(6, row + 6);
         Rectangle what = GUI_GridNextXn(4);
         DrawRectangleRec(what, (Color){ 60, 22, 16, 255 });
@@ -1944,16 +1970,15 @@ static void KC_CockpitNextMode(int index)
 }
 
 // A compact cockpit, docked or in a window: only ImKairos controls on the
-// grid, in the IDE's colors. The ship and its state, its buttons, the
-// main monitor's contents at the left, the worktree and the systems at the
-// right.
+// grid, in the IDE's colors. The ship and its state, its buttons, and the
+// main monitor's contents in all of the rest: its tasks are its progress.
 static void KC_CockpitCompact(GUI_Window *window, int index)
 {
     KC_Session *session = &APP.sessions[index];
     KC_Cockpit *cockpit = &SPACE.cockpits[index];
     Rectangle area      = window->workspace;
     KC_SCREEN           = KC_IDE_COLORS;
-    // Narrow (a column of the desk): the monitors one over the other
+    // Narrow (a column of the desk): fewer columns of buttons
     bool narrow = area.width < 760;
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
@@ -1981,20 +2006,12 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
                 KC_CockpitLabel(index, b, false) != NULL ? KC_CockpitLabel(index, b, false) : labels[b], NULL))
             KC_SpaceButton(index, b);
     }
+    // The main monitor, all of the rest: its tasks are the progress (no
+    // second monitor with them again)
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
-    Rectangle main, progress;
-    if (narrow) {
-        float low = fminf(12 * APP.mono.ch, body.height * 0.34f);
-        main     = (Rectangle){ body.x, body.y + 2, body.width, body.height - low - 6 };
-        progress = (Rectangle){ body.x, main.y + main.height + 4, body.width, low };
-    } else {
-        float side = fminf(360, body.width * 0.36f);
-        main     = (Rectangle){ body.x, body.y + 2, body.width - side - 4, body.height - 2 };
-        progress = (Rectangle){ body.x + body.width - side, body.y + 2, side, body.height - 2 };
-    }
-    KC_MainScreen(index, main);
-    KC_ProgressScreen(index, progress);
+    SPACE.cockpits[index].progress_rect = (Rectangle){ 0 };
+    KC_MainScreen(index, (Rectangle){ body.x, body.y + 2, body.width, body.height - 2 });
 }
 
 // A ship's cockpit window: maximized, the art scaled to fit (nearest-neighbor;
@@ -2737,6 +2754,34 @@ static void KC_BacklogTop(void)
     }
 }
 
+// What the project's ships finished last, under its tasks: when, what each
+// was asked (its name without an instruction), Open. Seen without going through the hangar
+#define KC_BUILT_MAX        8
+
+static void KC_BuiltRows(const char *repo)
+{
+    EGUI_ThemeColor plain = GUI_GetThemeColor();
+    int built[KC_BUILT_MAX];
+    int count = KC_SessionsBuilt(APP.sessions, APP.session_count, repo, built, KC_BUILT_MAX);
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_GridNextY();
+    KC_CellTextColor(GUI_GridNextY(), count > 0 ? "LAST BUILT" : "LAST BUILT: no ship of this project has finished yet", KC_HANGAR_HEAD);
+    for (int i = 0; i < count; i++) {
+        KC_Session *ship = &APP.sessions[built[i]];
+        char asked[200], when[24] = "now";
+        KC_SessionAsked(ship, asked, sizeof(asked));
+        time_t at = (time_t)ship->hangar_at;
+        int day = ship->hangar ? KC_HangarDay(ship->hangar_at) : 0;
+        if (ship->hangar && at <= 0) snprintf(when, sizeof(when), "older");
+        else if (ship->hangar) strftime(when, sizeof(when), day == 0 ? "%H:%M" : day == 1 ? "Yesterday" : "%b %d", localtime(&at));
+        GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+        KC_CellTextColor(GUI_GridNextXn(2), when, KC_HANGAR_DAY);
+        KC_CellText(GUI_GridNextXn(8), asked[0] ? asked : ship->name, plain);
+        SPACE.open_rect[built[i]] = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBox(SPACE.open_rect[built[i]]), "Open", NULL)) KC_SpaceOpenCockpit(built[i]);
+    }
+}
+
 static void KC_BacklogRows(void)
 {
     EGUI_ThemeColor plain       = GUI_GetThemeColor();
@@ -2774,6 +2819,7 @@ static void KC_BacklogRows(void)
             break;
         }
     }
+    KC_BuiltRows(repo);
 }
 // < TASKS TAB
 

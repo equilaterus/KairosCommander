@@ -38,6 +38,7 @@
 //
 // Nothing is ever deleted from a worktree; dismissing a session keeps it.
 #include <dirent.h>
+#include <limits.h>
 #include <strings.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -210,7 +211,8 @@ typedef struct {
     char            orders_done[600];       // What became of its last orders, a line each
     EKC_Ship        state;
     char            activity[160];          // What it is doing now
-    char            permission[200];        // The pending authorization
+    char            permission[200];        // The pending authorization, or question
+    bool            question;               // It is a question of Claude Code (AskUserQuestion): answered in its screen
     char            error[200];
     KC_Task         tasks[KC_MAX_TASKS];
     int             task_count;
@@ -319,6 +321,13 @@ bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
 void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size);
+// What it was asked, in a line of up to `size`: its first instruction's first
+// line, else the user's first message's; "" without either
+void    KC_SessionAsked(const KC_Session *session, char *out, size_t size);
+// The ships that finished their work (parked once done, or done now) on
+// `repo` (any if ""), the last to finish first: those in the orbit, then the
+// hangar's by arrival. Their indexes in `out`, up to `max`; how many
+int     KC_SessionsBuilt(const KC_Session *list, int count, const char *repo, int out[], int max);
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
@@ -703,6 +712,44 @@ static void KC_SessionSlug(const char *name, char *out, size_t size)
     out[at] = '\0';
 }
 
+void KC_SessionAsked(const KC_Session *session, char *out, size_t size)
+{
+    const char *text = session->prompt;
+    for (int i = 0; text[strspn(text, " \t\r\n")] == '\0' && i < session->message_count; i++)
+        if (session->messages[i].from_user && session->messages[i].text != NULL) text = session->messages[i].text;
+    text += strspn(text, " \t\r\n");
+    size_t length = strcspn(text, "\r\n");
+    if (size == 0) return;
+    if (length < size) { memcpy(out, text, length); out[length] = '\0'; return; }
+    // Cut at a whole character, with "..."
+    size_t cut = size > 4 ? size - 4 : 0;
+    while (cut > 0 && ((unsigned char)text[cut] & 0xC0) == 0x80) cut--;
+    snprintf(out, size, "%.*s...", (int)cut, text);
+}
+
+int KC_SessionsBuilt(const KC_Session *list, int count, const char *repo, int out[], int max)
+{
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        const KC_Session *ship = &list[i];
+        if (ship->commander || !(ship->parked || KC_SessionDone(ship)) || (repo[0] != '\0' && strcmp(ship->repo, repo) != 0)) continue;
+        // In order as it goes in: in the orbit first, then by arrival, the last first
+        long at = ship->hangar ? ship->hangar_at : LONG_MAX;
+        int place = found;
+        while (place > 0) {
+            const KC_Session *before = &list[out[place - 1]];
+            long other = before->hangar ? before->hangar_at : LONG_MAX;
+            if (other > at) break;     // Equal: the newer ship first
+            place--;
+        }
+        if (place >= max) continue;
+        if (found < max) found++;
+        memmove(&out[place + 1], &out[place], (size_t)(found - 1 - place) * sizeof(out[0]));
+        out[place] = i;
+    }
+    return found;
+}
+
 // A name for a ship without one: the first three words of its prompt that
 // say something (Spanish or English), or the project's name
 void KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size)
@@ -844,6 +891,19 @@ static void KC_SessionToolSummary(const char *tool, const char *input, char *out
     snprintf(out, size, "%s%s%s", tool, shown[0] ? " " : "", shown);
 }
 
+// What it asks: its first question, and how many more
+static void KC_SessionQuestion(const char *input, char *out, size_t size)
+{
+    char text[180] = "";
+    int count = 0;
+    const char *first = input != NULL ? KC_JsonFirst(KC_JsonGet(input, "questions")) : NULL;
+    for (const char *item = first; item != NULL; item = KC_JsonNext(item)) count++;
+    if (first != NULL) KC_JsonField(first, "question", text, sizeof(text));
+    for (char *p = text; *p; p++) if (*p == '\n' || *p == '\t') *p = ' ';
+    if (count > 1)  snprintf(out, size, "%s (+%d)", text[0] ? text : "A question", count - 1);
+    else            snprintf(out, size, "%s", text[0] ? text : "A question");
+}
+
 static void KC_SessionTasks(KC_Session *session, const char *tool, const char *input)
 {
     char text[160], status[32], id[16];
@@ -913,6 +973,12 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
+    } else if (strcmp(event, "PreToolUse") == 0 && strcmp(tool, "AskUserQuestion") == 0) {
+        // Its dialog takes what is typed: nothing goes to it until answered
+        session->state      = EKC_Ship_Permission;
+        session->question   = true;
+        KC_SessionQuestion(input, session->permission, sizeof(session->permission));
+        snprintf(session->activity, sizeof(session->activity), "Asks you something");
     } else if (strcmp(event, "PreToolUse") == 0) {
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
@@ -925,8 +991,13 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
     } else if (strcmp(event, "PostToolUse") == 0 || strcmp(event, "PostToolUseFailure") == 0) {
         if (session->state == EKC_Ship_Permission) session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
+    } else if (strcmp(event, "PermissionRequest") == 0 && strcmp(tool, "AskUserQuestion") == 0) {
+        session->state      = EKC_Ship_Permission;
+        session->question   = true;
+        KC_SessionQuestion(input, session->permission, sizeof(session->permission));
     } else if (strcmp(event, "PermissionRequest") == 0) {
-        session->state = EKC_Ship_Permission;
+        session->state      = EKC_Ship_Permission;
+        session->question   = false;
         if (input != NULL) KC_SessionToolSummary(tool, input, session->permission, sizeof(session->permission));
         else snprintf(session->permission, sizeof(session->permission), "%s", tool);
     } else if (strcmp(event, "Notification") == 0) {
@@ -969,6 +1040,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->permission[0]  = '\0';
         snprintf(session->activity, sizeof(session->activity), "Claude Code exited");
     }
+    if (session->state != EKC_Ship_Permission) session->question = false;
 }
 
 static int KC_NameCompare2(const void *a, const void *b)

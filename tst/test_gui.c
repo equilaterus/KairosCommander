@@ -353,8 +353,10 @@ static void TestDocking(void)
     DragTitle(start, SlotTarget(KC_SLOT_AGENT_B));
     TEST_Expect("dropping the editor on a column docks it", editor->docked && editor->dock_slot == KC_SLOT_AGENT_B);
     Frame();
-    TEST_Expect("alone in the cockpit columns it takes the width of both",
-        fabsf(editor->shape.x - a.x) < 1 && fabsf(editor->shape.x + editor->shape.width - orbit.x) < 1);
+    float margin = floorf(fmaxf(8, APP.limits.width * KC_DESK_MARGIN));
+    TEST_Expect("alone in the cockpit columns it takes the width of both, the land around it",
+        fabsf(editor->shape.x - a.x - margin) <= 1 && fabsf(orbit.x - margin - (editor->shape.x + editor->shape.width)) <= 1
+        && editor->shape.y >= a.y + margin / 2 - 1 && editor->shape.y + editor->shape.height <= a.y + a.height - margin / 2 + 1);
     DragTitle(TitlePoint(EKC_Win_Editor), (Vector2){ b.x + 40, b.y + 300 });
     TEST_Expect("dragging its title undocks it", !editor->docked);
     GUI_MinimizeWindow(editor->id); Frame();
@@ -385,7 +387,10 @@ static void TestDocking(void)
         fabsf(editor->shape.width - terminal->shape.width) <= 1 && editor->shape.x + editor->shape.width == terminal->shape.x);
     float half = editor->shape.width;
     GUI_MinimizeWindow(terminal->id); Frame();
-    TEST_Expect("the other minimized: the first takes both columns", fabsf(editor->shape.width - 2 * half) <= 2);
+    TEST_Expect("the other minimized: the first takes both columns, but its margins", fabsf(editor->shape.width - (2 * half - 2 * margin)) <= 2);
+    Vector2 right_edge = { orbit.x, orbit.y + 200 };
+    TEST_IN.mouse = right_edge; Frame();
+    TEST_Expect("the right column's edge still drags", GUI_CTX.temp->dock_split_at > 0);
     GUI_RestoreWindow(terminal->id); Frame();
     TEST_Expect("and both back at half", fabsf(editor->shape.width - half) <= 1 && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f);
     GUI_UndockWindow(editor->id); GUI_UndockWindow(terminal->id);
@@ -467,6 +472,9 @@ static bool ShipRunStopped(void)  { KC_Terminal *t = KC_ShipCommandTerm(&APP.ses
 static bool ShipAnswered(void)    { return APP.sessions[0].message_count > 0 && strstr(APP.sessions[0].messages[APP.sessions[0].message_count - 1].text, "look.png") != NULL; }
 static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outbox_Empty; }
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
+static bool ShipIdle(void)     { return APP.sessions[0].state == EKC_Ship_Waiting; }
+static bool ShipOutOfHangar(void) { return !APP.sessions[0].hangar; }
+static bool ShipRenamed(void)  { return strcmp(APP.sessions[0].name, "repo") != 0; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
 
 // The Claude Code stand-in's screen (cat: it shows what it is sent)
@@ -1063,6 +1071,23 @@ static void TestShips(void)
     TEST_Expect("and the instruction reaches Claude Code", ClaudeShows("back to work", 3) && WaitFor(OutboxSent, 3));
     HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"back to work\"}");
     TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
+    // Sent to the hangar while it works, it stays; spoken to there by any
+    // way (here its terminal), its turn brings it back to the orbit
+    KC_SpaceSetHangar(0, true); Frames(2);
+    TEST_Expect("sent to the hangar while it works, it stays there", session->hangar && session->state == EKC_Ship_Working);
+    HookEvent(session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Back.\"}");
+    TEST_Expect("its turn ends in the hangar", WaitFor(ShipIdle, 3) && session->hangar);
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"typed in its terminal\"}");
+    TEST_Expect("a new turn in the hangar: back in its lane", WaitFor(ShipOutOfHangar, 3) && SPACE.lane_of[0] == 0 && !session->parked);
+    // Launched without a task, it has the project's name: its first
+    // instruction names it. One named by the user keeps its name
+    snprintf(session->name, sizeof(session->name), "repo");
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"again\"}");
+    TEST_Expect("without a task, its first instruction names it", WaitFor(ShipRenamed, 3) && strcmp(session->name, "Port") == 0);    // "Port it", the oldest kept
+    snprintf(session->name, sizeof(session->name), "Probe");
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"once more\"}");
+    Frames(30);
+    TEST_Expect("a name of its own stays", strcmp(session->name, "Probe") == 0);
     KC_SpaceOpenCockpit(0); Frame();
 
     // Integrate: on at first; a click turns it off, and its hook has it
@@ -1084,12 +1109,8 @@ static void TestShips(void)
     int first = SPACE.cockpits[0].tasks_first;
     Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, 80, task_row }); Frame();     // Left of the floating Terminal window
     TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
-    // Under the conversation, no worktree nor systems: its progress, big
-    KC_Cockpit *seen = &SPACE.cockpits[0];
-    TEST_Expect("its progress: the tasks OK of all of them", seen->progress_rect.width > 0 && seen->progress_done == 1 && seen->progress_total == 4);
-    TEST_Expect("big: its percentage twice the text or more", seen->progress_scale >= 2);
-    TEST_Expect("beside the conversation, in the cockpit", !CheckCollisionRecs(seen->progress_rect, seen->tasks_rect)
-        && CheckCollisionRecs(seen->progress_rect, GUI_GetWindow(KC_SHIP_WIN_ID(0))->workspace));
+    // Compact, its tasks are its progress: no second monitor with them again
+    TEST_Expect("the tasks once: no progress monitor in the compact cockpit", SPACE.cockpits[0].progress_rect.width == 0);
     WriteTasks(session, "[>] Another\n"); Frames(40);
     TEST_Expect("another list: nobody asked for them", session->task_count == 1 && SPACE.cockpits[0].tasks_open == 0);
 
@@ -1487,8 +1508,12 @@ static void TestTalkCockpit(void)
     TEST_Expect("not sent yet", !ClaudeRepeats());
     Click(cockpit->send_rect); Frames(2);
     TEST_Expect("Send gives it its Enter", WaitFor(ClaudeRepeats, 3));
-    session->state = EKC_Ship_Permission;
-    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
+    KC_SessionApplyEvent(session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"Which?\"}]}}");
+    APP.status[0] = '\0';
+    Click(cockpit->talk_rect); Frames(2);
+    TEST_Expect("Talk at a question: answer it first, what is said may not arrive", APP.status_error
+        && strstr(APP.status, "answer it first") != NULL && strstr(APP.status, "may not arrive") != NULL);
+    WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
@@ -1496,6 +1521,8 @@ static void TestTalkCockpit(void)
     TEST_Expect("Send queues it, the question not answered", cockpit->input[0] == '\0' && session->outbox_state == EKC_Outbox_Queued
         && strcmp(session->outbox, "Arregla el menú.") == 0);
     KC_SessionOutboxClear(session);
+    KC_SessionApplyEvent(session, "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"AskUserQuestion\"}");
+    TEST_Expect("answered, it is no question any more", !session->question);
     session->state = EKC_Ship_Waiting;
     Click(cockpit->talk_rect); Frames(2);
     KC_SpaceCloseCockpit(0); Frames(2);
@@ -1896,6 +1923,26 @@ static void TestCommander(void)
         SPACE.open_rect[ships + 1].width > 0 && y[2] < y[0] && y[0] < y[3] && y[3] < y[1]);
     TEST_Expect("today's apart from the older: a row between", y[3] - y[0] >= 2 * KC_ROW_H - 1 && y[0] - y[2] < 2 * KC_ROW_H - 1);
     SPACE.orbit_tab = 0; SPACE.hangar_scroll = 0;
+
+    // The Tasks tab tells what was built last, without the hangar: the
+    // project's ships that finished, the last first, and opens them
+    for (int i = 0; i < 4; i++) {
+        KC_Session *away = &APP.sessions[ships + i];
+        snprintf(away->repo, sizeof(away->repo), "%s", i == 3 ? "/elsewhere" : APP.sessions[0].repo);
+        snprintf(away->prompt, sizeof(away->prompt), "Built thing %d", i);
+        away->parked = i != 1;
+    }
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", APP.sessions[0].repo);
+    for (int i = 0; i < KC_MAX_SESSIONS; i++) SPACE.open_rect[i] = (Rectangle){ 0 };
+    SPACE.orbit_tab = 3; Frames(2);
+    Rectangle *built = &SPACE.open_rect[ships];
+    TEST_Expect("the Tasks tab lists the last built, the last first, of this project and finished",
+        built[2].width > 0 && built[0].width > 0 && built[2].y < built[0].y && built[1].width == 0 && built[3].width == 0);
+    Click(built[0]); Frames(2);
+    TEST_Expect("and opens one of them", KC_SpaceCockpitShown(ships));
+    KC_SpaceCloseCockpit(ships);
+    GUI_RaiseWindow(KC_ORBIT_ID);
+    SPACE.orbit_tab = 0; SPACE.backlog_repo[0] = '\0';
     APP.session_count = ships; Frames(2);
 
     // Full, the orbit takes no more; a ship in the hangar makes room
@@ -2005,6 +2052,7 @@ static void TestCommander(void)
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
+    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: Write the docs") != NULL && strstr(APP.status, docs->name) != NULL);
     TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
     KC_SpaceSetHangar(orders_before, false);
     Frames(400);
