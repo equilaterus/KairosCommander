@@ -2389,7 +2389,8 @@ static void KC_OrbitalView(void)
 }
 
 // The hangar: the plan in detail, then every ship in a row with Open, those in
-// the orbit first, all of it scrolled under the orbit's buttons; its cockpit
+// the orbit first, then those in the hangar as they got there, the last
+// first, under Today, Yesterday and Older; all of it scrolled under the orbit's buttons; its cockpit
 // has Hangar and Launch. A ship goes to the hangar (out of the orbit, its
 // cockpit put away, its session as it was) and back.
 bool KC_SpaceSetHangar(int index, bool hangar)
@@ -2400,6 +2401,7 @@ bool KC_SpaceSetHangar(int index, bool hangar)
         KC_AppStatus(true, "%d ships in orbit already: send one to the hangar first", KC_MAX_ORBIT);
         return false;
     }
+    if (hangar && !session->hangar) session->hangar_at = (long)time(NULL);
     session->hangar = hangar;
     session->dirty  = true;
     if (hangar) KC_SpaceCloseCockpit(index);
@@ -2553,6 +2555,30 @@ static void KC_StatsRows(void)
     }
 }
 
+// The ships in the hangar, the last to get there first (those of before it
+// was kept last, the newest of them first)
+static int KC_HangarOrder(const void *a, const void *b)
+{
+    int first = *(const int *)a, second = *(const int *)b;
+    long at = APP.sessions[first].hangar_at, other = APP.sessions[second].hangar_at;
+    if (at != other) return at < other ? 1 : -1;
+    return second - first;
+}
+
+// 0 today, 1 yesterday, 2 before (or not known), by the local calendar
+static int KC_HangarDay(long at)
+{
+    time_t now = time(NULL);
+    struct tm day = *localtime(&now);
+    day.tm_hour = day.tm_min = day.tm_sec = 0;
+    day.tm_isdst = -1;
+    time_t today = mktime(&day);
+    day.tm_mday -= 1;
+    day.tm_isdst = -1;
+    time_t yesterday = mktime(&day);
+    return at >= (long)today ? 0 : at >= (long)yesterday ? 1 : 2;
+}
+
 static void KC_HangarRows(void)
 {
     EGUI_ThemeColor plain = GUI_GetThemeColor();
@@ -2577,15 +2603,24 @@ static void KC_HangarRows(void)
     gas.x += gas.width / 8;
     KC_CellText(tasks, "DONE", plain);
     KC_CellText(gas, "GAS", plain);
-    int in_hangar = 0;
-    for (int i = 0; i < APP.session_count; i++) in_hangar += APP.sessions[i].hangar;
-    for (int pass = 0; pass < 2; pass++) {
-        if (pass == 1 && in_hangar > 0) {
+    int order[KC_MAX_SESSIONS], in_hangar = 0;
+    for (int i = 0; i < APP.session_count; i++)
+        if (!APP.sessions[i].hangar) KC_HangarRow(i);
+        else order[in_hangar++] = i;
+    if (in_hangar == 0) return;
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    KC_CellText(GUI_GridNextY(), TextFormat("In the hangar: %d", in_hangar), plain);
+    qsort(order, (size_t)in_hangar, sizeof(order[0]), KC_HangarOrder);
+    int group = -1;
+    for (int i = 0; i < in_hangar; i++) {
+        int day = KC_HangarDay(APP.sessions[order[i]].hangar_at);
+        if (day != group) {
+            static const char *names[] = { "Today", "Yesterday", "Older" };
+            group = day;
             GUI_GridForXY(0, KC_ROW_H, 0);
-            KC_CellText(GUI_GridNextY(), TextFormat("In the hangar: %d", in_hangar), plain);
+            KC_CellText(GUI_GridNextY(), names[day], plain);
         }
-        for (int i = 0; i < APP.session_count; i++)
-            if (APP.sessions[i].hangar == (pass == 1)) KC_HangarRow(i);
+        KC_HangarRow(order[i]);
     }
 }
 

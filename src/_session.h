@@ -202,6 +202,7 @@ typedef struct {
     bool            started;                // Claude Code ran once: it resumes, not starts
     int             hull;                   // Ship design
     bool            hangar;                 // Put away: not in the orbit, listed in the hangar
+    long            hangar_at;              // When it got there, Unix time; 0 not known (before it was kept)
     bool            integrate;              // Its finished work goes to the development branch (KC_INTEGRATE_ON)
     bool            commander;              // Watches over the others: reads fleet.md, gives orders
     uint64_t        fleet_hash;             // Of its fleet.md as written
@@ -2015,6 +2016,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "started") == 0)   session->started = atoi(text) != 0;
     else if (strcmp(key, "hull") == 0)      session->hull = atoi(text) % 3;
     else if (strcmp(key, "hangar") == 0)    session->hangar = atoi(text) != 0;
+    else if (strcmp(key, "hangar_at") == 0) session->hangar_at = atol(text);
     else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
     else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
@@ -2095,9 +2097,9 @@ bool KC_SessionsSave(const KC_Session *list, int count)
     for (int i = 0; i < count; i++) {
         const KC_Session *session = &list[i];
         char *text = KC_IniEscapeDup(session->prompt);
-        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\nparked = %d\n",
+        KC_TextAdd(&out, "\n[session %d]\nid = %s\nname = %s\nrepo = %s\ndir = %s\nbranch = %s\nprompt = %s\nworktree = %d\nstarted = %d\nhull = %d\nhangar = %d\nintegrate = %d\ncommander = %d\nparked = %d\nhangar_at = %ld\n",
             i, session->id, session->name, session->repo, session->dir, session->branch, text ? text : "",
-            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander, session->parked);
+            session->worktree, session->started, session->hull, session->hangar, session->integrate, session->commander, session->parked, session->hangar_at);
         free(text);
         for (int t = 0; t < session->task_count; t++) {
             const KC_Task *task = &session->tasks[t];

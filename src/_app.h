@@ -1412,6 +1412,13 @@ bool KC_AppSendToClaude(const char *text)
         return false;
     }
     if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    // Spoken to in the hangar, it goes back to the orbit to work there; a
+    // full orbit makes room with the ships that are done
+    if (session->hangar) {
+        for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
+            if (!APP.sessions[i].hangar && i != APP.session) KC_AppPark(i, true);
+        KC_SpaceSetHangar(APP.session, false);
+    }
     return true;
 }
 

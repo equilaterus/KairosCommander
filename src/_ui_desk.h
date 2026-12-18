@@ -25,6 +25,7 @@ void    KC_DeskSetupLayout(void);
 void    KC_DeskApplyLayout(void);
 void    KC_DeskDockAll(void);
 void    KC_DeskResetLayout(void);               // Its three columns at their first sizes, all docked
+void    KC_DeskFitCockpits(void);               // A cockpit alone takes both columns
 void    KC_DeskCapture(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
@@ -786,6 +787,35 @@ void KC_DeskResetLayout(void)
     KC_AppStatus(false, "Layout: the three columns, as at first");
 }
 
+// The two cockpit columns share their edge (both shown), or one is alone
+static bool KC_DeskCockpitsSplit(void)
+{
+    const Rectangle *rects = GUI_CTX.state->dock_rects;
+    return fabsf(rects[KC_SLOT_AGENT_A].x + rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].x) < 0.0001f;
+}
+
+// A slot with a window docked and in sight
+static bool KC_DeskSlotShown(int slot)
+{
+    GUI_Window *window = GUI_GetWindow(GUI_GetDockedWindow(slot));
+    return window != NULL && !window->minimized;
+}
+
+// Before the windows, each frame: a cockpit column alone (the other without
+// a window) takes the width of both; with both, the split the user left
+void KC_DeskFitCockpits(void)
+{
+    if (GUI_CTX.state->dock_layout != EGUI_DockLayout_Custom) return;
+    Rectangle *rects    = GUI_CTX.state->dock_rects;
+    float width         = rects[KC_SLOT_ORBIT].x;
+    if (width <= 0) return;
+    if (KC_DeskCockpitsSplit()) APP.settings.agents_split = rects[KC_SLOT_AGENT_A].width / width;
+    float split         = Clamp(APP.settings.agents_split, 0.1f, 0.9f) * width;
+    bool a = KC_DeskSlotShown(KC_SLOT_AGENT_A), b = KC_DeskSlotShown(KC_SLOT_AGENT_B);
+    rects[KC_SLOT_AGENT_A] = (Rectangle){ 0, 0, a && !b ? width : split, 1 };
+    rects[KC_SLOT_AGENT_B] = b && !a ? (Rectangle){ 0, 0, width, 1 } : (Rectangle){ split, 0, width - split, 1 };
+}
+
 // The windows as the user left them: the columns' sizes into the settings,
 // the floating shapes into the workspace
 void KC_DeskCapture(void)
@@ -795,7 +825,7 @@ void KC_DeskCapture(void)
         float side = rects[KC_SLOT_ORBIT].width;
         APP.settings.side_width     = side;
         APP.settings.orbit_height   = rects[KC_SLOT_ORBIT].height;
-        if (side < 1) APP.settings.agents_split = rects[KC_SLOT_AGENT_A].width / (1 - side);
+        if (side < 1 && KC_DeskCockpitsSplit()) APP.settings.agents_split = rects[KC_SLOT_AGENT_A].width / (1 - side);
     }
     for (int i = 0; i < EKC_Win_Count; i++) {
         GUI_Window *window      = GUI_GetWindow(KC_WIN_ID(i));
@@ -903,6 +933,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
             GUI_BeginDraw(EGUI_Cursor_Default);
                 EGUI_DockLayout layout = state->dock_layout;
                 if (!KC_DeskAnyWindowShown()) state->dock_layout = EGUI_DockLayout_Free;
+                KC_DeskFitCockpits();
                 GUI_UpdateAndDrawWindows(APP.limits);
                 state->dock_layout = layout;
                 // After the windows: its dropdowns over them (ImKairos's layers)
