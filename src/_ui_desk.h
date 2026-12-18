@@ -18,7 +18,7 @@
 Rectangle KC_DeskLimits(void);
 void    KC_DeskOpenWindow(EKC_Win win);
 void    KC_DeskOpenLauncher(bool show);
-void    KC_DeskOpenRecent(void);                // The Recent projects window, under its button
+void    KC_DeskOpenRecent(void);                // The Recent projects window, under File
 void    KC_DeskShowProject(const char *path);
 void    KC_DeskToggleGuiFont(void);
 void    KC_DeskSetupLook(GUI_Setup *setup);
@@ -357,11 +357,11 @@ Rectangle KC_DeskLimits(void)
 
 // > MENU
 // The menu bar at the top, ImKairos controls on the screen: File (red),
-// Recent, Options, Project, each with its icon of art/broky. File, Options and
-// Project open their list as a dropdown (an overlay), closed by a click;
-// Recent is a plain button: it opens the small Recent projects window.
+// Options, Project, each with its icon of art/broky. Each opens its list as a
+// dropdown (an overlay), closed by a click; File's Recent... opens the small
+// Recent projects window under it.
 #define KC_MENU_W       300
-#define KC_MENU_COUNT   4
+#define KC_MENU_COUNT   3
 #define KC_RECENT_W     560     // The Recent projects window: names and paths
 #define KC_MENU_BUTTON_W 112    // A button of the bar: its icon and its name
 #define KC_MENU_STEP_W  40      // The - and + of the text size
@@ -372,8 +372,7 @@ Rectangle KC_DeskLimits(void)
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
-static Rectangle KC_MenuRecentButton;  // Where Recent was drawn last: its window opens under it
-static Texture2D KC_MenuRecentIcon;    // The book of art/broky, loaded the first time
+static Rectangle KC_MenuFileButton;    // Where File was drawn last: the Recent window opens under it
 static Rectangle KC_RecentRows[KC_MAX_RECENTS], KC_RecentAnother;  // Its buttons, drawn last (the tests)
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
 
@@ -408,20 +407,22 @@ static bool KC_MenuTextSize(Rectangle menu, int row)
     return CheckCollisionPointRec(GetMousePosition(), rect);
 }
 
-// New ship, change project; build and restart, exit
+// New ship, talk to the commander, the recent projects (and another: the
+// folder browser); build and restart, exit
 static void KC_MenuFile(void)
 {
-    Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(5, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
-    if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+    if (KC_MenuItem(menu, 1, "Talk to commander"))      KC_SpaceTalkCommander(NULL);
+    if (KC_MenuItem(menu, 2, "Recent..."))              KC_DeskOpenRecent();
+    if (KC_MenuItem(menu, 3, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
                                                         KC_AppRestart();
-    if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
+    if (KC_MenuItem(menu, 4, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
 
 // > RECENT
-// A small window under the Recent button: the recent projects, a click opens
+// A small window under File (its Recent...): the recent projects, a click opens
 // one; Open another... goes to the folder browser (Change project)
 static void KC_RecentContents(GUI_Window *window)
 {
@@ -451,7 +452,7 @@ static void KC_RecentContents(GUI_Window *window)
     }
 }
 
-// Opened under the Recent button, as tall as its list; open, it closes
+// Opened under File, as tall as its list; open, it closes
 void KC_DeskOpenRecent(void)
 {
     GUI_Window *window = GUI_GetWindow(KC_RECENT_ID);
@@ -459,7 +460,7 @@ void KC_DeskOpenRecent(void)
     int rows = (APP.history.count > 0 ? APP.history.count : 1) + 1;
     float width  = fminf(KC_RECENT_W, (float)GetScreenWidth() - 20);
     float height = fmaxf((rows + 2) * KC_ROW_H, GUI_CTX.setup->window_min.y);    // The rows, the title, a gap
-    Rectangle shape = { fminf(KC_MenuRecentButton.x, (float)GetScreenWidth() - width), KC_MENU_H, width, height };
+    Rectangle shape = { fminf(KC_MenuFileButton.x, (float)GetScreenWidth() - width), KC_MENU_H, width, height };
     if (window != NULL) {
         window->shape = shape;
     } else {
@@ -572,11 +573,8 @@ static void KC_DeskMenuBar(void)
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
     KC_MenuRequest = NULL;
     GUI_Icons *icons = GUI_GetIcons();
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_KairosRed), &KC_MenuFileOwner, "File", &icons->New, KC_MenuFile);
-    if (KC_MenuRecentIcon.id == 0 && FileExists(BROKY_ICO_ROOT "/book.png")) KC_MenuRecentIcon = LoadTexture(BROKY_ICO_ROOT "/book.png");
-    KC_MenuRecentButton = GUI_GridNextX();
-    if (GUI_Button(GUI_MakeBoxColor(KC_MenuRecentButton, KC_LOOK_MENU), "Recent", KC_MenuRecentIcon.id != 0 ? &KC_MenuRecentIcon : &icons->Open))
-        KC_DeskOpenRecent();
+    KC_MenuFileButton = GUI_GridNextX();
+    GUI_ButtonMenu(GUI_MakeBoxColor(KC_MenuFileButton, EGUI_ThemeColor_KairosRed), &KC_MenuFileOwner, "File", &icons->New, KC_MenuFile);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", &icons->Setup, KC_MenuOptions);
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", &icons->Open, KC_MenuProject);
     KC_MenuClock(bar);

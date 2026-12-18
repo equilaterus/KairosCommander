@@ -174,8 +174,16 @@ static void TestHomeTab(void)
     Frames(2);
 }
 
-// Recent, a plain button of the menu bar, opens a small window with the
-// recent projects: a click on one opens it; Open another... the folder browser
+// File, its dropdown, then its item on this row: 0 New ship, 1 Talk to
+// commander, 2 Recent..., 3 Build and restart, 4 Exit
+static void FileItem(int row)
+{
+    Click((Rectangle){ 0, 0, KC_MENU_BUTTON_W, KC_MENU_H });
+    Click((Rectangle){ 0, KC_MENU_H + row * KC_ROW_H, KC_MENU_W, KC_ROW_H });
+}
+
+// File > Recent... opens a small window with the recent projects: a click on
+// one opens it; Open another... the folder browser
 static bool RecentOpen(void)
 {
     GUI_Window *window = GUI_GetWindow(KC_RECENT_ID);
@@ -189,15 +197,15 @@ static void TestRecentWindow(void)
     mkdir(other, 0755);
     TEST_Expect("another project opens", KC_AppOpenProject(other));
     Frames(2);
-    Click(KC_MenuRecentButton); Frames(2);
+    FileItem(2); Frames(2);
     int row = -1;
     for (int i = 0; i < APP.history.count; i++)
         if (strcmp(APP.history.items[i].path, project) == 0) row = i;
-    TEST_Expect("Recent opens its window, the first project in it", RecentOpen() && row >= 0 && KC_RecentRows[row].width > 0);
-    TEST_Expect("no dropdown: a window", !GUI_OverlayOpenedBy(&KC_MenuFileOwner));
+    TEST_Expect("File > Recent... opens its window, the first project in it", RecentOpen() && row >= 0 && KC_RecentRows[row].width > 0);
+    TEST_Expect("the dropdown closes: a window", !GUI_OverlayOpenedBy(&KC_MenuFileOwner));
     Click(KC_RecentRows[row]); Frames(2);
     TEST_Expect("a click on it opens it, the window closes", strcmp(APP.project, project) == 0 && !RecentOpen());
-    Click(KC_MenuRecentButton); Frames(2);
+    FileItem(2); Frames(2);
     Click(KC_RecentAnother); Frames(2);
     GUI_Window *launcher = GUI_GetWindow(KC_LAUNCHER_ID);
     TEST_Expect("Open another... brings the folder browser", !RecentOpen() && launcher != NULL && !launcher->minimized);
@@ -822,19 +830,13 @@ static void TestShips(void)
         && strstr(APP.docs[APP.doc_selected].path, "/worktrees/probe-") != NULL);
     GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
 
-    // The menu bar: File > Change project opens the chooser for the Project
-    // window; a project opened so stays there, the cockpit open, until a
-    // cockpit comes to the front again
-    Vector2 file = { 48, KC_MENU_H / 2.0f };
-    TEST_IN.mouse = file; Frame();
-    TEST_Click(file); Frame();
-    TEST_Release(); Frame();
-    Vector2 change = { 60, KC_MENU_H + KC_ROW_H * 1.5f };
-    TEST_IN.mouse = change; Frame();
-    TEST_Click(change); Frame();
-    TEST_Release(); Frame();
+    // The menu bar: File > Recent... > Open another... opens the chooser for
+    // the Project window; a project opened so stays there, the cockpit open,
+    // until a cockpit comes to the front again
+    FileItem(2); Frames(2);
+    Click(KC_RecentAnother); Frames(2);
     GUI_Window *chooser = GUI_GetWindow(KC_LAUNCHER_ID);
-    TEST_Expect("File > Change project opens the chooser", chooser != NULL && !chooser->minimized);
+    TEST_Expect("File > Recent... > Open another... opens the chooser", chooser != NULL && !chooser->minimized);
     TEST_ExpectString("for the project window", chooser->title, "Change project");
     GUI_MinimizeWindow(KC_LAUNCHER_ID);
     KC_DeskShowProject(repo); Frames(10);
@@ -857,8 +859,8 @@ static void TestShips(void)
     }
 
     // Options > Text size: - and + leave the menu open, the size is kept
-    Vector2 options = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f };
-    Vector2 more    = { 2 * KC_MENU_BUTTON_W + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
+    Vector2 options = { KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { KC_MENU_BUTTON_W + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
     Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
@@ -1450,7 +1452,7 @@ static void TestWakeAfterLimit(void)
     TEST_Expect("its status line is read", WaitFor(LimitAtReset, 3));
     Frames(2);
     TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
-    Vector2 options = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
+    Vector2 options = { KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
@@ -1917,6 +1919,9 @@ static void TestCommander(void)
         && bridge->buttons[EKC_Button_Stop].width == 0 && bridge->buttons[EKC_Button_Diff].width == 0 && bridge->buttons[EKC_Button_Terminal].width == 0);
     TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
         && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
+    GUI_MinimizeWindow(KC_SHIP_WIN_ID(count)); Frames(2);
+    FileItem(1); Frames(2);
+    TEST_Expect("File > Talk to commander brings its cockpit back, no other", KC_SpaceCockpitShown(count) && APP.session_count == count + 1);
 
     char order[100];
     snprintf(order, sizeof(order), "hangar %.8s", APP.sessions[0].id);
@@ -2154,7 +2159,7 @@ static void TestRules(void)
 {
     KC_DeskShowProject(project); Frames(3);
     SPACE.new_prompt[0] = '\0';
-    Vector2 menu = { 3 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { 3 * KC_MENU_BUTTON_W + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
+    Vector2 menu = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { 2 * KC_MENU_BUTTON_W + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
     for (int i = 0; i < 2; i++) {
         TEST_IN.mouse = i == 0 ? menu : item; Frame();
         TEST_Click(TEST_IN.mouse); Frame();

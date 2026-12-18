@@ -28,7 +28,7 @@
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   integrate on|off         the selected ship's Integrate
 //   menu file|recent|options|project a menu of the menu bar, open (recent: its window)
-//   project dir              File > Change project, with that one
+//   project dir              File > Recent > Open another..., with that one
 //   rules agents|structure|tests|base|commander [y]   the Instructions window; y: scrolled, in pixels
 //   image N                  the selected ship's N-th image, in the image window
 //   commander [status|clean] the Orbit's buttons: launches it, or its cockpit
