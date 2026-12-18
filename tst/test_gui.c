@@ -1160,25 +1160,25 @@ static void TestGamepad(void)
     KC_PAD.probed       = true;
     KC_PAD.probed_at    = 1e9;      // What the test says, not this machine's
     Frame();
-    TEST_Expect("the bar tells Steam Input's Desktop layout", strstr(KC_PadStatus(), "Steam Input: Desktop layout") != NULL
-        && strstr(KC_PadStatus(), "Deck mode off") != NULL);
+    TEST_Expect("the bar says Deck off, short; its detail Steam Input's Desktop layout", strcmp(KC_PadStatus(), "Deck off") == 0
+        && strstr(KC_PadDetail(), "Steam Input: Desktop layout") != NULL);
     PadAlt(0);
-    TEST_Expect("R1 as Alt alone: Steam Deck mode on", APP.settings.deck_mode && strstr(KC_PadStatus(), "Deck mode ON") != NULL);
+    TEST_Expect("R1 as Alt alone: Steam Deck mode on", APP.settings.deck_mode && strcmp(KC_PadStatus(), "Deck ON") == 0);
     PadAlt(KEY_TAB);
     TEST_Expect("Alt+Tab is not R1", APP.settings.deck_mode);
     PadAlt(0);
     TEST_Expect("R1 again: off", !APP.settings.deck_mode);
     KC_PAD.probe.by_steam = true; Frame();
     PadAlt(0);
-    TEST_Expect("started by Steam, its layout: Alt is Alt", !APP.settings.deck_mode && strstr(KC_PadStatus(), "game layout") != NULL);
+    TEST_Expect("started by Steam, its layout: Alt is Alt", !APP.settings.deck_mode && strstr(KC_PadDetail(), "game layout") != NULL);
     KC_PAD.probe = (KC_Gamepad){ 0 };
     TEST_PAD = true; Frame();
-    TEST_Expect("a gamepad without Steam Input", strstr(KC_PadStatus(), "Gamepad, no Steam Input") != NULL);
+    TEST_Expect("a gamepad without Steam Input", strstr(KC_PadDetail(), "Gamepad, no Steam Input") != NULL);
     TEST_PAD_R1 = true; Frame();
     TEST_PAD_R1 = false; Frame();
     TEST_Expect("the gamepad's R1: on", APP.settings.deck_mode);
     TEST_PAD = false; Frame();
-    TEST_Expect("no gamepad", strstr(KC_PadStatus(), "No gamepad") != NULL);
+    TEST_Expect("no gamepad", strstr(KC_PadDetail(), "No gamepad") != NULL);
     Vector2 state = { GetScreenWidth() - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W / 2.0f, KC_MENU_H / 2.0f };
     TEST_IN.mouse = state; Frame();
     TEST_Click(state); Frame();

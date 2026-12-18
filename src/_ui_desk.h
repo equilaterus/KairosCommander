@@ -173,15 +173,21 @@ static void KC_DeskGamepad(void)
     if (KC_PadButtonR1() || alt_tap) KC_DeskToggleDeckMode();
 }
 
-// What the menu bar says of the input: the mode, then what is in the middle
+// What the menu bar says of the input: the mode, short
 static const char *KC_PadStatus(void)
+{
+    return APP.settings.deck_mode ? "Deck ON" : "Deck off";
+}
+
+// Its detail, small under it with the mouse on it: what is in the middle
+static const char *KC_PadDetail(void)
 {
     const char *pad = KC_GamepadDesktopLayout(&KC_PAD.probe) ? "Steam Input: Desktop layout"
                     : KC_PAD.probe.steam_input  ? "Steam Input: game layout"
                     : KC_PadAnyGamepad()        ? "Gamepad, no Steam Input"
                     : KC_PAD.probe.deck         ? "Deck controls, no gamepad"
                     : "No gamepad";
-    return TextFormat("%s  |  %s", APP.settings.deck_mode ? "Deck mode ON" : "Deck mode off", pad);
+    return TextFormat("Steam Deck mode %s (click or R1)  |  %s", APP.settings.deck_mode ? "on: keyboard on text fields" : "off", pad);
 }
 // < GAMEPAD
 
@@ -355,7 +361,8 @@ Rectangle KC_DeskLimits(void)
 #define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_CLOCK_TIME_W 56
 #define KC_CLOCK_HALF_W 48      // Its AM/PM button
-#define KC_PAD_W        410     // The input's state, before the clock
+#define KC_PAD_W        96      // The input's state, before the clock
+#define KC_PAD_TIP_S    3       // Its detail stays this long after a click
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
 static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
@@ -473,6 +480,26 @@ static void KC_MenuClock(Rectangle bar)
     }
 }
 
+static double KC_PadClicked = -100;
+
+// The detail of the input's state, in small text under its button, right-aligned
+// to it so that it stays on the screen
+static void KC_PadTip(Rectangle input)
+{
+    bool over = CheckCollisionPointRec(GetMousePosition(), input);
+    if (!over && GetTime() - KC_PadClicked > KC_PAD_TIP_S) return;
+    Font font       = GUI_GetFontAsset(GUI_GetFont());
+    float size      = floorf(font.baseSize * 0.75f);
+    const char *text = KC_PadDetail();
+    Vector2 measure = MeasureTextEx(font, text, size, 0);
+    Rectangle tip   = { input.x + input.width - measure.x - 12, input.y + input.height + 2, measure.x + 12, measure.y + 6 };
+    if (tip.x < 0) tip.x = 0;
+    GUI_ThemeColors colors = GUI_GetThemeColors(KC_LOOK_MENU);
+    DrawRectangleRec(tip, colors.bg_color_1);
+    DrawRectangleLinesEx(tip, 1, colors.bg_color_3);
+    DrawTextEx(font, text, (Vector2){ floorf(tip.x + 6), floorf(tip.y + 3) }, size, 0, colors.tx_color_0);
+}
+
 static void KC_DeskMenuBar(void)
 {
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
@@ -487,8 +514,11 @@ static void KC_DeskMenuBar(void)
     GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", NULL, KC_MenuProject);
     KC_MenuClock(bar);
     Rectangle input = { bar.width - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W, 0, KC_PAD_W, KC_MENU_H };
-    if (GUI_Button(GUI_MakeBoxColor(input, APP.settings.deck_mode ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Green) : KC_LOOK_MENU), KC_PadStatus(), NULL))
+    if (GUI_Button(GUI_MakeBoxColor(input, APP.settings.deck_mode ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Green) : KC_LOOK_MENU), KC_PadStatus(), NULL)) {
         KC_DeskToggleDeckMode();
+        KC_PadClicked = GetTime();
+    }
+    KC_PadTip(input);
     // The last message, up to the clock
     float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
