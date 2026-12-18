@@ -179,7 +179,7 @@ typedef struct {
     Rectangle       backlog_input_rect, backlog_add_rect, backlog_talk_rect, backlog_auto_rect, backlog_project_rect;
     Rectangle       backlog_launch_rect[KC_BACKLOG_TASKS], backlog_edit_rect[KC_BACKLOG_TASKS], backlog_up_rect[KC_BACKLOG_TASKS];
     float           hangar_scroll, hangar_height;   // Its scroll, and all its rows' height
-    Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list
+    Rectangle       open_rect[KC_MAX_SESSIONS];     // Open of each ship in the hangar's list, or in the Tasks tab's last built
     bool            talk_request;               // A commander's button: next frame, as open_request
     const char      *talk_text;                 // What it asks, NULL to talk
     Rectangle       commander_rect, status_rect, clean_rect;    // Where they were drawn
@@ -2737,6 +2737,34 @@ static void KC_BacklogTop(void)
     }
 }
 
+// What the project's ships finished last, under its tasks: when, what each
+// was asked (its name without an instruction), Open. Seen without going through the hangar
+#define KC_BUILT_MAX        8
+
+static void KC_BuiltRows(const char *repo)
+{
+    EGUI_ThemeColor plain = GUI_GetThemeColor();
+    int built[KC_BUILT_MAX];
+    int count = KC_SessionsBuilt(APP.sessions, APP.session_count, repo, built, KC_BUILT_MAX);
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    GUI_GridNextY();
+    KC_CellTextColor(GUI_GridNextY(), count > 0 ? "LAST BUILT" : "LAST BUILT: no ship of this project has finished yet", KC_HANGAR_HEAD);
+    for (int i = 0; i < count; i++) {
+        KC_Session *ship = &APP.sessions[built[i]];
+        char asked[200], when[24] = "now";
+        KC_SessionAsked(ship, asked, sizeof(asked));
+        time_t at = (time_t)ship->hangar_at;
+        int day = ship->hangar ? KC_HangarDay(ship->hangar_at) : 0;
+        if (ship->hangar && at <= 0) snprintf(when, sizeof(when), "older");
+        else if (ship->hangar) strftime(when, sizeof(when), day == 0 ? "%H:%M" : day == 1 ? "Yesterday" : "%b %d", localtime(&at));
+        GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
+        KC_CellTextColor(GUI_GridNextXn(2), when, KC_HANGAR_DAY);
+        KC_CellText(GUI_GridNextXn(8), asked[0] ? asked : ship->name, plain);
+        SPACE.open_rect[built[i]] = GUI_GridNextXn(2);
+        if (GUI_Button(GUI_MakeBox(SPACE.open_rect[built[i]]), "Open", NULL)) KC_SpaceOpenCockpit(built[i]);
+    }
+}
+
 static void KC_BacklogRows(void)
 {
     EGUI_ThemeColor plain       = GUI_GetThemeColor();
@@ -2774,6 +2802,7 @@ static void KC_BacklogRows(void)
             break;
         }
     }
+    KC_BuiltRows(repo);
 }
 // < TASKS TAB
 

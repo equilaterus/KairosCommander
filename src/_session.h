@@ -38,6 +38,7 @@
 //
 // Nothing is ever deleted from a worktree; dismissing a session keeps it.
 #include <dirent.h>
+#include <limits.h>
 #include <strings.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -319,6 +320,13 @@ bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
 void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size);
+// What it was asked, in a line of up to `size`: its first instruction's first
+// line, else the user's first message's; "" without either
+void    KC_SessionAsked(const KC_Session *session, char *out, size_t size);
+// The ships that finished their work (parked once done, or done now) on
+// `repo` (any if ""), the last to finish first: those in the orbit, then the
+// hangar's by arrival. Their indexes in `out`, up to `max`; how many
+int     KC_SessionsBuilt(const KC_Session *list, int count, const char *repo, int out[], int max);
 // The images its messages name (paths, markdown links; relative to its
 // directory), that exist: the newest first, each once; how many
 int     KC_SessionImages(const KC_Session *session, char out[][KC_PATH_MAX], int max);
@@ -701,6 +709,44 @@ static void KC_SessionSlug(const char *name, char *out, size_t size)
     while (at > 0 && out[at - 1] == '-') at--;
     if (at == 0 && size > 4) { memcpy(out, "ship", 4); at = 4; }
     out[at] = '\0';
+}
+
+void KC_SessionAsked(const KC_Session *session, char *out, size_t size)
+{
+    const char *text = session->prompt;
+    for (int i = 0; text[strspn(text, " \t\r\n")] == '\0' && i < session->message_count; i++)
+        if (session->messages[i].from_user && session->messages[i].text != NULL) text = session->messages[i].text;
+    text += strspn(text, " \t\r\n");
+    size_t length = strcspn(text, "\r\n");
+    if (size == 0) return;
+    if (length < size) { memcpy(out, text, length); out[length] = '\0'; return; }
+    // Cut at a whole character, with "..."
+    size_t cut = size > 4 ? size - 4 : 0;
+    while (cut > 0 && ((unsigned char)text[cut] & 0xC0) == 0x80) cut--;
+    snprintf(out, size, "%.*s...", (int)cut, text);
+}
+
+int KC_SessionsBuilt(const KC_Session *list, int count, const char *repo, int out[], int max)
+{
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        const KC_Session *ship = &list[i];
+        if (ship->commander || !(ship->parked || KC_SessionDone(ship)) || (repo[0] != '\0' && strcmp(ship->repo, repo) != 0)) continue;
+        // In order as it goes in: in the orbit first, then by arrival, the last first
+        long at = ship->hangar ? ship->hangar_at : LONG_MAX;
+        int place = found;
+        while (place > 0) {
+            const KC_Session *before = &list[out[place - 1]];
+            long other = before->hangar ? before->hangar_at : LONG_MAX;
+            if (other > at) break;     // Equal: the newer ship first
+            place--;
+        }
+        if (place >= max) continue;
+        if (found < max) found++;
+        memmove(&out[place + 1], &out[place], (size_t)(found - 1 - place) * sizeof(out[0]));
+        out[place] = i;
+    }
+    return found;
 }
 
 // A name for a ship without one: the first three words of its prompt that

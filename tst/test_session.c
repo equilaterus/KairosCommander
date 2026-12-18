@@ -626,6 +626,47 @@ static void TestAutoName(void)
     CHECK(strcmp(name, "game") == 0);
 }
 
+// What a ship was asked, in a line; the finished ones, the last first
+static void TestBuilt(void)
+{
+    static KC_Session ships[5];
+    char asked[16];
+    KC_SessionAsked(&ships[0], asked, sizeof(asked));
+    CHECK(asked[0] == '\0');
+    snprintf(ships[0].prompt, sizeof(ships[0].prompt), "\n  Fix the menu\nand more");
+    KC_SessionAsked(&ships[0], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Fix the menu") == 0);
+    snprintf(ships[0].prompt, sizeof(ships[0].prompt), "Arregla el menú de la terminal");
+    KC_SessionAsked(&ships[0], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Arregla el m...") == 0);
+    snprintf(ships[0].prompt, sizeof(ships[0].prompt), "Arregla menú de todo");
+    KC_SessionAsked(&ships[0], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Arregla men...") == 0);    // Not half of a character
+    ships[1].messages[0] = (KC_Message){ false, "hello" };
+    ships[1].messages[1] = (KC_Message){ true, "Write the docs" };
+    ships[1].message_count = 2;
+    KC_SessionAsked(&ships[1], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Write the docs") == 0);    // Without a first instruction, the user's first message
+    ships[1].message_count = 0;
+
+    long at[5] = { 100, 300, 0, 200, 500 };
+    for (int i = 0; i < 5; i++) {
+        snprintf(ships[i].repo, sizeof(ships[i].repo), "%s", i == 4 ? "/p/other" : "/p/game");
+        ships[i].parked = ships[i].hangar = true;
+        ships[i].hangar_at = at[i];
+    }
+    ships[2].hangar = false;                        // Brought back to the orbit
+    ships[3].parked = false;                        // In the hangar, not done
+    int out[5];
+    int count = KC_SessionsBuilt(ships, 5, "/p/game", out, 5);
+    CHECK(count == 3 && out[0] == 2 && out[1] == 1 && out[2] == 0);
+    count = KC_SessionsBuilt(ships, 5, "", out, 2);
+    CHECK(count == 2 && out[0] == 2 && out[1] == 4);
+    ships[1].commander = true;                      // Not a commander's
+    count = KC_SessionsBuilt(ships, 5, "/p/game", out, 5);
+    CHECK(count == 2 && out[0] == 2 && out[1] == 0);
+}
+
 static void MakeProgram(const char *home, const char *relative)
 {
     char command[1200];
@@ -747,6 +788,7 @@ int main(void)
     TestLimitStop();
     TestOutbox();
     TestAutoName();
+    TestBuilt();
     TestClaudePath();
     TestWorktree();
     TestCommander();

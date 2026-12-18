@@ -1890,6 +1890,26 @@ static void TestCommander(void)
         SPACE.open_rect[ships + 1].width > 0 && y[2] < y[0] && y[0] < y[3] && y[3] < y[1]);
     TEST_Expect("today's apart from the older: a row between", y[3] - y[0] >= 2 * KC_ROW_H - 1 && y[0] - y[2] < 2 * KC_ROW_H - 1);
     SPACE.orbit_tab = 0; SPACE.hangar_scroll = 0;
+
+    // The Tasks tab tells what was built last, without the hangar: the
+    // project's ships that finished, the last first, and opens them
+    for (int i = 0; i < 4; i++) {
+        KC_Session *away = &APP.sessions[ships + i];
+        snprintf(away->repo, sizeof(away->repo), "%s", i == 3 ? "/elsewhere" : APP.sessions[0].repo);
+        snprintf(away->prompt, sizeof(away->prompt), "Built thing %d", i);
+        away->parked = i != 1;
+    }
+    snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", APP.sessions[0].repo);
+    for (int i = 0; i < KC_MAX_SESSIONS; i++) SPACE.open_rect[i] = (Rectangle){ 0 };
+    SPACE.orbit_tab = 3; Frames(2);
+    Rectangle *built = &SPACE.open_rect[ships];
+    TEST_Expect("the Tasks tab lists the last built, the last first, of this project and finished",
+        built[2].width > 0 && built[0].width > 0 && built[2].y < built[0].y && built[1].width == 0 && built[3].width == 0);
+    Click(built[0]); Frames(2);
+    TEST_Expect("and opens one of them", KC_SpaceCockpitShown(ships));
+    KC_SpaceCloseCockpit(ships);
+    GUI_RaiseWindow(KC_ORBIT_ID);
+    SPACE.orbit_tab = 0; SPACE.backlog_repo[0] = '\0';
     APP.session_count = ships; Frames(2);
 
     // Full, the orbit takes no more; a ship in the hangar makes room
@@ -1999,6 +2019,7 @@ static void TestCommander(void)
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
+    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: Write the docs") != NULL && strstr(APP.status, docs->name) != NULL);
     TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
     KC_SpaceSetHangar(orders_before, false);
     Frames(400);

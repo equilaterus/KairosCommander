@@ -1310,7 +1310,14 @@ static void KC_AppPark(int index, bool any)
     if (!KC_SessionDone(session) || (session->parked && !any) || (index == APP.session && !any)) return;
     bool away = session->hangar;
     if (!away && !KC_SpaceSetHangar(index, true)) return;
-    if (!away) KC_AppStatus(false, "%s is done: in the hangar", session->name);
+    // Which work ended, not only which ship: said longer than other messages
+    if (!away) {
+        char asked[120];
+        KC_SessionAsked(session, asked, sizeof(asked));
+        if (asked[0] != '\0') KC_AppStatus(false, "Done: %s (%s, in the hangar)", asked, session->name);
+        else KC_AppStatus(false, "%s is done: in the hangar", session->name);
+        APP.status_time += 12;
+    }
     session->parked = true;
     session->dirty  = true;
 }
