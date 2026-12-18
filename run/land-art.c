@@ -15,11 +15,13 @@
 #define RAW         "assets/land/raw/"
 #define OUT         "assets/land/"
 #define BAND_H      120     // The backdrop's height, in the wallpaper's pixels
+#define BAND_FOOT   0.50f   // Its foot in the painting, a part of its height: the canyon past it is the program's ground
 #define SPRITE_DIV  2       // The sprites' masters, this much smaller than Codex's
 
 // The flat magenta around the pieces, and the pink that bleeds into their edges
-static bool Key(Color c) { return (int)fminf(c.r, c.b) - c.g > 70 && c.r > 120 && c.b > 120; }
-static bool Bleed(Color c) { return (int)fminf(c.r, c.b) - c.g > 35 && c.r > 110 && c.b > 100; }
+// (only near the pure one, red and blue alike: a mushroom's pinkish red stays)
+static bool Key(Color c) { return c.r > 190 && c.b > 190 && c.g < 90 && abs(c.r - c.b) < 50; }
+static bool Bleed(Color c) { return c.r > 150 && c.b > 150 && (int)fminf(c.r, c.b) - c.g > 80 && abs(c.r - c.b) < 60; }
 
 // The background, transparent: the magenta (and the near-transparent halo
 // Codex sometimes leaves) that touches the image's edges, flooded from them,
@@ -148,21 +150,11 @@ static Image Strip(const char *name, int count, int rows, int divide)
         blot[blots - 1] = (Blot){ { (float)x0, (float)y0, (float)(x1 - x0 + 1), (float)(y1 - y0 + 1) }, area };
     }
     if (blots < count) { fprintf(stderr, "land-art: %s: %d pieces, %d wanted\n", name, blots, count); exit(1); }
-    // The biggest are the pieces; a speck goes with the piece whose box takes it
+    // The biggest are the pieces; a speck inside a piece's box stays with it,
+    // one outside every box (spray the painter left around it) goes
     Blot *sorted = (Blot *)malloc(sizeof(Blot) * (size_t)blots);
     memcpy(sorted, blot, sizeof(Blot) * (size_t)blots);
     qsort(sorted, (size_t)blots, sizeof(Blot), ByArea);
-    for (int i = count; i < blots; i++) {
-        Rectangle s = sorted[i].box;
-        for (int j = 0; j < count; j++) {
-            Rectangle b = sorted[j].box;
-            if (s.x >= b.x - 6 && s.y >= b.y - 6 && s.x + s.width <= b.x + b.width + 6 && s.y + s.height <= b.y + b.height + 6) {
-                float x0 = fminf(b.x, s.x), y0 = fminf(b.y, s.y);
-                sorted[j].box = (Rectangle){ x0, y0, fmaxf(b.x + b.width, s.x + s.width) - x0, fmaxf(b.y + b.height, s.y + s.height) - y0 };
-                break;
-            }
-        }
-    }
     ROWS_H = h / rows;
     qsort(sorted, (size_t)count, sizeof(Blot), Reading);
     // Each piece alone: what is not its own nor a speck of it, cleared
@@ -200,18 +192,51 @@ static Image Strip(const char *name, int count, int rows, int divide)
     return strip;
 }
 
-// The horizon: its band of scenery, BAND_H high, its foot a straight edge
+// Bits left floating by the key (the spots of a cap whose rim went with the
+// magenta), fewer than `least` pixels together: transparent
+static void Specks(Image *image, int least)
+{
+    Color *p = (Color *)image->data;
+    int w = image->width, h = image->height;
+    int *stack = (int *)malloc(sizeof(int) * (size_t)(w * h)), *blot = (int *)malloc(sizeof(int) * (size_t)(w * h));
+    unsigned char *seen = (unsigned char *)calloc((size_t)(w * h), 1);
+    for (int start = 0; start < w * h; start++) {
+        if (p[start].a == 0 || seen[start]) continue;
+        int top = 0, n = 0;
+        seen[start] = 1;
+        stack[top++] = start;
+        while (top > 0) {
+            int i = stack[--top], x = i % w, y = i / w;
+            blot[n++] = i;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = x + dx, ny = y + dy, at = ny * w + nx;
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h || seen[at] || p[at].a == 0) continue;
+                    seen[at] = 1;
+                    stack[top++] = at;
+                }
+        }
+        if (n < least) for (int i = 0; i < n; i++) p[blot[i]].a = 0;
+    }
+    free(stack);
+    free(blot);
+    free(seen);
+}
+
+// The horizon: the painting's band of scenery, from its highest mesa down to
+// BAND_FOOT, BAND_H high
 static Image Backdrop(void)
 {
     Image raw = LoadImage(RAW "backdrop.png");
     if (raw.data == NULL) { fprintf(stderr, "land-art: no " RAW "backdrop.png\n"); exit(1); }
     ImageFormat(&raw, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     KeyOut(&raw);
+    Specks(&raw, 400);
     Rectangle box;
     if (!Bounds(&raw, (Rectangle){ 0, 0, (float)raw.width, (float)raw.height }, &box)) exit(1);
-    // Its foot: the lowest row that is opaque nearly all across
+    // Its foot: at BAND_FOOT, or the lowest row that is opaque nearly all across
     Color *p = (Color *)raw.data;
-    int foot = (int)(box.y + box.height) - 1;
+    int foot = (int)fminf(box.y + box.height - 1, (float)raw.height * BAND_FOOT);
     for (; foot > box.y; foot--) {
         int n = 0;
         for (int x = 0; x < raw.width; x++) n += p[foot * raw.width + x].a != 0;
@@ -219,28 +244,6 @@ static Image Backdrop(void)
     }
     Image band = ImageFromImage(raw, (Rectangle){ 0, box.y, (float)raw.width, (float)foot + 1 - box.y });
     Image out  = Shrink(&band, (int)((float)raw.width * BAND_H / band.height), BAND_H);
-    // In its lower half, solid land, no holes (the key eats a little of its
-    // sides): each takes its nearest opaque neighbor's color on its row
-    Color *o = (Color *)out.data;
-    for (int y = out.height / 2; y < out.height; y++)
-        for (int x = 0; x < out.width; x++) {
-            if (o[y * out.width + x].a) continue;
-            int first = 0;
-            while (first < out.height && o[first * out.width + x].a == 0) first++;
-            if (first >= y) continue;
-            for (int d = 1; d < out.width; d++) {
-                if (x - d >= 0 && o[y * out.width + x - d].a)        { o[y * out.width + x] = o[y * out.width + x - d]; break; }
-                if (x + d < out.width && o[y * out.width + x + d].a) { o[y * out.width + x] = o[y * out.width + x + d]; break; }
-            }
-        }
-    // Under its forest's edge nothing shows through
-    for (int x = 0; x < out.width; x++) {
-        Color under = { 0 };
-        for (int y = 0; y < out.height; y++) {
-            if (o[y * out.width + x].a) under = o[y * out.width + x];
-            else if (y > out.height * 3 / 4 && under.a) o[y * out.width + x] = under;
-        }
-    }
     UnloadImage(band);
     UnloadImage(raw);
     return out;

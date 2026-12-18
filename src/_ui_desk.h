@@ -888,7 +888,8 @@ static void KC_DeskSplash(double elapsed)
 }
 
 // The land behind every window (_wallpaper.h), made for the screen divided by
-// KC_WALLPAPER_PIXEL and drawn that much bigger: its pixels are the art's,
+// KC_LandPixel (KC_WALLPAPER_PIXEL, more on a screen wider than its painted
+// horizon) and drawn that much bigger: its pixels are the art's,
 // whole. Its texture changes only when its animation takes a step. When the
 // screen changes size, the one there is stretched by a whole factor to cover
 // it until the size holds a moment; then the same land (its seed) is made
@@ -897,8 +898,9 @@ static void KC_DeskSplash(double elapsed)
 
 static void KC_DeskWallpaper(void)
 {
-    int width   = (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
-    int height  = (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
+    int pixel   = KC_LandPixel(&APP.land, GetScreenWidth());
+    int width   = (GetScreenWidth() + pixel - 1) / pixel;
+    int height  = (GetScreenHeight() + pixel - 1) / pixel;
     bool fits   = IsTextureValid(APP.wallpaper) && APP.wallpaper.width == width && APP.wallpaper.height == height;
     if (fits) APP.wallpaper_resized = 0;
     else if (APP.wallpaper_resized == 0) APP.wallpaper_resized = GetTime();
@@ -914,7 +916,7 @@ static void KC_DeskWallpaper(void)
     if (!IsTextureValid(APP.wallpaper)) return;
     if (APP.land.width == APP.wallpaper.width && APP.land.height == APP.wallpaper.height && KC_LandFrame(&APP.land, GetTime()))
         UpdateTexture(APP.wallpaper, APP.land.pixels);
-    float scale = ceilf(fmaxf(KC_WALLPAPER_PIXEL, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
+    float scale = ceilf(fmaxf((float)pixel, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
     DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, WHITE);
 }
 

@@ -1,8 +1,4 @@
-Use case: game sprite sheet.
-Asset type: cloud sprites that drift across the sky of a pseudo-3D landscape, as in early-1990s DOS simulators.
-Primary request: a sheet of 6 separate fair-weather cumulus clouds in a grid of 3 columns and 2 rows, each centered in its cell: heaped billowing tops in white and cream lit from the upper left, lavender and blue-violet shading on their right sides and their flat bottoms. Row 1: three large clouds of different shapes; row 2: one long low cloud bank and two small clouds.
-Each cloud fills most of its cell width, with a gap of flat background between them; nothing touches another cloud or a cell edge.
-Background: one flat solid pure magenta #FF00FF everywhere outside the clouds, no sky color, no gradient, no grid lines.
-Style/medium: authentic original early-1990s VGA 256-color PC pixel art, as painted by hand for a 1990-1992 DOS golf or flight simulator (the period of Mode 13h / 640x480 SVGA sports games): a deliberate limited palette, compact color ramps, hard 1-to-3-pixel clusters, visible ordered and hand-placed dithering, crisp silhouettes, no antialiasing, no blur, no smooth gradients, no modern painterly rendering, no photo texture. It must look like native period game art, not a modern image run through a pixel filter. Light comes from the upper left.
-Color palette: white, cream, pale lavender, blue-violet and periwinkle shadows, matching a deep blue VGA sky.
-Constraints: no text, letters, numbers, logo, UI, border, sun, birds, aircraft. Magenta never inside a cloud; cloud edges are hard pixel edges against the magenta, no soft glow.
+Image 1 is the TECHNIQUE AND DESIGN reference: paint clouds exactly like the white cumulus clouds of Image 1, with the same pixel clusters, the same dithering, the same white, cream and lavender colors and the same light from the upper left.
+A sheet of 6 separate fair-weather cumulus clouds in a grid of 3 columns and 2 rows, each centered in its cell: row 1, three large heaped clouds of different shapes; row 2, one long low cloud bank and two small clouds. Their bottoms are flat with lavender and blue-violet shading, as in Image 1.
+Background: one flat solid pure magenta #FF00FF everywhere outside the clouds, no sky color, no gradient, no grid lines. Each cloud fills most of its cell width; nothing touches another cloud or a cell edge. Hard pixel edges against the magenta, no glow, no antialiasing, magenta never inside a cloud.
+No text, letters, numbers, logo, border, sun, planet, birds, aircraft.

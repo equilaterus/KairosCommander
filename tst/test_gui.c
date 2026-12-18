@@ -1660,8 +1660,8 @@ static void TestContrast(void)
 
 // The land behind the windows: its art loads; the same seed makes the same
 // land; it is in the palette's 256 colors, the splash's (a blue sky, orange
-// rock, green); only the sky and the water move; the desk's is made for the
-// screen's size
+// rock, gold and olive in the sun, no meadow green); only the sky and the
+// water move; the desk's is made for the screen's size
 static bool LandInPalette(const KC_Land *land)
 {
     for (int i = 0; i < land->width * land->height; i++) {
@@ -1682,15 +1682,16 @@ static void TestWallpaper(void)
     TEST_Expect("and not again in the same step", !KC_LandFrame(&land, 1.0 + 0.01));
     TEST_Expect("the same land for the same seed", memcmp(land.pixels, same.pixels, 320 * 200 * sizeof(Color)) == 0);
     TEST_Expect("in the palette's 256 colors", LandInPalette(&land));
-    int sky = 0, rock = 0, green = 0;
+    int sky = 0, rock = 0, gold = 0, green = 0;
     for (int i = 0; i < 320 * 200; i++) {
         Color c = land.pixels[i];
         if (c.b > 150 && c.b > c.r + 60)                    sky++;
         if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
+        if (c.g > 80 && c.g > c.b + 40 && c.r > c.b + 40)   gold++;
         if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   green++;
     }
-    TEST_Expect(TextFormat("vivid: sky %d, orange %d, green %d", sky, rock, green),
-        sky > 320 * 200 / 10 && rock > 320 * 200 / 100 && green > 320 * 200 / 10);
+    TEST_Expect(TextFormat("the splash's colors: sky %d, orange %d, gold %d, green %d", sky, rock, gold, green),
+        sky > 320 * 200 / 10 && rock > 320 * 200 / 100 && gold > 320 * 200 / 10 && green < 320 * 200 / 100);
     // Later: clouds drifted, the water cycled; the ground and its things stayed
     KC_LandFrame(&same, 7.5);
     int moved_sky = 0, moved_water = 0, moved_else = 0;
@@ -1704,10 +1705,15 @@ static void TestWallpaper(void)
         moved_sky > 0 && moved_water > 0 && moved_else == 0);
     KC_LandFree(&land);
     KC_LandFree(&same);
-    TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
-        APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
-        && APP.wallpaper.height == (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
+    int pixel = KC_LandPixel(&APP.land, GetScreenWidth());
+    TEST_Expect("the desk's is made for the screen, its pixels KC_LandPixel big",
+        APP.wallpaper.width == (GetScreenWidth() + pixel - 1) / pixel
+        && APP.wallpaper.height == (GetScreenHeight() + pixel - 1) / pixel
         && APP.land.width == APP.wallpaper.width);
+    TEST_Expect("no screen is as wide as the painted horizon: it is never repeated",
+        KC_LandPixel(&APP.land, 1280) == KC_WALLPAPER_PIXEL
+        && (3840 + KC_LandPixel(&APP.land, 3840) - 1) / KC_LandPixel(&APP.land, 3840) <= APP.land.backdrop.width
+        && (2560 + KC_LandPixel(&APP.land, 2560) - 1) / KC_LandPixel(&APP.land, 2560) <= APP.land.backdrop.width);
 }
 
 // The commander: its button launches it, then opens its cockpit with the
