@@ -99,7 +99,7 @@ typedef struct {
     bool            music_on;                   // M or Options > Music: off keeps it silent across starts
     // The views
     float           ship_speed;                 // How fast a ship that waits bobs: 1 the default, 0 still
-    int             cockpit_art;                // A cockpit's first view: 0 auto (the art when big enough), 1 art, 2 compact
+    bool            cockpit_art;                // A cockpit's first view: its art, or compact (the default)
     bool            whole_scale;                // The art only at whole factors (pixel-exact, with borders)
     int             renew_at;                   // Thousands of tokens of context a commander is relieved at, 0 never
     int             renew_cold_at;              // The same after an hour without an answer, when its cache is gone
@@ -474,7 +474,7 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         if (strcmp(key, "orbit_height") == 0)   settings->orbit_height = strtof(value, NULL);
         if (strcmp(key, "agents_split") == 0)   settings->agents_split = strtof(value, NULL);
         if (strcmp(key, "cockpit_art") == 0)
-            settings->cockpit_art = strcmp(value, "art") == 0 ? 1 : strcmp(value, "compact") == 0 ? 2 : 0;
+            settings->cockpit_art = strcmp(value, "art") == 0;
     }
 }
 
@@ -517,8 +517,8 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "# on: 0 keeps it silent (M and Options > Music change it)\n"
         "[sound]\nmusic = %s\nvolume = %.2f\non = %d\n\n"
         "# ship_speed: how fast a ship that waits for you bobs (1 default, 0 still)\n"
-        "# cockpit_art: how a cockpit opens: auto (its art when the window is big enough,\n"
-        "# ImKairos controls only when it is not), art or compact; its View button changes it\n"
+        "# cockpit_art: how a cockpit opens: compact (ImKairos controls only) or art; its View\n"
+        "# button changes it\n"
         "# whole_scale: 1 draws the art only at whole factors (pixel-exact, with borders)\n"
         "# The columns (fractions, kept as the edges are dragged): side_width of the right\n"
         "# column (orbit over project), orbit_height of it, agents_split between the cockpits\n"
@@ -537,7 +537,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         settings->width, settings->height, settings->x, settings->y, settings->maximized,
         settings->fullscreen, settings->keep_focus, settings->font_scale,
         settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->clock_24h, settings->music, settings->music_volume, settings->music_on,
-        settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
+        settings->ship_speed, settings->cockpit_art ? "art" : "compact",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split,
         settings->renew_at, settings->renew_cold_at, settings->wake_after_limit, settings->deck_mode, settings->keyboard_opacity);
     return KC_WriteFileAtomic(path, text);

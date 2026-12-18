@@ -323,7 +323,7 @@ static void KC_DiffLines(Rectangle area)
     if (KC_DIFF.dragging) KC_DIFF.scroll = (mouse.y - area.y) / area.height * content - area.height / 2;
     KC_DIFF.scroll = Clamp(KC_DIFF.scroll, 0, limit);
 
-    GUI_BeginControlScissor();
+    GUI_BeginInnerControlScissor(area, 0, 1);
         DrawRectangleRec(area, KC_COLOR_TERM_BG);
         const char *note = NULL;
         if (!KC_DIFF.loaded)            note = APP.project_open ? "Reading..." : "No ship selected";
@@ -374,7 +374,7 @@ static void KC_DiffFiles(Rectangle area)
     KC_DIFF.files_scroll = Clamp(KC_DIFF.files_scroll, 0, fmaxf(0, content - area.height));
     int hovered = is_cursor_over ? (int)((GUI_CTX.temp->cursor_current.y - area.y + KC_DIFF.files_scroll) / (rh * 2)) : -1;
     if (is_active && hovered >= 0 && hovered < diff->file_count) KC_DiffSelect(hovered);
-    GUI_BeginControlScissor();
+    GUI_BeginInnerControlScissor(area, 0, 1);
         DrawRectangleRec(area, KC_COLOR_BG);
         float right = area.x + area.width - KC_SCROLLBAR_W - 4;
         for (int i = (int)(KC_DIFF.files_scroll / (rh * 2)); i < diff->file_count; i++) {

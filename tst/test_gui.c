@@ -23,6 +23,38 @@ bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_PAD &&
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
 
+// The rectangles drawing was cut to, since the count was last set to 0
+static Rectangle    TEST_SCISSORS[256];
+static int          TEST_SCISSOR_COUNT;
+void __real_BeginScissorMode(int x, int y, int width, int height);
+void __wrap_BeginScissorMode(int x, int y, int width, int height)
+{
+    if (TEST_SCISSOR_COUNT < 256) TEST_SCISSORS[TEST_SCISSOR_COUNT++] = (Rectangle){ (float)x, (float)y, (float)width, (float)height };
+    __real_BeginScissorMode(x, y, width, height);
+}
+
+// Nobody sees the frames of a headless run: they are drawn, not shown. The
+// swap was a third of the time of every frame; TEST_VISIBLE=1 shows them
+void __real_EndDrawing(void);
+void __wrap_EndDrawing(void)
+{
+    static int visible = -1;
+    if (visible < 0) visible = getenv("TEST_VISIBLE") != NULL && getenv("TEST_VISIBLE")[0] != '\0';
+    if (visible) { __real_EndDrawing(); return; }
+    rlDrawRenderBatchActive();
+    PollInputEvents();
+}
+
+// Some drawing was cut to the inside of `area` (a scrolled text, say), not to the window around it
+static bool CutTo(Rectangle area)
+{
+    for (int i = 0; i < TEST_SCISSOR_COUNT; i++) {
+        Rectangle cut = TEST_SCISSORS[i];
+        if (fabsf(cut.x - area.x) < 2 && fabsf(cut.y - area.y) < 2 && fabsf(cut.width - area.width) < 2 && fabsf(cut.height - area.height) < 2) return true;
+    }
+    return false;
+}
+
 static GUI_State    gui_state;
 static GUI_Setup    gui_setup;
 static GUI_Temp     gui_temp;
@@ -233,9 +265,10 @@ static void TestTerminal(void)
     TEST_Type("sleep 30");
     TEST_Key(KEY_ENTER);
     Frame();
-    FramesFor(0.3);
+    // Ctrl+C once sleep is the foreground program, not the shell
+    KC_Terminal *shell = KC_AppSelectedTerminal();
+    for (double until = RealTime() + 5; tcgetpgrp(shell->fd) == shell->pid && RealTime() < until;) Frame();
     Press(KEY_LEFT_CONTROL, KEY_C);
-    FramesFor(0.1);
     TEST_Type("echo after-$((1+1))");
     TEST_Key(KEY_ENTER);
     Frame();
@@ -826,7 +859,7 @@ static void TestShips(void)
     // what is typed goes straight to it, once, Escape too
     KC_Cockpit *cockpit = &SPACE.cockpits[0];
     KC_Terminal *claude = &APP.terms[session->term];
-    cockpit->mode = 2; Frames(2);       // Compact: alone it takes both columns, room for the art
+    cockpit->show_art = false; Frames(2);      // Compact: alone it takes both columns, room for the art
     TEST_Expect("with room, the cockpit shows Claude Code's screen", cockpit->embedded && cockpit->screen_rect.width >= KC_SCREEN_MIN_COLS * APP.mono.cw);
     TEST_Expect("at the monitor's size", claude->cols == (int)((cockpit->screen_rect.width - KC_SCROLLBAR_W - 8) / APP.mono.cw));
     Vector2 on_screen = { cockpit->screen_rect.x + 40, Center(cockpit->screen_rect).y };   // Left of the floating Terminal window
@@ -1071,14 +1104,13 @@ static void TestShips(void)
     TEST_Expect("the cockpit again", KC_SpaceCockpitShown(0));
     GUI_MaximizeWindow(KC_SHIP_WIN_ID(0)); Frame();
     // The view of a cockpit: compact keeps only ImKairos controls, art the
-    // art when there is any, auto picks by the room it has
-    SPACE.cockpits[0].mode = 2; Frame();
-    TEST_Expect("compact: ImKairos controls only", !SPACE.cockpits[0].art);
-    SPACE.cockpits[0].mode = 1; Frame();
-    TEST_Expect("art: the cockpit art (when it exists)", SPACE.cockpits[0].art == SPACE.loaded);
-    SPACE.cockpits[0].mode = 0; Frame();
-    TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
-        || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
+    // art when there is any; no auto: compact unless it is asked for
+    TEST_Expect("compact by default, even maximized", !APP.settings.cockpit_art && !SPACE.cockpits[0].art);
+    KC_CockpitNextMode(0); Frame();
+    TEST_Expect("View: the cockpit art (when it exists)", SPACE.cockpits[0].art == SPACE.loaded);
+    KC_CockpitNextMode(0); Frame();
+    TEST_Expect("View again: compact", !SPACE.cockpits[0].art);
+    SPACE.cockpits[0].show_art = true; Frame();
     TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Hangar].width > KC_BUTTON_W);
     // A window the maximized cockpit covers comes to the front, it is not put away
     KC_DiffShow(KC_GIT_SHIP); Frame();
@@ -1393,6 +1425,7 @@ static void TestWakeAfterLimit(void)
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 static bool VoiceDeaf(void)      { return KC_SpaceVoiceDeaf(); }
 static bool VoiceHeard(void)     { return SPACE.voice.blocks > 30; }
+static bool VoiceRecords(void)   { return SPACE.voice.blocks > 10; }     // The stand-in recorder has written
 
 // Talk in the Tasks tab: into its field, kept only with Keep
 static void TestTalkTasks(void)
@@ -1407,7 +1440,7 @@ static void TestTalkTasks(void)
     SPACE.backlog_input[0] = '\0';
     Click(SPACE.backlog_talk_rect); Frames(2);
     TEST_Expect("the Tasks tab's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == KC_TALK_BACKLOG);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     Click(SPACE.backlog_add_rect);
     TEST_Expect("Keep waits for what is being said", list->count == count);
     Click(SPACE.backlog_talk_rect);
@@ -1436,7 +1469,7 @@ static void TestTalkCockpit(void)
     TEST_Expect("a cockpit's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("one at a time", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("it writes", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("in the conversation's field", cockpit->input, "Arregla el menú.");
@@ -1447,7 +1480,7 @@ static void TestTalkCockpit(void)
     KC_SpaceSetScreen(0, 2); Frames(3);
     TEST_Expect("Claude Code's screen has Talk and Send under it", cockpit->embedded
         && cockpit->talk_rect.y >= cockpit->screen_rect.y + cockpit->screen_rect.height && cockpit->send_rect.y == cockpit->talk_rect.y);
-    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("what was said is in Claude Code's prompt", WaitFor(VoiceIdle, 3) && ClaudeShows("Arregla el menú.", 3));
     TEST_Expect("the field stays empty", cockpit->input[0] == '\0');
@@ -1455,7 +1488,7 @@ static void TestTalkCockpit(void)
     Click(cockpit->send_rect); Frames(2);
     TEST_Expect("Send gives it its Enter", WaitFor(ClaudeRepeats, 3));
     session->state = EKC_Ship_Permission;
-    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
@@ -1481,7 +1514,7 @@ static void TestTalk(void)
     snprintf(voice, sizeof(voice), "%s/voice", base);
     mkdir(voice, 0755);
     static const char *files[3][2] = {
-        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 200000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
+        { "record", "#!/bin/sh\ntrap 'exit 1' INT\nfor f; do :; done\nhead -c 200000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\nwhile :; do sleep 0.02; done\n" },
         { "whisper-cli", "#!/bin/sh\nfor f; do :; done\nprintf ' Arregla el menú.\\n' > \"$f.txt\"\n" },
         { "model.bin", "model" },
     };
@@ -1495,7 +1528,7 @@ static void TestTalk(void)
     setenv("KC_VOICE", voice, 1);
     TEST_Click(Center(SPACE.talk_rect)); Frames(2);
     TEST_Expect("Talk listens", SPACE.voice.state == EKC_Voice_Recording);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     TEST_Click(Center(SPACE.talk_rect)); Frame();
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
     TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
@@ -1522,7 +1555,7 @@ static void TestTalk(void)
     TEST_Expect("and they are written", WaitFor(VoiceIdle, 3) && SPACE.voice.error[0] == '\0');
     snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First Arregla el menú.");
     setenv("KC_TEST_SOUND", "/dev/zero", 1);
-    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("silence: it says so, and no made up words", WaitFor(VoiceIdle, 3) && strstr(SPACE.voice.error, "Not heard") != NULL
         && strcmp(SPACE.new_prompt, "First Arregla el menú.") == 0);
@@ -1532,7 +1565,7 @@ static void TestTalk(void)
     TEST_Expect("the window away: nobody listens", VoiceIdle());
     SPACE.new_prompt[0] = '\0';
     KC_SpaceOpenNewShip(project); Frames(2);
-    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
     TEST_Expect("what was already said is written", WaitFor(VoiceIdle, 3));
@@ -1597,6 +1630,18 @@ static void TestContrast(void)
             float contrast  = Contrast(text, GUI_GetThemeColors(surfaces[k]).bg_color_1);
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
+    }
+    // The hangar's headings, days and states: read on the light windows, and
+    // the states each in a color of its own, none the plain text's
+    Color window_bg = GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1, plain = GUI_GetThemeColors(KC_LOOK_WINDOWS).tx_color_0;
+    Color hangar[EKC_Ship_Count + 2] = { KC_HANGAR_HEAD, KC_HANGAR_DAY };
+    memcpy(hangar + 2, KC_HANGAR_STATES, sizeof(KC_HANGAR_STATES));
+    for (int i = 0; i < EKC_Ship_Count + 2; i++) {
+        float contrast = Contrast(hangar[i], window_bg);
+        TEST_Expect(TextFormat("hangar color %d is readable (%.1f:1)", i, contrast), contrast >= 4.5f);
+        TEST_Expect(TextFormat("hangar color %d is not the plain text's", i), !ColorIsEqual(hangar[i], plain));
+        for (int k = 2; k < i; k++)
+            if (i >= 2) TEST_Expect(TextFormat("states %d and %d differ", k - 2, i - 2), !ColorIsEqual(hangar[i], hangar[k]));
     }
     // Title bars: white on dark; what is inside keeps the window's own colors
     static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD };
@@ -1767,7 +1812,7 @@ static void TestBacklog(void)
 static void TestCommander(void)
 {
     int count = APP.session_count;
-    APP.settings.cockpit_art = 2;       // Compact: a commander alone takes both cockpit columns, room for the art
+    APP.settings.cockpit_art = false;   // Compact: a commander alone takes both cockpit columns, room for the art
     for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)     // Nothing over the desk
         if (gui_state.window_s[i].id != 0) GUI_MinimizeWindow(gui_state.window_s[i].id);
     KC_DeskDockAll();
@@ -1820,8 +1865,8 @@ static void TestCommander(void)
     TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
     TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
 
-    // The hangar's ships as they got there, the last first, under Today,
-    // Yesterday and Older (those of before it was kept)
+    // The hangar's ships as they got there, the last first, under TODAY,
+    // YESTERDAY and OLDER (those of before it was kept)
     int ships = APP.session_count;
     long now = (long)time(NULL);
     long arrived[4] = { now - 100, 0, now - 50, now - 2 * 86400 - 3600 };    // Today, not known, today later, before yesterday
@@ -1978,7 +2023,6 @@ static void TestCommander(void)
     APP.session_count = orders_before - 1;
     KC_AppListTerminals();
     KC_AppSaveSessions();
-    APP.settings.cockpit_art = 0;
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)
@@ -2040,6 +2084,9 @@ static void TestRules(void)
     KC_RulesOpen(EKC_Rules_Commander); Frames(2);
     TEST_Expect("the commander's protocol, without a button to change it", KC_RULES.text != NULL && strstr(KC_RULES.text, "COMMANDER") != NULL
         && KC_RULES.act.width == 0 && KC_RULES.ship.width == 0);
+    KC_RULES.scroll = APP.mono.ch * 10.5f;
+    TEST_SCISSOR_COUNT = 0; Frame();
+    TEST_Expect("scrolled, its text is cut to its area, not drawn over the rows above", KC_RULES.scroll > 0 && CutTo(KC_RULES.area));
     KC_RulesOpen(EKC_Rules_Base); Frames(2);
     TEST_Expect("the base instructions, the IDE's", KC_RULES.text != NULL && !KC_RULES.own && KC_RULES.act.width > 0);
     TEST_IN.mouse = Center(KC_RULES.act); Frame();

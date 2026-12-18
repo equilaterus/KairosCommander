@@ -175,7 +175,7 @@ static void KC_ExplorerTree(Rectangle area)
         }
     }
 
-    GUI_BeginControlScissor();
+    GUI_BeginInnerControlScissor(area, 0, 1);
         DrawRectangleRec(area, KC_COLOR_BG);
         int first = (int)(APP.explorer_scroll / rh);
         const char *current = APP.doc_selected >= 0 ? APP.docs[APP.doc_selected].path : "";
