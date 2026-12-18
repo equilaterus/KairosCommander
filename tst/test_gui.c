@@ -444,6 +444,31 @@ static void TestDocking(void)
     TEST_Expect("the desk comes back", !explorer->minimized && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID);
 }
 
+// A window minimized from its menu goes to the tray at the bottom, over the
+// windows, which leave it room; a click on its button brings it back up. The
+// IDE's own minimizes (a dialog closed, a cockpit away) do not go there
+static void TestTray(void)
+{
+    GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+    GUI_RestoreWindow(editor->id); GUI_RaiseWindow(editor->id); Frames(2);
+    float height = APP.limits.height;
+    TEST_Expect("no window in the tray at first", KC_DeskTrayCount() == 0);
+    Rectangle arrow = GUI_GetWindowButton(editor->shape, EGUI_WindowButton_Menu);
+    Click(arrow);
+    Click((Rectangle){ arrow.x + arrow.width - 20, arrow.y + arrow.height, 10, GUI_LineControlHeight(GUI_GetFont()) });
+    Frame();
+    Rectangle button = KC_DeskTrayButton(editor->id);
+    TEST_Expect("Minimize in its menu: the editor goes to the tray", editor->minimized && KC_DeskTrayCount() == 1 && button.width > 0);
+    TEST_Expect("its button at the very bottom", button.y + button.height <= GetScreenHeight() && button.y >= GetScreenHeight() - KC_TRAY_H);
+    TEST_Expect("the windows leave it room", APP.limits.height == height - KC_TRAY_H);
+    GUI_MinimizeWindow(KC_ORBIT_ID); Frame();
+    TEST_Expect("a window the IDE minimizes does not go there", KC_DeskTrayCount() == 1);
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(editor->id); GUI_MinimizeWindow(editor->id); Frame();
+    Click(button);
+    TEST_Expect("a click on its button: up again, in front", !editor->minimized && GUI_GetWindowZ(editor->id) == 0);
+    TEST_Expect("and the tray empty, the room back", KC_DeskTrayCount() == 0 && APP.limits.height == height);
+}
+
 // Writes a hook event into the session's events directory, as Claude Code's
 // hook does (a temporary name, then the final one)
 static void HookEvent(KC_Session *session, const char *json)
@@ -2265,6 +2290,7 @@ int main(void)
     TestCommands();
     TestExplorerPrompts();
     TestDocking();
+    TestTray();
     TestShips();
     TestCommander();
     TestBacklog();

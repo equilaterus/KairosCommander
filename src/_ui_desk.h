@@ -30,6 +30,11 @@ void    KC_DeskFitCockpits(void);               // A cockpit alone takes both co
 void    KC_DeskCapture(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
+// The tray at the bottom of the screen: a button per window minimized with its
+// menu's Minimize, in the order they went; a click brings it back up
+int     KC_DeskTrayCount(void);
+Rectangle KC_DeskTrayButton(int id);            // Where window id's button was drawn last; empty if none
+void    KC_DeskMinimize(int id);                // As its menu's Minimize: into the tray
 // Across a restart: the ships whose Claude Code runs, "id:cockpit shown," each,
 // the selected one last; the same ships resumed, their cockpits open again
 void    KC_DeskAwakeShips(char *out, size_t size);
@@ -349,10 +354,14 @@ static void KC_DeskKeepFocus(void)
 }
 // < FULLSCREEN
 
-// Under the menu bar
+// Under the menu bar; over the tray, when there is a window in it
+#define KC_TRAY_H       30
+static int KC_TrayIds[GUI_MAX_OPEN_WINS], KC_TrayTotal;
+
 Rectangle KC_DeskLimits(void)
 {
-    return (Rectangle){ 0, KC_MENU_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_MENU_H };
+    float tray = KC_TrayTotal > 0 ? KC_TRAY_H : 0;
+    return (Rectangle){ 0, KC_MENU_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_MENU_H - tray };
 }
 
 // > MENU
@@ -937,6 +946,93 @@ static long KC_DeskMemoryKiB(void)
     return resident;
 }
 
+
+// > TRAY
+// A window minimized while its menu (ImKairos's arrow) was open goes to the
+// tray: its Minimize; the IDE's own minimizes (a dialog closed, a cockpit
+// away, the Orbit's toggles) do not: they have their buttons elsewhere
+#define KC_TRAY_BUTTON_W 200
+
+static Rectangle KC_TrayShapes[GUI_MAX_OPEN_WINS];
+
+int KC_DeskTrayCount(void) { return KC_TrayTotal; }
+
+Rectangle KC_DeskTrayButton(int id)
+{
+    for (int i = 0; i < KC_TrayTotal; i++)
+        if (KC_TrayIds[i] == id) return KC_TrayShapes[i];
+    return (Rectangle){ 0 };
+}
+
+// The windows shown with their menu open, by their place in window_s: the
+// ones that may go to the tray in this frame
+static void KC_TrayMenus(bool menu[GUI_MAX_OPEN_WINS])
+{
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++) {
+        GUI_Window *window = &GUI_CTX.state->window_s[i];
+        menu[i] = window->id != 0 && !window->minimized && GUI_OverlayOpenedBy(window);
+    }
+}
+
+static void KC_TrayAdd(int id)
+{
+    for (int k = 0; k < KC_TrayTotal; k++)
+        if (KC_TrayIds[k] == id) return;
+    if (KC_TrayTotal < GUI_MAX_OPEN_WINS) KC_TrayIds[KC_TrayTotal++] = id;
+}
+
+// The windows of `menu` minimized since then join the tray, at its end; the
+// ones shown again or closed leave it
+static void KC_TrayUpdate(const bool menu[GUI_MAX_OPEN_WINS])
+{
+    int kept = 0;
+    for (int i = 0; i < KC_TrayTotal; i++) {
+        GUI_Window *window = GUI_GetWindow(KC_TrayIds[i]);
+        if (window != NULL && window->minimized) KC_TrayIds[kept++] = KC_TrayIds[i];
+    }
+    KC_TrayTotal = kept;
+    for (int i = 0; menu != NULL && i < GUI_MAX_OPEN_WINS; i++) {
+        GUI_Window *window = &GUI_CTX.state->window_s[i];
+        if (window->id != 0 && window->minimized && menu[i]) KC_TrayAdd(window->id);
+    }
+}
+
+void KC_DeskMinimize(int id)
+{
+    if (GUI_GetWindow(id) == NULL) return;
+    GUI_MinimizeWindow(id);
+    KC_TrayAdd(id);
+}
+
+// Up again, in front; a cockpit as the Orbit opens it (its slot, its ship)
+static void KC_TrayRestore(int id)
+{
+    int ship = id - KC_SHIP_WIN_ID(0);
+    if (ship >= 0 && ship < APP.session_count) { KC_SpaceOpenCockpit(ship); return; }
+    GUI_RestoreWindow(id);
+    GUI_RaiseWindow(id);
+}
+
+// At the very bottom, over the windows: a button each, its title and icon,
+// in its title bar's colors
+static void KC_DeskTray(void)
+{
+    KC_TrayUpdate(NULL);
+    if (KC_TrayTotal == 0) return;
+    Rectangle bar = { 0, (float)GetScreenHeight() - KC_TRAY_H, (float)GetScreenWidth(), KC_TRAY_H };
+    DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);
+    float width = fminf(KC_TRAY_BUTTON_W, (bar.width - 4) / KC_TrayTotal - 4);
+    int restore = 0;
+    for (int i = 0; i < KC_TrayTotal; i++) {
+        GUI_Window *window  = GUI_GetWindow(KC_TrayIds[i]);
+        KC_TrayShapes[i]    = (Rectangle){ floorf(4 + i * (width + 4)), bar.y + 2, floorf(width), KC_TRAY_H - 4 };
+        const char *title   = window->title != NULL && window->title[0] != '\0' ? window->title : "Window";
+        if (GUI_Button(GUI_MakeBoxColor(KC_TrayShapes[i], window->colors), title, window->icon)) restore = window->id;
+    }
+    if (restore != 0) KC_TrayRestore(restore);
+}
+// < TRAY
+
 // < BARS
 
 // > FRAME
@@ -1000,6 +1096,8 @@ static void KC_DeskWallpaper(void)
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
+        bool menu[GUI_MAX_OPEN_WINS];
+        KC_TrayMenus(menu);
         KC_DeskFullscreen();
         KC_DeskGrowBuffer(state);
         KC_DeskKeepFocus();
@@ -1020,8 +1118,10 @@ void KC_DeskFrame(GUI_State *state, bool update)
                 KC_SpaceTalkChoice();
                 // After the windows: its dropdowns over them (ImKairos's layers)
                 KC_DeskMenuBar();
+                KC_DeskTray();
                 KC_DeskCapture();
             GUI_EndDraw();
+            KC_TrayUpdate(menu);
         EndTextureMode();
         KC_KeyboardDraw(APP.settings.deck_mode);
     }
