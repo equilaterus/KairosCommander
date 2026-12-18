@@ -7,6 +7,21 @@ A small native IDE for agent-assisted development, in C99 on raylib and
 agent: it runs, unchanged, in the IDE's terminal, next to an editor that follows
 the files it changes. No Electron, webview, JavaScript or server.
 
+## Install
+
+From the clone, one command builds everything (raylib 5.5 when the system has
+none, the IDE, dictation, Claude Code when it is missing) and writes the
+launcher: an entry in the applications menu and a shortcut on the desktop. Then
+a double click opens it.
+
+```sh
+sh run/install-steamos.sh       # SteamOS (and Fedora Silverblue, Kinoite, Bazzite): the compiler of VSCodium's Flatpak, no sudo
+sh run/install-fedora.sh        # Fedora: its packages with dnf (sudo)
+```
+
+`--no-voice` skips dictation, `--no-claude` Claude Code. Run it again to build
+what changed. The shortcut runs `bin/dbg-linux/kairos-commander` of that clone.
+
 ## Build and run
 
 Requirements: a C compiler, raylib 5.5 (`pkg-config raylib`), Linux PTYs, and the
