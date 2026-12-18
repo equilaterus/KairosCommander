@@ -319,6 +319,9 @@ static void TestDocking(void)
     Vector2 start = TitlePoint(EKC_Win_Editor);
     DragTitle(start, SlotTarget(KC_SLOT_AGENT_B));
     TEST_Expect("dropping the editor on a column docks it", editor->docked && editor->dock_slot == KC_SLOT_AGENT_B);
+    Frame();
+    TEST_Expect("alone in the cockpit columns it takes the width of both",
+        fabsf(editor->shape.x - a.x) < 1 && fabsf(editor->shape.x + editor->shape.width - orbit.x) < 1);
     DragTitle(TitlePoint(EKC_Win_Editor), (Vector2){ b.x + 40, b.y + 300 });
     TEST_Expect("dragging its title undocks it", !editor->docked);
     GUI_MinimizeWindow(editor->id); Frame();
@@ -341,6 +344,19 @@ static void TestDocking(void)
     TEST_Expect("the two cockpits the same width, the right column narrower",
         fabsf(rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].width) < 0.001f
         && rects[KC_SLOT_ORBIT].width < rects[KC_SLOT_AGENT_A].width);
+    if (GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal)) == NULL) KC_DeskOpenWindow(EKC_Win_Terminal);
+    GUI_Window *terminal = GUI_GetWindow(KC_WIN_ID(EKC_Win_Terminal));
+    GUI_RestoreWindow(editor->id); GUI_RestoreWindow(terminal->id);
+    GUI_DockWindow(editor->id, KC_SLOT_AGENT_A); GUI_DockWindow(terminal->id, KC_SLOT_AGENT_B); Frame();
+    TEST_Expect("two cockpit windows: half of the two columns each",
+        fabsf(editor->shape.width - terminal->shape.width) <= 1 && editor->shape.x + editor->shape.width == terminal->shape.x);
+    float half = editor->shape.width;
+    GUI_MinimizeWindow(terminal->id); Frame();
+    TEST_Expect("the other minimized: the first takes both columns", fabsf(editor->shape.width - 2 * half) <= 2);
+    GUI_RestoreWindow(terminal->id); Frame();
+    TEST_Expect("and both back at half", fabsf(editor->shape.width - half) <= 1 && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f);
+    GUI_UndockWindow(editor->id); GUI_UndockWindow(terminal->id);
+    GUI_MinimizeWindow(editor->id); GUI_MinimizeWindow(terminal->id); Frame();
 
     // Without a window on screen the dock is not there: its edge neither
     // shows nor takes the click
@@ -398,6 +414,8 @@ static void WriteTasks(KC_Session *session, const char *text)
     fputs(text, file);
     fclose(file);
 }
+
+static bool LimitAtReset(void)  { return APP.sessions[0].limit_hours.known && APP.sessions[0].limit_hours.used == 100; }
 
 static bool WaitFor(bool (*condition)(void), double seconds)
 {
@@ -808,10 +826,12 @@ static void TestShips(void)
     // what is typed goes straight to it, once, Escape too
     KC_Cockpit *cockpit = &SPACE.cockpits[0];
     KC_Terminal *claude = &APP.terms[session->term];
+    cockpit->mode = 2; Frames(2);       // Compact: alone it takes both columns, room for the art
     TEST_Expect("with room, the cockpit shows Claude Code's screen", cockpit->embedded && cockpit->screen_rect.width >= KC_SCREEN_MIN_COLS * APP.mono.cw);
     TEST_Expect("at the monitor's size", claude->cols == (int)((cockpit->screen_rect.width - KC_SCROLLBAR_W - 8) / APP.mono.cw));
-    TEST_IN.mouse = Center(cockpit->screen_rect); Frame();
-    TEST_Click(Center(cockpit->screen_rect)); Frame();
+    Vector2 on_screen = { cockpit->screen_rect.x + 40, Center(cockpit->screen_rect).y };   // Left of the floating Terminal window
+    TEST_IN.mouse = on_screen; Frame();
+    TEST_Click(on_screen); Frame();
     TEST_Release(); Frame();
     TEST_Expect("a click on it gives it the keyboard", GUI_IsFocused(KC_TERMINAL_FOCUS(session->term)));
     TEST_Type("straight"); Frame();
@@ -1000,6 +1020,16 @@ static void TestShips(void)
     TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
     Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
     TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
+    // Written to in the hangar, it is launched by itself
+    KC_SpaceSetHangar(0, true); KC_SpaceOpenCockpit(0); Frames(2);
+    snprintf(SPACE.cockpits[0].input, sizeof(SPACE.cockpits[0].input), "back to work");
+    GUI_SetFocus(SPACE.cockpits[0].input);
+    TEST_Key(KEY_ENTER); Frames(2);
+    TEST_Expect("written to in the hangar, it goes back to its lane", SPACE.lane_of[0] == 0 && !session->hangar
+        && KC_SpaceCockpitShown(0) && strcmp(session->outbox, "back to work") == 0);
+    TEST_Expect("and the instruction reaches Claude Code", ClaudeShows("back to work", 3) && WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"back to work\"}");
+    TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
     KC_SpaceOpenCockpit(0); Frame();
 
     // Integrate: on at first; a click turns it off, and its hook has it
@@ -1019,7 +1049,7 @@ static void TestShips(void)
     float task_row  = APP.mono.ch + 2;
     TEST_Expect("the cockpit has a row per task, no subtasks", tasks.height >= 3 * task_row && tasks.height <= 4 * task_row && SPACE.cockpits[0].tasks_open == 0);
     int first = SPACE.cockpits[0].tasks_first;
-    Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, tasks.width, task_row }); Frame();
+    Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, 80, task_row }); Frame();     // Left of the floating Terminal window
     TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
     // Under the conversation, no worktree nor systems: its progress, big
     KC_Cockpit *seen = &SPACE.cockpits[0];
@@ -1334,7 +1364,8 @@ static void TestWakeAfterLimit(void)
     snprintf(json, sizeof(json), "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":100,\"resets_at\":%ld},"
         "\"seven_day\":{\"used_percentage\":40,\"resets_at\":%ld}}}", now - 120, now + 86400);
     StatusLine(session, json);
-    FramesFor(0.6);
+    TEST_Expect("its status line is read", WaitFor(LimitAtReset, 3));
+    Frames(2);
     TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
     Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
     TEST_IN.mouse = options; Frame();
@@ -1352,7 +1383,7 @@ static void TestWakeAfterLimit(void)
     // A reset not told yet: nothing
     KC_SessionOutboxClear(session);
     session->limit_stop = now + 10;
-    FramesFor(0.3);
+    Frames(2);                          // It is checked every frame
     TEST_Expect("not before a reset after its stop", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
     session->limit_stop = 0;
     APP.settings.wake_after_limit = false;
@@ -1669,19 +1700,19 @@ static void TestBacklog(void)
     ship->files         = 0;
     ship->task_count    = 1;
     ship->tasks[0]      = (KC_Task){ .text = "its task", .state = EKC_Task_Done };
-    FramesFor(1.2);
+    Frames(72);                         // The backlog polls once a second of the tests' clock
     TEST_Expect("with Auto off, nothing goes by itself", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
     Click(SPACE.backlog_auto_rect);
     KC_Limit limit = ship->limit_hours;
     long told = ship->limits_at;
     ship->limit_hours = (KC_Limit){ true, 95, (long)time(NULL) + 3600 };
     ship->limits_at   = 1L << 50;
-    FramesFor(1.2);
+    Frames(72);
     TEST_Expect("the plan without room: it waits", Backlog()->count == 2 && ship->outbox_state == EKC_Outbox_Empty);
     ship->limit_hours.used = 40;
-    FramesFor(1.2);
+    Frames(72);
     TEST_Expect("with room, the free ship gets the next", Backlog()->count == 1 && strcmp(ship->outbox, "Fix the menu") == 0);
-    FramesFor(1.2);
+    Frames(72);
     TEST_Expect("one at a time", Backlog()->count == 1);
     ship->limit_hours = limit;
     ship->limits_at   = told;
@@ -1701,6 +1732,7 @@ static void TestBacklog(void)
 static void TestCommander(void)
 {
     int count = APP.session_count;
+    APP.settings.cockpit_art = 2;       // Compact: a commander alone takes both cockpit columns, room for the art
     for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)     // Nothing over the desk
         if (gui_state.window_s[i].id != 0) GUI_MinimizeWindow(gui_state.window_s[i].id);
     KC_DeskDockAll();
@@ -1911,6 +1943,7 @@ static void TestCommander(void)
     APP.session_count = orders_before - 1;
     KC_AppListTerminals();
     KC_AppSaveSessions();
+    APP.settings.cockpit_art = 0;
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)
