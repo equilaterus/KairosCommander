@@ -2050,9 +2050,11 @@ static void TestCommander(void)
     TEST_Expect("in a worktree of its project", docs->worktree && strcmp(docs->repo, fresh->repo) == 0 && !docs->commander);
     TEST_ExpectString("with its task", docs->prompt, "Write the docs");
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
+    WriteTasks(docs, "# The docs, written\n[x] Docs\n");
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
-    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: Write the docs") != NULL && strstr(APP.status, docs->name) != NULL);
+    // By the title its Claude Code gave its work, not by the instruction as it was said
+    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: The docs, written") != NULL && strstr(APP.status, docs->name) != NULL);
     TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
     KC_SpaceSetHangar(orders_before, false);
     Frames(400);

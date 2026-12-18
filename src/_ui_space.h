@@ -2754,8 +2754,8 @@ static void KC_BacklogTop(void)
     }
 }
 
-// What the project's ships finished last, under its tasks: when, what each
-// was asked (its name without an instruction), Open. Seen without going through the hangar
+// What the project's ships finished last, under its tasks: when, what each did (the
+// title of its tasks.md, else what it was asked), Open. Seen without going through the hangar
 #define KC_BUILT_MAX        8
 
 static void KC_BuiltRows(const char *repo)
@@ -2769,7 +2769,7 @@ static void KC_BuiltRows(const char *repo)
     for (int i = 0; i < count; i++) {
         KC_Session *ship = &APP.sessions[built[i]];
         char asked[200], when[24] = "now";
-        KC_SessionAsked(ship, asked, sizeof(asked));
+        KC_SessionTitle(ship, asked, sizeof(asked));
         time_t at = (time_t)ship->hangar_at;
         int day = ship->hangar ? KC_HangarDay(ship->hangar_at) : 0;
         if (ship->hangar && at <= 0) snprintf(when, sizeof(when), "older");
