@@ -1816,7 +1816,7 @@ static void TestWallpaper(void)
 // settings.ini
 static void ClickOptions(int item)
 {
-    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, at = { options.x, KC_MENU_H + KC_ROW_H * (item + 0.5f) };
+    Vector2 options = { KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, at = { options.x, KC_MENU_H + KC_ROW_H * (item + 0.5f) };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
