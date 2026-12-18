@@ -251,7 +251,7 @@ static void KC_RulesArea(Rectangle area)
     if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) KC_RULES.dragging = false;
     if (KC_RULES.dragging) KC_RULES.scroll = (mouse.y - area.y) / area.height * content - area.height / 2;
     KC_RULES.scroll = Clamp(KC_RULES.scroll, 0, limit);
-    GUI_BeginControlScissor();
+    GUI_BeginInnerControlScissor(area, 0, 1);    // The text scrolled away stays inside, not over the rows above
         DrawRectangleRec(area, KC_COLOR_TERM_BG);
         content = KC_RulesText(area, area.x + area.width - KC_SCROLLBAR_W - APP.mono.cw);
         KC_DrawScrollbar((Rectangle){ area.x + area.width - KC_SCROLLBAR_W, area.y, KC_SCROLLBAR_W, area.height }, KC_RULES.scroll, content, area.height, true);

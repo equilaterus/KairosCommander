@@ -23,6 +23,26 @@ bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_PAD &&
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
 
+// The rectangles drawing was cut to, since the count was last set to 0
+static Rectangle    TEST_SCISSORS[256];
+static int          TEST_SCISSOR_COUNT;
+void __real_BeginScissorMode(int x, int y, int width, int height);
+void __wrap_BeginScissorMode(int x, int y, int width, int height)
+{
+    if (TEST_SCISSOR_COUNT < 256) TEST_SCISSORS[TEST_SCISSOR_COUNT++] = (Rectangle){ (float)x, (float)y, (float)width, (float)height };
+    __real_BeginScissorMode(x, y, width, height);
+}
+
+// Some drawing was cut to the inside of `area` (a scrolled text, say), not to the window around it
+static bool CutTo(Rectangle area)
+{
+    for (int i = 0; i < TEST_SCISSOR_COUNT; i++) {
+        Rectangle cut = TEST_SCISSORS[i];
+        if (fabsf(cut.x - area.x) < 2 && fabsf(cut.y - area.y) < 2 && fabsf(cut.width - area.width) < 2 && fabsf(cut.height - area.height) < 2) return true;
+    }
+    return false;
+}
+
 static GUI_State    gui_state;
 static GUI_Setup    gui_setup;
 static GUI_Temp     gui_temp;
@@ -1978,6 +1998,9 @@ static void TestRules(void)
     KC_RulesOpen(EKC_Rules_Commander); Frames(2);
     TEST_Expect("the commander's protocol, without a button to change it", KC_RULES.text != NULL && strstr(KC_RULES.text, "COMMANDER") != NULL
         && KC_RULES.act.width == 0 && KC_RULES.ship.width == 0);
+    KC_RULES.scroll = APP.mono.ch * 10.5f;
+    TEST_SCISSOR_COUNT = 0; Frame();
+    TEST_Expect("scrolled, its text is cut to its area, not drawn over the rows above", KC_RULES.scroll > 0 && CutTo(KC_RULES.area));
     KC_RulesOpen(EKC_Rules_Base); Frames(2);
     TEST_Expect("the base instructions, the IDE's", KC_RULES.text != NULL && !KC_RULES.own && KC_RULES.act.width > 0);
     TEST_IN.mouse = Center(KC_RULES.act); Frame();
