@@ -103,7 +103,7 @@ typedef struct {
     Rectangle       buttons[EKC_Button_Count];         // Where its buttons were drawn
     Rectangle       input_rect;         // Where its instruction field was drawn
     bool            art;                // Drawn with its art, or compact
-    int             mode;               // 0 auto, 1 art, 2 compact (settings' cockpit_art at first)
+    bool            show_art;           // Its view: the art, or compact (settings' cockpit_art at first)
     bool            mode_set;
     int             screen;             // 0 auto, 1 the conversation, 2 Claude Code's screen
     bool            embedded;           // Claude Code's screen was drawn in it
@@ -1202,7 +1202,7 @@ void KC_SpaceOpenCockpit(int index)
         GUI_OpenWindowOpt(opt);
     }
     if (!SPACE.cockpits[index].mode_set) {
-        SPACE.cockpits[index].mode      = APP.settings.cockpit_art;
+        SPACE.cockpits[index].show_art  = APP.settings.cockpit_art;
         SPACE.cockpits[index].mode_set  = true;
     }
     GUI_RestoreWindow(id);
@@ -1914,27 +1914,18 @@ static EGUI_ThemeColor KC_ShipStateTheme(EKC_Ship state)
     }
 }
 
-// Auto: the art when it is big enough for its monitors to read well (or
-// the window is maximized), the compact ImKairos cockpit otherwise
-#define KC_ART_MIN_SCALE    1.4f
-
-static const char *KC_COCKPIT_MODES[3] = { "Auto", "Art", "Compact" };
-
+// A cockpit's view: its art (when there is any) or the compact ImKairos
+// cockpit; its View button switches between them
 static bool KC_CockpitWantsArt(const GUI_Window *window, int index)
 {
-    if (!SPACE.loaded || window == NULL) return false;
-    int mode = SPACE.cockpits[index].mode;
-    if (mode == 1) return true;
-    if (mode == 2) return false;
-    Rectangle area = window->workspace.width > 0 ? window->workspace : window->shape;
-    return window->maximized || fminf(area.width / KC_SPACE_W, area.height / KC_SPACE_H) >= KC_ART_MIN_SCALE;
+    return SPACE.loaded && window != NULL && SPACE.cockpits[index].show_art;
 }
 
 static void KC_CockpitNextMode(int index)
 {
     KC_Cockpit *cockpit = &SPACE.cockpits[index];
-    cockpit->mode = (cockpit->mode + 1) % 3;
-    KC_AppStatus(false, "%s: cockpit %s", APP.sessions[index].name, KC_COCKPIT_MODES[cockpit->mode]);
+    cockpit->show_art = !cockpit->show_art;
+    KC_AppStatus(false, "%s: cockpit %s", APP.sessions[index].name, cockpit->show_art ? "Art" : "Compact");
 }
 
 // A compact cockpit, docked or in a window: only ImKairos controls on the
@@ -1954,7 +1945,7 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
     // The window's title has its name, the monitor its state: the branch, the view
     GUI_Text(GUI_MakeBox(GUI_GridNextXn(narrow ? 2 : 6)), session->branch[0] ? session->branch : session->dir);
     KC_ScreenButton(index, GUI_GridNextX());
-    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
+    if (GUI_Button(GUI_MakeBox(GUI_GridNextX()), cockpit->show_art ? "View: Art" : "View: Compact", NULL)) KC_CockpitNextMode(index);
     // Its buttons, a row for each group
     EKC_Button buttons[KC_SOCKETS];
     int second;
@@ -2057,7 +2048,7 @@ void KC_CockpitContents(GUI_Window *window)
     #undef KC_ART
     if (with_art) {
         Rectangle mode = { area.x + 6, area.y + 6, 120, KC_ROW_H };
-        if (GUI_Button(GUI_MakeBox(mode), TextFormat("View: %s", KC_COCKPIT_MODES[cockpit->mode]), NULL)) KC_CockpitNextMode(index);
+        if (GUI_Button(GUI_MakeBox(mode), cockpit->show_art ? "View: Art" : "View: Compact", NULL)) KC_CockpitNextMode(index);
         mode.x += mode.width + 4;
         KC_ScreenButton(index, mode);
     }
