@@ -33,6 +33,18 @@ void __wrap_BeginScissorMode(int x, int y, int width, int height)
     __real_BeginScissorMode(x, y, width, height);
 }
 
+// Nobody sees the frames of a headless run: they are drawn, not shown. The
+// swap was a third of the time of every frame; TEST_VISIBLE=1 shows them
+void __real_EndDrawing(void);
+void __wrap_EndDrawing(void)
+{
+    static int visible = -1;
+    if (visible < 0) visible = getenv("TEST_VISIBLE") != NULL && getenv("TEST_VISIBLE")[0] != '\0';
+    if (visible) { __real_EndDrawing(); return; }
+    rlDrawRenderBatchActive();
+    PollInputEvents();
+}
+
 // Some drawing was cut to the inside of `area` (a scrolled text, say), not to the window around it
 static bool CutTo(Rectangle area)
 {
@@ -253,9 +265,10 @@ static void TestTerminal(void)
     TEST_Type("sleep 30");
     TEST_Key(KEY_ENTER);
     Frame();
-    FramesFor(0.3);
+    // Ctrl+C once sleep is the foreground program, not the shell
+    KC_Terminal *shell = KC_AppSelectedTerminal();
+    for (double until = RealTime() + 5; tcgetpgrp(shell->fd) == shell->pid && RealTime() < until;) Frame();
     Press(KEY_LEFT_CONTROL, KEY_C);
-    FramesFor(0.1);
     TEST_Type("echo after-$((1+1))");
     TEST_Key(KEY_ENTER);
     Frame();
@@ -1412,6 +1425,7 @@ static void TestWakeAfterLimit(void)
 static bool VoiceIdle(void)      { return SPACE.voice.state == EKC_Voice_Idle; }
 static bool VoiceDeaf(void)      { return KC_SpaceVoiceDeaf(); }
 static bool VoiceHeard(void)     { return SPACE.voice.blocks > 30; }
+static bool VoiceRecords(void)   { return SPACE.voice.blocks > 10; }     // The stand-in recorder has written
 
 // Talk in the Tasks tab: into its field, kept only with Keep
 static void TestTalkTasks(void)
@@ -1426,7 +1440,7 @@ static void TestTalkTasks(void)
     SPACE.backlog_input[0] = '\0';
     Click(SPACE.backlog_talk_rect); Frames(2);
     TEST_Expect("the Tasks tab's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == KC_TALK_BACKLOG);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     Click(SPACE.backlog_add_rect);
     TEST_Expect("Keep waits for what is being said", list->count == count);
     Click(SPACE.backlog_talk_rect);
@@ -1455,7 +1469,7 @@ static void TestTalkCockpit(void)
     TEST_Expect("a cockpit's Talk listens", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("one at a time", SPACE.voice.state == EKC_Voice_Recording && SPACE.voice_ship == 0);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("it writes", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("in the conversation's field", cockpit->input, "Arregla el menú.");
@@ -1466,7 +1480,7 @@ static void TestTalkCockpit(void)
     KC_SpaceSetScreen(0, 2); Frames(3);
     TEST_Expect("Claude Code's screen has Talk and Send under it", cockpit->embedded
         && cockpit->talk_rect.y >= cockpit->screen_rect.y + cockpit->screen_rect.height && cockpit->send_rect.y == cockpit->talk_rect.y);
-    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("what was said is in Claude Code's prompt", WaitFor(VoiceIdle, 3) && ClaudeShows("Arregla el menú.", 3));
     TEST_Expect("the field stays empty", cockpit->input[0] == '\0');
@@ -1474,7 +1488,7 @@ static void TestTalkCockpit(void)
     Click(cockpit->send_rect); Frames(2);
     TEST_Expect("Send gives it its Enter", WaitFor(ClaudeRepeats, 3));
     session->state = EKC_Ship_Permission;
-    Click(cockpit->talk_rect); FramesFor(0.15);
+    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
@@ -1500,7 +1514,7 @@ static void TestTalk(void)
     snprintf(voice, sizeof(voice), "%s/voice", base);
     mkdir(voice, 0755);
     static const char *files[3][2] = {
-        { "record", "#!/bin/sh\nfor f; do :; done\nhead -c 200000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\ntrap 'exit 1' INT\nwhile :; do sleep 0.02; done\n" },
+        { "record", "#!/bin/sh\ntrap 'exit 1' INT\nfor f; do :; done\nhead -c 200000 ${KC_TEST_SOUND:-/dev/urandom} > \"$f\"\nwhile :; do sleep 0.02; done\n" },
         { "whisper-cli", "#!/bin/sh\nfor f; do :; done\nprintf ' Arregla el menú.\\n' > \"$f.txt\"\n" },
         { "model.bin", "model" },
     };
@@ -1514,7 +1528,7 @@ static void TestTalk(void)
     setenv("KC_VOICE", voice, 1);
     TEST_Click(Center(SPACE.talk_rect)); Frames(2);
     TEST_Expect("Talk listens", SPACE.voice.state == EKC_Voice_Recording);
-    FramesFor(0.15);
+    WaitFor(VoiceRecords, 3);
     TEST_Click(Center(SPACE.talk_rect)); Frame();
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
     TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
@@ -1541,7 +1555,7 @@ static void TestTalk(void)
     TEST_Expect("and they are written", WaitFor(VoiceIdle, 3) && SPACE.voice.error[0] == '\0');
     snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First Arregla el menú.");
     setenv("KC_TEST_SOUND", "/dev/zero", 1);
-    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("silence: it says so, and no made up words", WaitFor(VoiceIdle, 3) && strstr(SPACE.voice.error, "Not heard") != NULL
         && strcmp(SPACE.new_prompt, "First Arregla el menú.") == 0);
@@ -1551,7 +1565,7 @@ static void TestTalk(void)
     TEST_Expect("the window away: nobody listens", VoiceIdle());
     SPACE.new_prompt[0] = '\0';
     KC_SpaceOpenNewShip(project); Frames(2);
-    KC_SpaceTalk(KC_TALK_NEW_SHIP); FramesFor(0.15);
+    KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     GUI_MinimizeWindow(KC_NEW_SHIP_ID); Frame();
     TEST_Expect("what was already said is written", WaitFor(VoiceIdle, 3));
