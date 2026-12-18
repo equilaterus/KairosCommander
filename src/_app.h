@@ -187,7 +187,9 @@ typedef struct {
     bool            status_error;
     double          status_time;
     Texture2D       splash;
-    Texture2D       wallpaper;      // _wallpaper.h's Voronoi, under the windows
+    Texture2D       wallpaper;      // _wallpaper.h's landscape, under the windows
+    unsigned        wallpaper_seed; // The same landscape again at another size
+    double          wallpaper_resized;  // When the screen took a size the wallpaper is not made for
     double          started;
     double          last_activity;
     bool            opening_project;
@@ -290,6 +292,7 @@ void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
 bool    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
+bool    KC_SpaceCockpitShown(int session);              // _ui_space.h
 void    KC_DeskOpenRestart(void);       // _ui_desk.h: the Restart window
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
@@ -1409,6 +1412,13 @@ bool KC_AppSendToClaude(const char *text)
         return false;
     }
     if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
+    // Spoken to in the hangar, it goes back to the orbit to work there; a
+    // full orbit makes room with the ships that are done
+    if (session->hangar) {
+        for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
+            if (!APP.sessions[i].hangar && i != APP.session) KC_AppPark(i, true);
+        KC_SpaceSetHangar(APP.session, false);
+    }
     return true;
 }
 
@@ -1452,6 +1462,8 @@ static void KC_AppPollSessions(double now)
         if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
+        // Its answer is read once its cockpit is in sight
+        if (session->unread && KC_SpaceCockpitShown(i)) { session->unread = false; session->dirty = true; }
         if (session->commander) KC_AppPollCommander(i, now);
         session = &APP.sessions[i];
         KC_AppPark(i, false);

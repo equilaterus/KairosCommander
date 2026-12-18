@@ -12,8 +12,8 @@
 #include "gui.h"
 #include "tests/input.h"
 
-#include "_script.h"
 #include "_wallpaper.h"
+#include "_script.h"
 
 // A gamepad, scripted as the rest of the input: there or not, its R1 this frame
 static bool TEST_PAD, TEST_PAD_R1;
@@ -806,6 +806,19 @@ static void TestShips(void)
         TEST_Release(); Frame();
     }
     TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    // Options > Music: off is kept in settings.ini, on again too
+    Vector2 music = { options.x, KC_MENU_H + KC_ROW_H * 2.5f };
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = music; Frame();
+        TEST_Click(music); Frame();
+        TEST_Release(); Frame();
+        KC_SettingsLoad(&kept);
+        TEST_Expect(i == 0 ? "Options > Music: off, kept" : "Music: on again, kept",
+            APP.settings.music_on == (i == 1) && kept.music_on == (i == 1));
+        TEST_IN.mouse = options; Frame();
+        TEST_Click(options); Frame();
+        TEST_Release(); Frame();
+    }
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
 
@@ -1007,6 +1020,16 @@ static void TestShips(void)
     TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
     Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
     TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
+    // Written to in the hangar, it is launched by itself
+    KC_SpaceSetHangar(0, true); KC_SpaceOpenCockpit(0); Frames(2);
+    snprintf(SPACE.cockpits[0].input, sizeof(SPACE.cockpits[0].input), "back to work");
+    GUI_SetFocus(SPACE.cockpits[0].input);
+    TEST_Key(KEY_ENTER); Frames(2);
+    TEST_Expect("written to in the hangar, it goes back to its lane", SPACE.lane_of[0] == 0 && !session->hangar
+        && KC_SpaceCockpitShown(0) && strcmp(session->outbox, "back to work") == 0);
+    TEST_Expect("and the instruction reaches Claude Code", ClaudeShows("back to work", 3) && WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"back to work\"}");
+    TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
     KC_SpaceOpenCockpit(0); Frame();
 
     // Integrate: on at first; a click turns it off, and its hook has it
@@ -1590,7 +1613,8 @@ static void TestContrast(void)
     }
 }
 
-// The background stays behind: darker than the windows, whatever its plates
+// The background stays behind: darker than the windows, whatever its landscape,
+// and is made for the screen's size
 static void TestWallpaper(void)
 {
     Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
@@ -1599,6 +1623,9 @@ static void TestWallpaper(void)
     for (int i = 0; i < 320 * 200; i++) lightest = fmaxf(lightest, Luminance(pixels[i]));
     TEST_Expect("the wallpaper is darker than the windows", lightest > 0 && lightest < Luminance(GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1) * 0.6f);
     TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
+    TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
+        APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
+        && APP.wallpaper.height == (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL);
     UnloadImage(image);
     UnloadImage(same);
 }

@@ -32,7 +32,7 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 - **Look**: ShareTech for the chrome; dark title bars with white text; Gray
   windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
-  a Voronoi wallpaper (`_wallpaper.h`: dark teal plates in pixel art, at half size); no
+  a landscape wallpaper (`_wallpaper.h`: the splash's mesas, planet, clouds and river, made by code in pixel art, at a third of the size); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
   are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
   `_highlight.h`.
@@ -160,7 +160,7 @@ worktree as the project.
 
 `_ui_space.h` draws each view into its window's logical canvas (the window
 divided by a whole factor), shown with nearest-neighbor scaling; behind the
-ImKairos windows there is only the Voronoi wallpaper. The orbit is a panel per
+ImKairos windows there is only the landscape wallpaper. The orbit is a panel per
 ship (`KC_LaneRect`), its tasks a map of blocks (`KC_TaskBlocks`, the cockpits'
 too). The art and its pipeline are in
 [art.md](art.md).

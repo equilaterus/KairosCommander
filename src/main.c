@@ -17,7 +17,7 @@
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts
-//   _wallpaper.h                                                the Voronoi background
+//   _wallpaper.h                                                the landscape background
 //   _script.h                                                   KC_SCRIPT, headless checks
 #define IDE_SYNTAX_HL 0
 #define IMPLEMENT_ALL 1
@@ -29,8 +29,8 @@
 #include "global.h"
 #include "gui.h"
 
+#include "_wallpaper.h"         // Before the desk, which draws it
 #include "_script.h"
-#include "_wallpaper.h"
 
 #define KC_IDLE_S       1.5     // Without input or output this long, draw fewer frames
 #define KC_FPS          60
@@ -149,10 +149,8 @@ int main(int argc, char **argv)
     // Much smaller in the Project window's Home tab
     GenTextureMipmaps(&APP.splash);
     SetTextureFilter(APP.splash, TEXTURE_FILTER_TRILINEAR);
-    // At half the size, drawn twice as big: its pixels are the art's
-    Image wallpaper = KC_WallpaperImage(((int)screen_max.x + 1) / 2, ((int)screen_max.y + 1) / 2, (unsigned)GetRandomValue(0, 0xffff));
-    APP.wallpaper   = LoadTextureFromImage(wallpaper);
-    UnloadImage(wallpaper);
+    // A new landscape each time, made for the screen by the desk (KC_DeskWallpaper)
+    APP.wallpaper_seed = (unsigned)GetRandomValue(0, 0xffff);
     APP.started = GetTime();
     APP.limits  = KC_DeskLimits();
 

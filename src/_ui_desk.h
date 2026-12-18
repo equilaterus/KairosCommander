@@ -428,7 +428,7 @@ static void KC_MenuOptions(void)
     Rectangle menu = KC_MenuBegin(9, KC_MENU_W);
     if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
-    if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
+    if (KC_MenuItem(menu, 2, APP.settings.music_on ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 3, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 4, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
     bool sizing = KC_MenuTextSize(menu, 5);
@@ -887,13 +887,29 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
-// The Voronoi plates behind every window (_wallpaper.h). The texture is half
-// the size of the largest monitor at the start; larger plates on a larger one
-// connected later, at a whole factor: its dither stays even
+// The landscape behind every window (_wallpaper.h), made for the screen
+// divided by KC_WALLPAPER_PIXEL and drawn that much bigger: its pixels are the
+// art's, whole. When the screen changes size, the one there is stretched by a
+// whole factor to cover it until the size holds a moment; then the same
+// landscape (its seed) is made again for it
+#define KC_WALLPAPER_SETTLE_S   0.3
+
 static void KC_DeskWallpaper(void)
 {
+    int width   = (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
+    int height  = (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL;
+    bool fits   = IsTextureValid(APP.wallpaper) && APP.wallpaper.width == width && APP.wallpaper.height == height;
+    if (fits) APP.wallpaper_resized = 0;
+    else if (APP.wallpaper_resized == 0) APP.wallpaper_resized = GetTime();
+    if (!fits && (!IsTextureValid(APP.wallpaper) || GetTime() - APP.wallpaper_resized >= KC_WALLPAPER_SETTLE_S)) {
+        Image image = KC_WallpaperImage(width, height, APP.wallpaper_seed);
+        if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
+        APP.wallpaper = LoadTextureFromImage(image);
+        UnloadImage(image);
+        APP.wallpaper_resized = 0;
+    }
     if (!IsTextureValid(APP.wallpaper)) return;
-    float scale = ceilf(fmaxf(2, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
+    float scale = ceilf(fmaxf(KC_WALLPAPER_PIXEL, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
     DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, WHITE);
 }
 
