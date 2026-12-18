@@ -901,8 +901,7 @@ static void KC_DeskSplash(double elapsed)
 // The land behind every window (_wallpaper.h), made for the screen divided by
 // KC_LandPixel (KC_WALLPAPER_PIXEL, more on a screen wider than its painted
 // horizon) and drawn that much bigger: its pixels are the art's,
-// whole; the land is wider than the screen and the view pans slowly across
-// it and back (KC_LandPan). Its texture changes only when its animation takes a step. When the
+// whole. Its texture changes only when its animation takes a step. When the
 // screen changes size, the one there is stretched by a whole factor to cover
 // it until the size holds a moment; then the same land (its seed) is made
 // again for it
@@ -913,13 +912,13 @@ static void KC_DeskWallpaper(void)
     int pixel   = KC_LandPixel(&APP.land, GetScreenWidth());
     int width   = (GetScreenWidth() + pixel - 1) / pixel;
     int height  = (GetScreenHeight() + pixel - 1) / pixel;
-    bool fits   = IsTextureValid(APP.wallpaper) && APP.land.view == width && APP.wallpaper.height == height;
+    bool fits   = IsTextureValid(APP.wallpaper) && APP.wallpaper.width == width && APP.wallpaper.height == height;
     if (fits) APP.wallpaper_resized = 0;
     else if (APP.wallpaper_resized == 0) APP.wallpaper_resized = GetTime();
     if (!fits && (!IsTextureValid(APP.wallpaper) || GetTime() - APP.wallpaper_resized >= KC_WALLPAPER_SETTLE_S)) {
         KC_LandMake(&APP.land, width, height, APP.wallpaper_seed);
         if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
-        Image image = GenImageColor(APP.land.width > 0 ? APP.land.width : width, height, BLACK);
+        Image image = GenImageColor(width, height, BLACK);
         APP.wallpaper = LoadTextureFromImage(image);
         UnloadImage(image);
         SetTextureFilter(APP.wallpaper, TEXTURE_FILTER_POINT);
@@ -928,13 +927,8 @@ static void KC_DeskWallpaper(void)
     if (!IsTextureValid(APP.wallpaper)) return;
     if (APP.land.width == APP.wallpaper.width && APP.land.height == APP.wallpaper.height && KC_LandFrame(&APP.land, GetTime()))
         UpdateTexture(APP.wallpaper, APP.land.pixels);
-    // The view of it where the pan is, moved by whole screen pixels: it
-    // slides smoothly and its texels stay whole
-    float view  = (float)(APP.land.view > 0 && APP.land.width == APP.wallpaper.width ? APP.land.view : APP.wallpaper.width);
-    float scale = ceilf(fmaxf((float)pixel, fmaxf((float)GetScreenWidth() / view, (float)GetScreenHeight() / APP.wallpaper.height)));
-    float pan   = view < APP.wallpaper.width ? roundf(KC_LandPan(&APP.land, GetTime()) * scale) / scale : 0;
-    DrawTexturePro(APP.wallpaper, (Rectangle){ pan, 0, view, (float)APP.wallpaper.height },
-        (Rectangle){ 0, 0, view * scale, (float)APP.wallpaper.height * scale }, (Vector2){ 0, 0 }, 0, WHITE);
+    float scale = ceilf(fmaxf((float)pixel, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
+    DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, WHITE);
 }
 
 // One frame of the IDE: shortcuts, the view into its pixel canvas, the

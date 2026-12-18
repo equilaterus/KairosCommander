@@ -125,12 +125,8 @@ screen's edges, framing it.
 
 ## What moves
 
-The land is made once per seed and size, a fifth wider than the screen
-(`KC_LAND_PAN`), and the view pans slowly across it and back, eased at both
-ends, once every `KC_LAND_PAN_S` (`KC_LandPan`): the desk draws the texture
-from there, moved by whole screen pixels, so it slides smoothly and its texels
-stay whole. In it, only the sky and the water change, at `KC_LAND_FPS` steps a
-second.
+Only the sky and the water, at `KC_LAND_FPS` steps a second; the land itself
+is made once per seed and size.
 
 - Clouds drift right, bigger and faster the higher they are, never bigger
   than painted.
