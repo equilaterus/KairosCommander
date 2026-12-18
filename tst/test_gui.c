@@ -1936,6 +1936,7 @@ static void TestCommander(void)
     snprintf(SPACE.backlog_repo, sizeof(SPACE.backlog_repo), "%s", APP.sessions[0].repo);
     for (int i = 0; i < KC_MAX_SESSIONS; i++) SPACE.open_rect[i] = (Rectangle){ 0 };
     SPACE.orbit_tab = 3; Frames(2);
+    TEST_Expect("the Tasks tab has no Talk to commander", SPACE.commander_rect.width == 0);
     Rectangle *built = &SPACE.open_rect[ships];
     TEST_Expect("the Tasks tab lists the last built, the last first, of this project and finished",
         built[2].width > 0 && built[0].width > 0 && built[2].y < built[0].y && built[1].width == 0 && built[3].width == 0);
@@ -1992,14 +1993,19 @@ static void TestCommander(void)
     KC_SpaceSetScreen(count, 1); KC_SpaceCloseCockpit(count); Frames(2);
     Click(SPACE.commander_rect); Frames(3);
     TEST_Expect("in the conversation, the field has the keyboard", GUI_IsFocused(SPACE.cockpits[count].input));
-    KC_SpaceCloseCockpit(count); Frames(2);
-    Click(SPACE.status_rect); Frames(2);
+    // Status and Clean up are in its cockpit, before Hangar
+    Rectangle status = KC_SpaceButtonRect(count, EKC_Button_Status), clean = KC_SpaceButtonRect(count, EKC_Button_Clean);
+    Rectangle hangar = KC_SpaceButtonRect(count, EKC_Button_Hangar);
+    TEST_Expect("its cockpit has Status, Clean up and Hangar, in that order", status.width > 0 && clean.width > 0 && hangar.width > 0
+        && status.y == hangar.y && clean.y == hangar.y && status.x < clean.x && clean.x < hangar.x);
+    TEST_Expect("and nothing of a ship's", KC_SpaceButtonRect(count, EKC_Button_Run).width == 0 && KC_SpaceButtonRect(count, EKC_Button_Terminal).width == 0);
+    Click(status); Frames(2);
     TEST_Expect("Status asks it for a report", KC_SpaceCockpitShown(count) && strcmp(commander->outbox, KC_COMMANDER_PROMPT) == 0);
-    Click(SPACE.clean_rect); Frames(2);
+    Click(KC_SpaceButtonRect(count, EKC_Button_Clean)); Frames(2);
     TEST_ExpectString("one at a time: the first is kept", commander->outbox, KC_COMMANDER_PROMPT);
     HookEvent(commander, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Fleet report\"}");
     KC_SessionOutboxClear(commander);
-    Click(SPACE.clean_rect); Frames(2);
+    Click(KC_SpaceButtonRect(count, EKC_Button_Clean)); Frames(2);
     TEST_ExpectString("Clean up asks it to hide those done", commander->outbox, KC_COMMANDER_CLEAN);
     TEST_Expect("nothing else was launched", APP.session_count == count + 1);
     KC_SessionOutboxClear(commander);
@@ -2051,9 +2057,11 @@ static void TestCommander(void)
     TEST_Expect("in a worktree of its project", docs->worktree && strcmp(docs->repo, fresh->repo) == 0 && !docs->commander);
     TEST_ExpectString("with its task", docs->prompt, "Write the docs");
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
+    WriteTasks(docs, "# The docs, written\n[x] Docs\n");
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
-    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: Write the docs") != NULL && strstr(APP.status, docs->name) != NULL);
+    // By the title its Claude Code gave its work, not by the instruction as it was said
+    TEST_Expect("the notice says which work ended", strstr(APP.status, "Done: The docs, written") != NULL && strstr(APP.status, docs->name) != NULL);
     TEST_Expect("its worktree stays", access(docs->dir, F_OK) == 0);
     KC_SpaceSetHangar(orders_before, false);
     Frames(400);

@@ -75,7 +75,9 @@
     "{SESSION}/tasks.md, with the Write and Edit tools. It is required: at each new instruction, before you work " \
     "on it, rewrite the file for that instruction, and edit it the moment a task starts, ends or fails, never all " \
     "at the end. A line per task, in order, a few words in the user's language: `[ ] pending`, `[>] in progress`, " \
-    "`[x] done`, `[!] failed: why`. Subtasks, only when they help, go under their task indented four spaces, with " \
+    "`[x] done`, `[!] failed: why`. Its first line is `# ` and a title: in a few words in the user's language, what the " \
+    "instruction is about, clear to someone who did not hear it (the user dictates: say what was meant, not what " \
+    "the words sound like); when your turn ends, what was done. Subtasks, only when they help, go under their task indented four spaces, with " \
     "the same marks. A small request is one task. When your turn ends it must say how things really are. " \
     "Do not talk about this file to the user."
 // What its Integrate says, told with each instruction and when the user changes
@@ -217,6 +219,7 @@ typedef struct {
     KC_Task         tasks[KC_MAX_TASKS];
     int             task_count;
     long            tasks_mtime;            // Of its tasks.md as read, 0 without one
+    char            summary[160];           // Its title (`# ` in tasks.md): what it is on, or did; "" without one
     KC_Message      messages[KC_MAX_MESSAGES];  // Oldest first
     int             message_count;
     int             events;                 // Events read since it opened
@@ -324,6 +327,8 @@ void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size
 // What it was asked, in a line of up to `size`: its first instruction's first
 // line, else the user's first message's; "" without either
 void    KC_SessionAsked(const KC_Session *session, char *out, size_t size);
+// What it did, in a line of up to `size`: the title of its tasks.md, else what it was asked
+void    KC_SessionTitle(const KC_Session *session, char *out, size_t size);
 // The ships that finished their work (parked once done, or done now) on
 // `repo` (any if ""), the last to finish first: those in the orbit, then the
 // hangar's by arrival. Their indexes in `out`, up to `max`; how many
@@ -727,6 +732,17 @@ void KC_SessionAsked(const KC_Session *session, char *out, size_t size)
     snprintf(out, size, "%.*s...", (int)cut, text);
 }
 
+void KC_SessionTitle(const KC_Session *session, char *out, size_t size)
+{
+    if (session->summary[0] == '\0') { KC_SessionAsked(session, out, size); return; }
+    if (size == 0) return;
+    size_t length = strlen(session->summary);
+    if (length < size) { memcpy(out, session->summary, length + 1); return; }
+    size_t cut = size > 4 ? size - 4 : 0;
+    while (cut > 0 && ((unsigned char)session->summary[cut] & 0xC0) == 0x80) cut--;
+    snprintf(out, size, "%.*s...", (int)cut, session->summary);
+}
+
 int KC_SessionsBuilt(const KC_Session *list, int count, const char *repo, int out[], int max)
 {
     int found = 0;
@@ -1126,10 +1142,22 @@ void KC_SessionApplyTasks(KC_Session *session, const char *text)
 {
     session->task_count = 0;
     session->dirty      = true;
+    session->summary[0] = '\0';
     for (const char *line = text; *line != '\0' && session->task_count < KC_MAX_TASKS; ) {
         const char *end = line + strcspn(line, "\r\n"), *p = line;
         int indent = 0;
         for (; *p == ' ' || *p == '\t'; p++) indent += *p == '\t' ? 4 : 1;
+        // Its title, the first: `# what it is about`
+        if (*p == '#' && session->summary[0] == '\0') {
+            while (p < end && (*p == '#' || *p == ' ')) p++;
+            size_t length = (size_t)(end - p);
+            if (length >= sizeof(session->summary)) {
+                length = sizeof(session->summary) - 1;
+                while (length > 0 && ((unsigned char)p[length] & 0xC0) == 0x80) length--;
+            }
+            memcpy(session->summary, p, length);
+            session->summary[length] = '\0';
+        }
         if ((*p == '-' || *p == '*') && p[1] == ' ') p += 2;        // As a Markdown list
         if (end - p > 3 && p[0] == '[' && p[2] == ']') {
             KC_Task *task = &session->tasks[session->task_count];
@@ -2094,6 +2122,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
     else if (strcmp(key, "unread") == 0)    session->unread = atoi(text) != 0;
     else if (strcmp(key, "limit_stop") == 0) session->limit_stop = atol(text);
+    else if (strcmp(key, "summary") == 0)   snprintf(session->summary, sizeof(session->summary), "%s", text);
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
         KC_Task *task = &session->tasks[session->task_count++];
@@ -2190,6 +2219,11 @@ bool KC_SessionsSave(const KC_Session *list, int count)
         }
         if (session->limit_stop > 0) KC_TextAdd(&out, "limit_stop = %ld\n", session->limit_stop);
         if (session->unread) KC_TextAdd(&out, "unread = 1\n");
+        if (session->summary[0] != '\0') {
+            text = KC_IniEscapeDup(session->summary);
+            if (text != NULL) KC_TextAdd(&out, "summary = %s\n", text);
+            free(text);
+        }
         if (session->ctx_known)
             KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         const KC_Usage *usage = &session->usage;

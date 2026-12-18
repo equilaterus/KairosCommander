@@ -484,7 +484,8 @@ static void TestWorktree(void)
     // Saved and loaded with what it knew
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
         "{\"content\":\"ignored: it keeps its tasks.md\",\"status\":\"pending\",\"activeForm\":\"\"}]}}");
-    KC_SessionApplyTasks(&session, "[x] A | B\n    [!] Part\n");
+    KC_SessionApplyTasks(&session, "# Menú de la terminal arreglado\n[x] A | B\n    [!] Part\n");
+    CHECK(strcmp(session.summary, "Menú de la terminal arreglado") == 0 && session.task_count == 2);
     // A long answer with lines (longer than any line buffer) and an
     // instruction that had not arrived: both whole the next time
     static char long_text[6100], long_json[6300];
@@ -503,6 +504,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].started && loaded[0].state == EKC_Ship_Dormant && loaded[0].term == -1);
     CHECK(loaded[0].task_count == 2 && loaded[0].tasks[0].state == EKC_Task_Done && strcmp(loaded[0].tasks[0].text, "A   B") == 0);
     CHECK(loaded[0].tasks[1].sub && !loaded[0].tasks[0].sub && loaded[0].tasks[1].state == EKC_Task_Failed);
+    CHECK(strcmp(loaded[0].summary, "Menú de la terminal arreglado") == 0);
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
@@ -665,7 +667,20 @@ static void TestBuilt(void)
     ships[1].message_count = 2;
     KC_SessionAsked(&ships[1], asked, sizeof(asked));
     CHECK(strcmp(asked, "Write the docs") == 0);    // Without a first instruction, the user's first message
+    // What it did: the title of its tasks.md, over what it was asked
+    KC_SessionTitle(&ships[1], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Write the docs") == 0);
+    KC_SessionApplyTasks(&ships[1], "\n## Docs written\n[x] Docs\n# Not this one\n");
+    KC_SessionTitle(&ships[1], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Docs written") == 0 && ships[1].task_count == 1);
+    KC_SessionApplyTasks(&ships[1], "[x] Docs\n");      // A list without one: what it was asked
+    KC_SessionTitle(&ships[1], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Write the docs") == 0);
+    KC_SessionApplyTasks(&ships[1], "# Menú de la terminal\n");
+    KC_SessionTitle(&ships[1], asked, sizeof(asked));
+    CHECK(strcmp(asked, "Menú de la ...") == 0);   // Not half of a character
     ships[1].message_count = 0;
+    ships[1].task_count = 0;
 
     long at[5] = { 100, 300, 0, 200, 500 };
     for (int i = 0; i < 5; i++) {
