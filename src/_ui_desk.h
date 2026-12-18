@@ -355,10 +355,13 @@ Rectangle KC_DeskLimits(void)
 }
 
 // > MENU
-// The menu bar at the top, ImKairos controls on the screen: File, Recent,
-// Options, Project; each opens its list as a dropdown (an overlay), closed by a click.
+// The menu bar at the top, ImKairos controls on the screen: File (with the
+// recent projects), Options, Project, each with its icon of art/broky; each
+// opens its list as a dropdown (an overlay), closed by a click.
 #define KC_MENU_W       300
-#define KC_MENU_COUNT   4
+#define KC_MENU_RECENT_W 560    // File, when it lists recent projects: their paths
+#define KC_MENU_COUNT   3
+#define KC_MENU_BUTTON_W 112    // A button of the bar: its icon and its name
 #define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_CLOCK_TIME_W 56
 #define KC_CLOCK_HALF_W 48      // Its AM/PM button
@@ -366,7 +369,8 @@ Rectangle KC_DeskLimits(void)
 #define KC_PAD_TIP_S    3       // Its detail stays this long after a click
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
-static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
+static int KC_MenuFileOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
+static Rectangle KC_MenuShape;     // Where File was drawn last (the tests)
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
 
 // The dropdown of `count` rows under its button, its shadow; then its rows
@@ -400,26 +404,26 @@ static bool KC_MenuTextSize(Rectangle menu, int row)
     return CheckCollisionPointRec(GetMousePosition(), rect);
 }
 
+// New ship, change project; the recent projects, under their title; build and
+// restart, exit
 static void KC_MenuFile(void)
 {
-    Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
+    int recent = APP.history.count > 0 ? APP.history.count : 1;
+    Rectangle menu = KC_MenuBegin(5 + recent, APP.history.count > 0 ? KC_MENU_RECENT_W : KC_MENU_W);
+    KC_MenuShape = menu;
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
     if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
-                                                        KC_AppRestart();
-    if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
-    GUI_EndOverlay(menu, true);
-}
-
-static void KC_MenuRecent(void)
-{
-    int count = APP.history.count > 0 ? APP.history.count : 1;
-    Rectangle menu = KC_MenuBegin(count, 560);
-    if (APP.history.count == 0) KC_MenuItem(menu, 0, "No recent projects");
+    Rectangle title = { menu.x, menu.y + 2 * KC_ROW_H, menu.width, KC_ROW_H };
+    DrawRectangleRec(title, GUI_GetThemeColors(GUI_OverlayColors()).bg_color_1);     // GUI_Text has no background
+    GUI_Text(GUI_MakeBoxColor(title, KC_TextTheme(GUI_OverlayColors(), EGUI_ThemeColor_Abstractica)), "Recent projects");
+    if (APP.history.count == 0) KC_MenuItem(menu, 3, "  No recent projects");
     for (int i = 0; i < APP.history.count; i++) {
         const char *path = APP.history.items[i].path;
-        if (KC_MenuItem(menu, i, TextFormat("%s   %s", KC_Basename(path), path))) KC_DeskShowProject(path);
+        if (KC_MenuItem(menu, 3 + i, TextFormat("  %s   %s", KC_Basename(path), path))) KC_DeskShowProject(path);
     }
+    if (KC_MenuItem(menu, 3 + recent, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+                                                        KC_AppRestart();
+    if (KC_MenuItem(menu, 4 + recent, "Exit"))          APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
 
@@ -515,13 +519,13 @@ static void KC_DeskMenuBar(void)
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
     DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);     // GUI_Text has no background
     GUI_GridReset(bar);
-    GUI_GridForXY(96, KC_MENU_H, 0);
+    GUI_GridForXY(KC_MENU_BUTTON_W, KC_MENU_H, 0);
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
     KC_MenuRequest = NULL;
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", NULL, KC_MenuProject);
+    GUI_Icons *icons = GUI_GetIcons();
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", &icons->New, KC_MenuFile);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", &icons->Setup, KC_MenuOptions);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", &icons->Open, KC_MenuProject);
     KC_MenuClock(bar);
     Rectangle input = { bar.width - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W, 0, KC_PAD_W, KC_MENU_H };
     if (GUI_Button(GUI_MakeBoxColor(input, APP.settings.deck_mode ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Green) : KC_LOOK_MENU), KC_PadStatus(), NULL)) {
@@ -530,13 +534,13 @@ static void KC_DeskMenuBar(void)
     }
     KC_PadTip(input);
     // The last message, up to the clock
-    float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
+    float message_w = bar.width - KC_MENU_COUNT * KC_MENU_BUTTON_W - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
-        Rectangle status = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle status = { KC_MENU_COUNT * KC_MENU_BUTTON_W + 16, 0, message_w, KC_MENU_H };
         KC_MenuText(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU, APP.status);
     } else if (APP.version[0] != '\0') {
         // Never forgotten which version it is
-        Rectangle version = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle version = { KC_MENU_COUNT * KC_MENU_BUTTON_W + 16, 0, message_w, KC_MENU_H };
         KC_MenuText(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange),
             TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
