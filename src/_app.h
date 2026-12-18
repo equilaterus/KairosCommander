@@ -179,6 +179,7 @@ typedef struct {
     Rectangle       limits;
     // Where the tree, the editor text and the terminal screen were drawn
     Rectangle       shape_project_tabs;
+    Rectangle       shape_no_ship;          // The Project window's New ship..., drawn without a project
     Rectangle       shape_tree, shape_text, shape_screen;
     // Text, status
     KC_Mono         mono;

@@ -127,6 +127,19 @@ static void TestHomeTab(void)
     tab.width = 20;
     Click(tab);
     TEST_Expect("a click on Files shows the tree", APP.project_tab == EKC_ProjectTab_Files && APP.shape_tree.width > 0);
+    // Without a project, what to do is told in Files and Git, never in Home
+    char project[KC_PATH_MAX];
+    snprintf(project, sizeof(project), "%s", APP.project);
+    KC_AppCloseProject();
+    Frames(2);
+    TEST_Expect("Files without a ship tells what to do", APP.shape_no_ship.width > 0);
+    APP.project_tab = EKC_ProjectTab_Git; Frames(2);
+    TEST_Expect("Git without a ship tells what to do", APP.shape_no_ship.width > 0);
+    APP.project_tab = EKC_ProjectTab_Home; Frames(2);
+    TEST_Expect("Home without a ship shows only its picture", APP.shape_no_ship.width == 0);
+    APP.project_tab = EKC_ProjectTab_Files;
+    TEST_Expect("the project opens again", KC_AppOpenProject(project));
+    Frames(2);
 }
 
 static void TestExplorerOpensFile(void)
