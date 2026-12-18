@@ -192,7 +192,7 @@ static float KC_RulesText(Rectangle area, float right)
     static const Color tints[] = { { 120, 200, 110, 255 }, { 230, 190, 90, 255 }, { 230, 100, 90, 255 }, { 110, 112, 118, 255 } };
     float cw = APP.mono.cw, ch = APP.mono.ch, x = area.x + cw, top = area.y + 6 - KC_RULES.scroll, y = top;
     if (KC_RulesOfProject() && !APP.project_open)
-        return KC_RulesWrap("No project open: click a ship, or File > Change project.", 56, x, x, right, y, area, KC_COLOR_NUMBER) - top;
+        return KC_RulesWrap("No project open: click a ship, or File > Recent.", 56, x, x, right, y, area, KC_COLOR_NUMBER) - top;
     // What is wrong first
     static const EKC_Check order[] = { EKC_Check_Missing, EKC_Check_Look, EKC_Check_None, EKC_Check_Ok };
     for (int pass = 0; KC_RulesOfProject() && pass < 4; pass++) {

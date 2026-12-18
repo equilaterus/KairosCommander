@@ -18,6 +18,7 @@
 Rectangle KC_DeskLimits(void);
 void    KC_DeskOpenWindow(EKC_Win win);
 void    KC_DeskOpenLauncher(bool show);
+void    KC_DeskOpenRecent(void);                // The Recent projects window, under File
 void    KC_DeskShowProject(const char *path);
 void    KC_DeskToggleGuiFont(void);
 void    KC_DeskSetupLook(GUI_Setup *setup);
@@ -29,6 +30,11 @@ void    KC_DeskFitCockpits(void);               // A cockpit alone takes both co
 void    KC_DeskCapture(void);
 void    KC_DeskShortcuts(void);
 void    KC_DeskFrame(GUI_State *state, bool update);
+// The tray at the bottom of the screen: a button per window minimized with its
+// menu's Minimize, in the order they went; a click brings it back up
+int     KC_DeskTrayCount(void);
+Rectangle KC_DeskTrayButton(int id);            // Where window id's button was drawn last; empty if none
+void    KC_DeskMinimize(int id);                // As its menu's Minimize: into the tray
 // Across a restart: the ships whose Claude Code runs, "id:cockpit shown," each,
 // the selected one last; the same ships resumed, their cockpits open again
 void    KC_DeskAwakeShips(char *out, size_t size);
@@ -355,17 +361,25 @@ static void KC_DeskKeepFocus(void)
 }
 // < FULLSCREEN
 
-// Under the menu bar
+// Under the menu bar; over the tray, when there is a window in it
+#define KC_TRAY_H       30
+static int KC_TrayIds[GUI_MAX_OPEN_WINS], KC_TrayTotal;
+
 Rectangle KC_DeskLimits(void)
 {
-    return (Rectangle){ 0, KC_MENU_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_MENU_H };
+    float tray = KC_TrayTotal > 0 ? KC_TRAY_H : 0;
+    return (Rectangle){ 0, KC_MENU_H, (float)GetScreenWidth(), (float)GetScreenHeight() - KC_MENU_H - tray };
 }
 
 // > MENU
-// The menu bar at the top, ImKairos controls on the screen: File, Recent,
-// Options, Project; each opens its list as a dropdown (an overlay), closed by a click.
+// The menu bar at the top, ImKairos controls on the screen: File (red),
+// Options, Project, each with its icon of art/broky. Each opens its list as a
+// dropdown (an overlay), closed by a click; File's Recent... opens the small
+// Recent projects window under it.
 #define KC_MENU_W       300
-#define KC_MENU_COUNT   4
+#define KC_MENU_COUNT   3
+#define KC_RECENT_W     560     // The Recent projects window: names and paths
+#define KC_MENU_BUTTON_W 112    // A button of the bar: its icon and its name
 #define KC_MENU_STEP_W  40      // The - and + of the text size
 #define KC_CLOCK_TIME_W 56
 #define KC_CLOCK_HALF_W 48      // Its AM/PM button
@@ -373,7 +387,9 @@ Rectangle KC_DeskLimits(void)
 #define KC_PAD_TIP_S    3       // Its detail stays this long after a click
 #define KC_LOOK_MENU    EGUI_ThemeColor_KairosEditor    // Charcoal, as the editor: apart from the windows' gray
 
-static int KC_MenuFileOwner, KC_MenuRecentOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
+static int KC_MenuFileOwner, KC_MenuOptionsOwner, KC_MenuProjectOwner;
+static Rectangle KC_MenuFileButton;    // Where File was drawn last: the Recent window opens under it
+static Rectangle KC_RecentRows[KC_MAX_RECENTS], KC_RecentAnother;  // Its buttons, drawn last (the tests)
 static int *KC_MenuRequest;     // A menu to open in the next frame (KC_SCRIPT)
 
 // The dropdown of `count` rows under its button, its shadow; then its rows
@@ -407,28 +423,75 @@ static bool KC_MenuTextSize(Rectangle menu, int row)
     return CheckCollisionPointRec(GetMousePosition(), rect);
 }
 
+// New ship, talk to the commander, the recent projects (and another: the
+// folder browser); build and restart, exit
 static void KC_MenuFile(void)
 {
-    Rectangle menu = KC_MenuBegin(4, KC_MENU_W);
+    Rectangle menu = KC_MenuBegin(5, KC_MENU_W);
     if (KC_MenuItem(menu, 0, "New ship...  (Ctrl+O)"))  KC_SpaceOpenNewShip(NULL);
-    if (KC_MenuItem(menu, 1, "Change project..."))      { KC_LauncherFor(true); KC_DeskOpenLauncher(true); }
-    if (KC_MenuItem(menu, 2, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
+    if (KC_MenuItem(menu, 1, "Talk to commander"))      KC_SpaceTalkCommander(NULL);
+    if (KC_MenuItem(menu, 2, "Recent..."))              KC_DeskOpenRecent();
+    if (KC_MenuItem(menu, 3, APP.version[0] ? TextFormat("Build and restart: back to %s", APP.version_home) : "Build and restart"))
                                                         KC_AppRestart();
-    if (KC_MenuItem(menu, 3, "Exit"))                   APP.quit = true;
+    if (KC_MenuItem(menu, 4, "Exit"))                   APP.quit = true;
     GUI_EndOverlay(menu, true);
 }
 
-static void KC_MenuRecent(void)
+// > RECENT
+// A small window under File (its Recent...): the recent projects, a click opens
+// one; Open another... goes to the folder browser (Change project)
+static void KC_RecentContents(GUI_Window *window)
 {
-    int count = APP.history.count > 0 ? APP.history.count : 1;
-    Rectangle menu = KC_MenuBegin(count, 560);
-    if (APP.history.count == 0) KC_MenuItem(menu, 0, "No recent projects");
+    KC_WindowSurface(window);
+    GUI_GridForXY(0, KC_ROW_H, 0);
+    if (APP.history.count == 0) GUI_Text(GUI_MakeBox(GUI_GridNextY()), "No recent projects yet");
     for (int i = 0; i < APP.history.count; i++) {
         const char *path = APP.history.items[i].path;
-        if (KC_MenuItem(menu, i, TextFormat("%s   %s", KC_Basename(path), path))) KC_DeskShowProject(path);
+        bool current = strcmp(path, APP.project) == 0;
+        GUI_GridForCols(10, KC_ROW_H);
+        KC_RecentRows[i] = GUI_GridNextXn(3);
+        bool chosen = GUI_Button(GUI_MakeBoxColor(KC_RecentRows[i], current ? EGUI_ThemeColor_Green : GUI_GetThemeColor()), KC_Basename(path), NULL);
+        GUI_Text(GUI_MakeBox(GUI_GridNextXn(7)), path);
+        if (chosen) {
+            GUI_MinimizeWindow(KC_RECENT_ID);
+            KC_DeskShowProject(path);
+            return;
+        }
     }
-    GUI_EndOverlay(menu, true);
+    // At the bottom, on the right
+    Rectangle area   = window->workspace;
+    KC_RecentAnother = (Rectangle){ area.x + area.width / 2, area.y + area.height - KC_ROW_H, area.width / 2, KC_ROW_H };
+    if (GUI_Button(GUI_MakeBoxColor(KC_RecentAnother, EGUI_ThemeColor_Orange), "Open another...", NULL)) {
+        GUI_MinimizeWindow(KC_RECENT_ID);
+        KC_LauncherFor(true);
+        KC_DeskOpenLauncher(true);
+    }
 }
+
+// Opened under File, as tall as its list; open, it closes
+void KC_DeskOpenRecent(void)
+{
+    GUI_Window *window = GUI_GetWindow(KC_RECENT_ID);
+    if (window != NULL && !window->minimized) { GUI_MinimizeWindow(KC_RECENT_ID); return; }
+    int rows = (APP.history.count > 0 ? APP.history.count : 1) + 1;
+    float width  = fminf(KC_RECENT_W, (float)GetScreenWidth() - 20);
+    float height = fmaxf((rows + 2) * KC_ROW_H, GUI_CTX.setup->window_min.y);    // The rows, the title, a gap
+    Rectangle shape = { fminf(KC_MenuFileButton.x, (float)GetScreenWidth() - width), KC_MENU_H, width, height };
+    if (window != NULL) {
+        window->shape = shape;
+    } else {
+        GUI_WindowOpt opt   = GUI_MakeWindowOpt(KC_RECENT_ID, KC_RecentContents);
+        opt.title           = "Recent projects";
+        opt.colors          = KC_LOOK_TITLE_LIGHT;
+        opt.focused_face    = true;
+        opt.shape           = shape;
+        opt.no_menu         = opt.no_resize = true;
+        GUI_OpenWindowOpt(opt);
+    }
+    GUI_RestoreWindow(KC_RECENT_ID);
+    GUI_RaiseWindow(KC_RECENT_ID);
+}
+// < RECENT
 
 static void KC_MenuOptions(void)
 {
@@ -523,13 +586,14 @@ static void KC_DeskMenuBar(void)
     Rectangle bar = { 0, 0, (float)GetScreenWidth(), KC_MENU_H };
     DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);     // GUI_Text has no background
     GUI_GridReset(bar);
-    GUI_GridForXY(96, KC_MENU_H, 0);
+    GUI_GridForXY(KC_MENU_BUTTON_W, KC_MENU_H, 0);
     if (KC_MenuRequest != NULL) GUI_OverlayOpenFor(EGUI_Overlay_ButtonMenu, KC_MenuRequest);
     KC_MenuRequest = NULL;
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuFileOwner, "File", NULL, KC_MenuFile);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuRecentOwner, "Recent", NULL, KC_MenuRecent);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", NULL, KC_MenuOptions);
-    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", NULL, KC_MenuProject);
+    GUI_Icons *icons = GUI_GetIcons();
+    KC_MenuFileButton = GUI_GridNextX();
+    GUI_ButtonMenu(GUI_MakeBoxColor(KC_MenuFileButton, EGUI_ThemeColor_KairosRed), &KC_MenuFileOwner, "File", &icons->New, KC_MenuFile);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuOptionsOwner, "Options", &icons->Setup, KC_MenuOptions);
+    GUI_ButtonMenu(GUI_MakeBoxColor(GUI_GridNextX(), KC_LOOK_MENU), &KC_MenuProjectOwner, "Project", &icons->Open, KC_MenuProject);
     KC_MenuClock(bar);
     Rectangle input = { bar.width - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W, 0, KC_PAD_W, KC_MENU_H };
     if (GUI_Button(GUI_MakeBoxColor(input, APP.settings.deck_mode ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Green) : KC_LOOK_MENU), KC_PadStatus(), NULL)) {
@@ -538,13 +602,13 @@ static void KC_DeskMenuBar(void)
     }
     KC_PadTip(input);
     // The last message, up to the clock
-    float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
+    float message_w = bar.width - KC_MENU_COUNT * KC_MENU_BUTTON_W - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
-        Rectangle status = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle status = { KC_MENU_COUNT * KC_MENU_BUTTON_W + 16, 0, message_w, KC_MENU_H };
         KC_MenuText(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU, APP.status);
     } else if (APP.version[0] != '\0') {
         // Never forgotten which version it is
-        Rectangle version = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
+        Rectangle version = { KC_MENU_COUNT * KC_MENU_BUTTON_W + 16, 0, message_w, KC_MENU_H };
         KC_MenuText(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange),
             TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
@@ -888,6 +952,93 @@ static long KC_DeskMemoryKiB(void)
     return resident;
 }
 
+
+// > TRAY
+// A window minimized while its menu (ImKairos's arrow) was open goes to the
+// tray: its Minimize; the IDE's own minimizes (a dialog closed, a cockpit
+// away, the Orbit's toggles) do not: they have their buttons elsewhere
+#define KC_TRAY_BUTTON_W 200
+
+static Rectangle KC_TrayShapes[GUI_MAX_OPEN_WINS];
+
+int KC_DeskTrayCount(void) { return KC_TrayTotal; }
+
+Rectangle KC_DeskTrayButton(int id)
+{
+    for (int i = 0; i < KC_TrayTotal; i++)
+        if (KC_TrayIds[i] == id) return KC_TrayShapes[i];
+    return (Rectangle){ 0 };
+}
+
+// The windows shown with their menu open, by their place in window_s: the
+// ones that may go to the tray in this frame
+static void KC_TrayMenus(bool menu[GUI_MAX_OPEN_WINS])
+{
+    for (int i = 0; i < GUI_MAX_OPEN_WINS; i++) {
+        GUI_Window *window = &GUI_CTX.state->window_s[i];
+        menu[i] = window->id != 0 && !window->minimized && GUI_OverlayOpenedBy(window);
+    }
+}
+
+static void KC_TrayAdd(int id)
+{
+    for (int k = 0; k < KC_TrayTotal; k++)
+        if (KC_TrayIds[k] == id) return;
+    if (KC_TrayTotal < GUI_MAX_OPEN_WINS) KC_TrayIds[KC_TrayTotal++] = id;
+}
+
+// The windows of `menu` minimized since then join the tray, at its end; the
+// ones shown again or closed leave it
+static void KC_TrayUpdate(const bool menu[GUI_MAX_OPEN_WINS])
+{
+    int kept = 0;
+    for (int i = 0; i < KC_TrayTotal; i++) {
+        GUI_Window *window = GUI_GetWindow(KC_TrayIds[i]);
+        if (window != NULL && window->minimized) KC_TrayIds[kept++] = KC_TrayIds[i];
+    }
+    KC_TrayTotal = kept;
+    for (int i = 0; menu != NULL && i < GUI_MAX_OPEN_WINS; i++) {
+        GUI_Window *window = &GUI_CTX.state->window_s[i];
+        if (window->id != 0 && window->minimized && menu[i]) KC_TrayAdd(window->id);
+    }
+}
+
+void KC_DeskMinimize(int id)
+{
+    if (GUI_GetWindow(id) == NULL) return;
+    GUI_MinimizeWindow(id);
+    KC_TrayAdd(id);
+}
+
+// Up again, in front; a cockpit as the Orbit opens it (its slot, its ship)
+static void KC_TrayRestore(int id)
+{
+    int ship = id - KC_SHIP_WIN_ID(0);
+    if (ship >= 0 && ship < APP.session_count) { KC_SpaceOpenCockpit(ship); return; }
+    GUI_RestoreWindow(id);
+    GUI_RaiseWindow(id);
+}
+
+// At the very bottom, over the windows: a button each, its title and icon,
+// in its title bar's colors
+static void KC_DeskTray(void)
+{
+    KC_TrayUpdate(NULL);
+    if (KC_TrayTotal == 0) return;
+    Rectangle bar = { 0, (float)GetScreenHeight() - KC_TRAY_H, (float)GetScreenWidth(), KC_TRAY_H };
+    DrawRectangleRec(bar, GUI_GetThemeColors(KC_LOOK_MENU).bg_color_1);
+    float width = fminf(KC_TRAY_BUTTON_W, (bar.width - 4) / KC_TrayTotal - 4);
+    int restore = 0;
+    for (int i = 0; i < KC_TrayTotal; i++) {
+        GUI_Window *window  = GUI_GetWindow(KC_TrayIds[i]);
+        KC_TrayShapes[i]    = (Rectangle){ floorf(4 + i * (width + 4)), bar.y + 2, floorf(width), KC_TRAY_H - 4 };
+        const char *title   = window->title != NULL && window->title[0] != '\0' ? window->title : "Window";
+        if (GUI_Button(GUI_MakeBoxColor(KC_TrayShapes[i], window->colors), title, window->icon)) restore = window->id;
+    }
+    if (restore != 0) KC_TrayRestore(restore);
+}
+// < TRAY
+
 // < BARS
 
 // > FRAME
@@ -962,6 +1113,8 @@ static void KC_DeskWallpaper(void)
 void KC_DeskFrame(GUI_State *state, bool update)
 {
     if (update) {
+        bool menu[GUI_MAX_OPEN_WINS];
+        KC_TrayMenus(menu);
         KC_DeskFullscreen();
         KC_DeskGrowBuffer(state);
         KC_DeskKeepFocus();
@@ -979,10 +1132,13 @@ void KC_DeskFrame(GUI_State *state, bool update)
                 KC_DeskFitCockpits();
                 GUI_UpdateAndDrawWindows(APP.limits);
                 state->dock_layout = layout;
+                KC_SpaceTalkChoice();
                 // After the windows: its dropdowns over them (ImKairos's layers)
                 KC_DeskMenuBar();
+                KC_DeskTray();
                 KC_DeskCapture();
             GUI_EndDraw();
+            KC_TrayUpdate(menu);
         EndTextureMode();
         KC_KeyboardDraw(APP.settings.deck_mode);
     }

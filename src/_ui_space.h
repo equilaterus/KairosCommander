@@ -220,7 +220,11 @@ typedef struct {
     int             voice_ship;     // Whose cockpit, KC_TALK_NEW_SHIP or KC_TALK_BACKLOG
     double          voice_failed;   // When it last gave nothing: its Talk says so a while
     bool            voice_screen;   // For Claude Code's own prompt, through voice_text
-    char            voice_text[2048];
+    char            voice_text[2048];   // What was said: then into its field
+    char            *voice_field;   // The field it is for, and its size
+    size_t          voice_field_size;
+    bool            voice_choose;   // The field had text: added to it, or instead of it? (a modal)
+    Rectangle       choose_add_rect, choose_new_rect;   // Where its buttons were drawn
     Rectangle       talk_rect;      // Where its Talk button was drawn
 } KC_Space;
 
@@ -263,6 +267,10 @@ void    KC_RenameContents(GUI_Window *window);
 void    KC_SpaceTalk(int session);
 void    KC_SpaceVoicePoll(void);
 bool    KC_SpaceVoiceDeaf(void);   // Nothing heard yet, for a while
+// What was said, into a field that had text: after it, or only the new. A
+// modal over everything, after the windows, every frame
+void    KC_SpaceTalkChoice(void);
+void    KC_SpaceTalkChoose(bool add);
 const char *KC_BacklogRepo(void);              // The Tasks tab's project
 void    KC_SpaceOpenImage(int session, int index);  // Its index-th image (KC_SessionImages)
 void    KC_ImageContents(GUI_Window *window);
@@ -1438,7 +1446,9 @@ static EKC_Voice KC_TalkState(int index)
 
 void KC_SpaceTalk(int index)
 {
-    if (SPACE.voice.state != EKC_Voice_Idle && SPACE.voice_ship != index) {
+    if (SPACE.voice_choose) {
+        KC_AppStatus(true, "Choose first what to do with what you said");
+    } else if (SPACE.voice.state != EKC_Voice_Idle && SPACE.voice_ship != index) {
         KC_AppStatus(true, "Talk is in use in %s", SPACE.voice_ship == KC_TALK_NEW_SHIP ? "New ship"
             : SPACE.voice_ship == KC_TALK_BACKLOG ? "Tasks" : APP.sessions[SPACE.voice_ship].name);
     } else if (SPACE.voice.state == EKC_Voice_Recording) {
@@ -1449,11 +1459,12 @@ void KC_SpaceTalk(int index)
         SPACE.voice_ship    = index;
         SPACE.voice_screen  = ship && SPACE.cockpits[index].embedded;
         SPACE.voice_text[0] = '\0';
-        char *target        = SPACE.voice_screen ? SPACE.voice_text : ship ? SPACE.cockpits[index].input
+        // Written apart, never over the field: then into it (KC_TalkPut)
+        SPACE.voice_field   = SPACE.voice_screen ? NULL : ship ? SPACE.cockpits[index].input
                             : index == KC_TALK_BACKLOG ? SPACE.backlog_input : SPACE.new_prompt;
-        size_t size         = SPACE.voice_screen ? sizeof(SPACE.voice_text) : ship ? sizeof(SPACE.cockpits[index].input)
+        SPACE.voice_field_size = SPACE.voice_screen ? 0 : ship ? sizeof(SPACE.cockpits[index].input)
                             : index == KC_TALK_BACKLOG ? sizeof(SPACE.backlog_input) : sizeof(SPACE.new_prompt);
-        if (KC_VoiceStart(&SPACE.voice, target, size, GetTime())) KC_TalkListening(true);
+        if (KC_VoiceStart(&SPACE.voice, SPACE.voice_text, sizeof(SPACE.voice_text), GetTime())) KC_TalkListening(true);
         else KC_AppStatus(true, "%s", SPACE.voice.error);
     }
 }
@@ -1475,6 +1486,86 @@ static void KC_TalkToScreen(int index)
     KC_AppStatus(false, "%s: what you said is in Screen: Chat, not sent", session->name);
 }
 
+// Nothing but spaces in it
+static bool KC_TalkFieldEmpty(const char *field)
+{
+    for (; *field != '\0'; field++) if (*field != ' ' && *field != '\n' && *field != '\t') return false;
+    return true;
+}
+
+// What was said into its field: after what there was, or instead of it.
+// With `focus`, the caret after it
+static void KC_TalkPut(bool add, bool focus)
+{
+    char *field = SPACE.voice_field;
+    size_t size = SPACE.voice_field_size;
+    if (field == NULL || size == 0) return;
+    size_t used = add ? strlen(field) : 0;
+    bool gap    = used > 0 && field[used - 1] != ' ' && field[used - 1] != '\n';
+    if (used + (gap ? 1 : 0) >= size - 1) return;
+    if (gap) field[used++] = ' ';
+    size_t room = size - used - 1, at = strlen(SPACE.voice_text);
+    if (at > room) {
+        at = room;
+        while (at > 0 && ((unsigned char)SPACE.voice_text[at] & 0xC0) == 0x80) at--;    // Not half a character
+    }
+    memcpy(field + used, SPACE.voice_text, at);
+    field[used + at] = '\0';
+    if (!focus) return;
+    if (GUI_CTX.temp->control_focus_ptr == NULL) GUI_SetFocus(field);
+    if (GUI_IsFocused(field)) {
+        GUI_FocusStatus *focus_status = &GUI_CTX.temp->focus_status;
+        focus_status->blink_cursor = focus_status->select_anchor = (int)strlen(field);
+    }
+}
+
+void KC_SpaceTalkChoose(bool add)
+{
+    if (!SPACE.voice_choose) return;
+    SPACE.voice_choose = false;
+    GUI_ModalClose();
+    GUI_SetFocus(NULL);
+    KC_TalkPut(add, true);
+}
+
+// Where it goes, said in the modal
+static const char *KC_TalkFieldName(void)
+{
+    int index = SPACE.voice_ship;
+    return index == KC_TALK_NEW_SHIP ? "New ship's prompt" : index == KC_TALK_BACKLOG ? "The Tasks field"
+         : index >= 0 && index < APP.session_count ? TextFormat("%s's field", APP.sessions[index].name) : "The field";
+}
+
+static void KC_TalkChoiceContents(void)
+{
+    float width = fminf(620, GetScreenWidth() - 40.0f), row = KC_ROW_H, height = row * 5 + 16;
+    Rectangle panel = { floorf((GetScreenWidth() - width) / 2), floorf((GetScreenHeight() - height) / 2), width, height };
+    GUI_ThemeColors colors = GUI_GetThemeColors(KC_LOOK_WINDOWS);
+    DrawRectangleRec(panel, colors.bg_color_1);
+    GUI_DrawBorders(panel, (Color){ 16, 16, 18, 255 }, (Color){ 16, 16, 18, 255 }, 2, false);
+    Rectangle line = { panel.x + 8, panel.y + 8, panel.width - 16, row };
+    GUI_Text(GUI_MakeBox(line), TextFormat("%s has text already. What you said:", KC_TalkFieldName()));
+    line.y += row;
+    size_t said = strlen(SPACE.voice_text);
+    GUI_Text(GUI_MakeBox(line), TextFormat("\"%.*s%s\"", said > 70 ? 70 : (int)said, SPACE.voice_text, said > 70 ? "..." : ""));
+    line.y += row * 1.5f;
+    float half = floorf((line.width - 8) / 2);
+    SPACE.choose_new_rect = (Rectangle){ line.x, line.y, half, row * 1.5f };
+    SPACE.choose_add_rect = (Rectangle){ line.x + half + 8, line.y, line.width - half - 8, row * 1.5f };
+    bool replace = GUI_Button(GUI_MakeBox(SPACE.choose_new_rect), "Only the new", NULL);
+    bool add     = GUI_Button(GUI_MakeBoxColor(SPACE.choose_add_rect, EGUI_ThemeColor_Green), "Add at the end (Enter)", NULL)
+                || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+    if (add || replace) KC_SpaceTalkChoose(add);
+}
+
+void KC_SpaceTalkChoice(void)
+{
+    if (!SPACE.voice_choose) return;
+    if (!GUI_OverlayOpenedBy(&SPACE.voice_choose)) GUI_ModalOpen(&SPACE.voice_choose);
+    GUI_ResetStyleDefaults();
+    GUI_Modal(&SPACE.voice_choose, KC_TalkChoiceContents);
+}
+
 // What was said goes into its field, the caret after it. Nobody listens
 // behind a closed window; what was already said is still written.
 void KC_SpaceVoicePoll(void)
@@ -1491,14 +1582,8 @@ void KC_SpaceVoicePoll(void)
             KC_AppStatus(true, "%s", SPACE.voice.error);
             SPACE.voice_failed = GetTime();
         } else if (SPACE.voice_screen) KC_TalkToScreen(index);
-        else if (!away) {
-            char *field = SPACE.voice.target;
-            if (GUI_CTX.temp->control_focus_ptr == NULL) GUI_SetFocus(field);
-            if (GUI_IsFocused(field)) {
-                GUI_FocusStatus *focus = &GUI_CTX.temp->focus_status;
-                focus->blink_cursor = focus->select_anchor = (int)strlen(field);
-            }
-        }
+        else if (KC_TalkFieldEmpty(SPACE.voice_field)) KC_TalkPut(false, !away);
+        else SPACE.voice_choose = true;
     }
     if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_TalkListening(false);
     // Talking to a ship that asks something, from the start or since it

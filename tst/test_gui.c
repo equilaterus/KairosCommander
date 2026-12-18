@@ -174,6 +174,44 @@ static void TestHomeTab(void)
     Frames(2);
 }
 
+// File, its dropdown, then its item on this row: 0 New ship, 1 Talk to
+// commander, 2 Recent..., 3 Build and restart, 4 Exit
+static void FileItem(int row)
+{
+    Click((Rectangle){ 0, 0, KC_MENU_BUTTON_W, KC_MENU_H });
+    Click((Rectangle){ 0, KC_MENU_H + row * KC_ROW_H, KC_MENU_W, KC_ROW_H });
+}
+
+// File > Recent... opens a small window with the recent projects: a click on
+// one opens it; Open another... the folder browser
+static bool RecentOpen(void)
+{
+    GUI_Window *window = GUI_GetWindow(KC_RECENT_ID);
+    return window != NULL && !window->minimized;
+}
+
+static void TestRecentWindow(void)
+{
+    char other[600];
+    snprintf(other, sizeof(other), "%s/other", base);
+    mkdir(other, 0755);
+    TEST_Expect("another project opens", KC_AppOpenProject(other));
+    Frames(2);
+    FileItem(2); Frames(2);
+    int row = -1;
+    for (int i = 0; i < APP.history.count; i++)
+        if (strcmp(APP.history.items[i].path, project) == 0) row = i;
+    TEST_Expect("File > Recent... opens its window, the first project in it", RecentOpen() && row >= 0 && KC_RecentRows[row].width > 0);
+    TEST_Expect("the dropdown closes: a window", !GUI_OverlayOpenedBy(&KC_MenuFileOwner));
+    Click(KC_RecentRows[row]); Frames(2);
+    TEST_Expect("a click on it opens it, the window closes", strcmp(APP.project, project) == 0 && !RecentOpen());
+    FileItem(2); Frames(2);
+    Click(KC_RecentAnother); Frames(2);
+    GUI_Window *launcher = GUI_GetWindow(KC_LAUNCHER_ID);
+    TEST_Expect("Open another... brings the folder browser", !RecentOpen() && launcher != NULL && !launcher->minimized);
+    GUI_MinimizeWindow(KC_LAUNCHER_ID); KC_LauncherFor(false); Frames(2);
+}
+
 static void TestExplorerOpensFile(void)
 {
     TEST_Expect("explorer lists src", ClickRow("src"));
@@ -414,6 +452,31 @@ static void TestDocking(void)
     TEST_Expect("the desk comes back", !explorer->minimized && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID);
 }
 
+// A window minimized from its menu goes to the tray at the bottom, over the
+// windows, which leave it room; a click on its button brings it back up. The
+// IDE's own minimizes (a dialog closed, a cockpit away) do not go there
+static void TestTray(void)
+{
+    GUI_Window *editor = GUI_GetWindow(KC_WIN_ID(EKC_Win_Editor));
+    GUI_RestoreWindow(editor->id); GUI_RaiseWindow(editor->id); Frames(2);
+    float height = APP.limits.height;
+    TEST_Expect("no window in the tray at first", KC_DeskTrayCount() == 0);
+    Rectangle arrow = GUI_GetWindowButton(editor->shape, EGUI_WindowButton_Menu);
+    Click(arrow);
+    Click((Rectangle){ arrow.x + arrow.width - 20, arrow.y + arrow.height, 10, GUI_LineControlHeight(GUI_GetFont()) });
+    Frame();
+    Rectangle button = KC_DeskTrayButton(editor->id);
+    TEST_Expect("Minimize in its menu: the editor goes to the tray", editor->minimized && KC_DeskTrayCount() == 1 && button.width > 0);
+    TEST_Expect("its button at the very bottom", button.y + button.height <= GetScreenHeight() && button.y >= GetScreenHeight() - KC_TRAY_H);
+    TEST_Expect("the windows leave it room", APP.limits.height == height - KC_TRAY_H);
+    GUI_MinimizeWindow(KC_ORBIT_ID); Frame();
+    TEST_Expect("a window the IDE minimizes does not go there", KC_DeskTrayCount() == 1);
+    GUI_RestoreWindow(KC_ORBIT_ID); GUI_RaiseWindow(editor->id); GUI_MinimizeWindow(editor->id); Frame();
+    Click(button);
+    TEST_Expect("a click on its button: up again, in front", !editor->minimized && GUI_GetWindowZ(editor->id) == 0);
+    TEST_Expect("and the tray empty, the room back", KC_DeskTrayCount() == 0 && APP.limits.height == height);
+}
+
 // Writes a hook event into the session's events directory, as Claude Code's
 // hook does (a temporary name, then the final one)
 static void HookEvent(KC_Session *session, const char *json)
@@ -474,6 +537,7 @@ static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outb
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
 static bool ShipIdle(void)     { return APP.sessions[0].state == EKC_Ship_Waiting; }
 static bool ShipOutOfHangar(void) { return !APP.sessions[0].hangar; }
+static bool DocsTitled(void)   { return strcmp(APP.sessions[APP.session_count - 1].name, "The docs, written") == 0; }
 static bool ShipRenamed(void)  { return strcmp(APP.sessions[0].name, "repo") != 0; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
 
@@ -792,19 +856,13 @@ static void TestShips(void)
         && strstr(APP.docs[APP.doc_selected].path, "/worktrees/probe-") != NULL);
     GUI_MinimizeWindow(KC_WIN_ID(EKC_Win_Editor));
 
-    // The menu bar: File > Change project opens the chooser for the Project
-    // window; a project opened so stays there, the cockpit open, until a
-    // cockpit comes to the front again
-    Vector2 file = { 48, KC_MENU_H / 2.0f };
-    TEST_IN.mouse = file; Frame();
-    TEST_Click(file); Frame();
-    TEST_Release(); Frame();
-    Vector2 change = { 60, KC_MENU_H + KC_ROW_H * 1.5f };
-    TEST_IN.mouse = change; Frame();
-    TEST_Click(change); Frame();
-    TEST_Release(); Frame();
+    // The menu bar: File > Recent... > Open another... opens the chooser for
+    // the Project window; a project opened so stays there, the cockpit open,
+    // until a cockpit comes to the front again
+    FileItem(2); Frames(2);
+    Click(KC_RecentAnother); Frames(2);
     GUI_Window *chooser = GUI_GetWindow(KC_LAUNCHER_ID);
-    TEST_Expect("File > Change project opens the chooser", chooser != NULL && !chooser->minimized);
+    TEST_Expect("File > Recent... > Open another... opens the chooser", chooser != NULL && !chooser->minimized);
     TEST_ExpectString("for the project window", chooser->title, "Change project");
     GUI_MinimizeWindow(KC_LAUNCHER_ID);
     KC_DeskShowProject(repo); Frames(10);
@@ -827,8 +885,8 @@ static void TestShips(void)
     }
 
     // Options > Text size: - and + leave the menu open, the size is kept
-    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f };
-    Vector2 more    = { 2 * 96 + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
+    Vector2 options = { KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f };
+    Vector2 more    = { KC_MENU_BUTTON_W + KC_MENU_W - KC_MENU_STEP_W / 2.0f, KC_MENU_H + KC_ROW_H * 5.5f };
     Vector2 less    = { more.x - KC_MENU_STEP_W, more.y };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
@@ -1420,7 +1478,7 @@ static void TestWakeAfterLimit(void)
     TEST_Expect("its status line is read", WaitFor(LimitAtReset, 3));
     Frames(2);
     TEST_Expect("off by default: it waits for you", session->outbox_state == EKC_Outbox_Empty && session->limit_stop > 0);
-    Vector2 options = { 2 * 96 + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
+    Vector2 options = { KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { options.x, KC_MENU_H + KC_ROW_H * 8.5f };
     TEST_IN.mouse = options; Frame();
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
@@ -1558,7 +1616,14 @@ static void TestTalk(void)
     WaitFor(VoiceRecords, 3);
     TEST_Click(Center(SPACE.talk_rect)); Frame();
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
-    TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
+    Frames(2);
+    TEST_Expect("the prompt had text: it asks, nothing written over it", SPACE.voice_choose && strcmp(SPACE.new_prompt, "First") == 0
+        && GUI_OverlayOpenedBy(&SPACE.voice_choose));
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("no Talk until it is chosen", VoiceIdle() && APP.status_error && strstr(APP.status, "Choose first") != NULL);
+    Click(SPACE.choose_add_rect); Frames(2);
+    TEST_ExpectString("Add: what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
+    TEST_Expect("the question gone", !SPACE.voice_choose && !GUI_OverlayOpenedBy(&SPACE.voice_choose));
     TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
     // 5 s of silence, and the same after some words
     snprintf(path, sizeof(path), "%s/silence.raw", voice);
@@ -1580,6 +1645,9 @@ static void TestTalk(void)
     TEST_Expect("a pause after words is not the microphone", WaitFor(VoiceHeard, 3) && SPACE.voice.loud > 0 && !KC_SpaceVoiceDeaf());
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("and they are written", WaitFor(VoiceIdle, 3) && SPACE.voice.error[0] == '\0');
+    Frames(2);
+    Click(SPACE.choose_new_rect); Frames(2);
+    TEST_ExpectString("Only the new: instead of what there was", SPACE.new_prompt, "Arregla el menú.");
     snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First Arregla el menú.");
     setenv("KC_TEST_SOUND", "/dev/zero", 1);
     KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);
@@ -1899,6 +1967,9 @@ static void TestCommander(void)
         && bridge->buttons[EKC_Button_Stop].width == 0 && bridge->buttons[EKC_Button_Diff].width == 0 && bridge->buttons[EKC_Button_Terminal].width == 0);
     TEST_Expect("it flies first, twice as big", SPACE.lane_of[count] == 0 && SPACE.lane_of[0] == 1 && SPACE.lane_at[0] == 2
         && KC_SpaceShipRect(count).width == 2 * KC_SpaceShipRect(0).width);
+    GUI_MinimizeWindow(KC_SHIP_WIN_ID(count)); Frames(2);
+    FileItem(1); Frames(2);
+    TEST_Expect("File > Talk to commander brings its cockpit back, no other", KC_SpaceCockpitShown(count) && APP.session_count == count + 1);
 
     char order[100];
     snprintf(order, sizeof(order), "hangar %.8s", APP.sessions[0].id);
@@ -2086,6 +2157,7 @@ static void TestCommander(void)
     TEST_ExpectString("with its task", docs->prompt, "Write the docs");
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
     WriteTasks(docs, "# The docs, written\n[x] Docs\n");
+    TEST_Expect("named by itself, it takes the name of its title", WaitFor(DocsTitled, 3));
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
     // By the title its Claude Code gave its work, not by the instruction as it was said
@@ -2136,7 +2208,7 @@ static void TestRules(void)
 {
     KC_DeskShowProject(project); Frames(3);
     SPACE.new_prompt[0] = '\0';
-    Vector2 menu = { 3 * 96 + 48, KC_MENU_H / 2.0f }, item = { 3 * 96 + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
+    Vector2 menu = { 2 * KC_MENU_BUTTON_W + 48, KC_MENU_H / 2.0f }, item = { 2 * KC_MENU_BUTTON_W + 60, KC_MENU_H + KC_ROW_H * 1.5f };    // The second: the first is Run dev
     for (int i = 0; i < 2; i++) {
         TEST_IN.mouse = i == 0 ? menu : item; Frame();
         TEST_Click(TEST_IN.mouse); Frame();
@@ -2239,6 +2311,7 @@ int main(void)
     TestWallpaperOption();
     TestTerminalColors();
     TestHomeTab();
+    TestRecentWindow();
     TestExplorerOpensFile();
     TestEditorTyping();
     TestEditorFind();
@@ -2247,6 +2320,7 @@ int main(void)
     TestCommands();
     TestExplorerPrompts();
     TestDocking();
+    TestTray();
     TestShips();
     TestCommander();
     TestBacklog();

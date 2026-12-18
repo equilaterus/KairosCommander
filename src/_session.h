@@ -59,6 +59,7 @@
 #define KC_USAGE_ID         64
 #define KC_USAGE_NAME       160         // Of a subagent's transcript
 #define KC_USAGE_LINE       67108864    // A longer line of it is not read
+#define KC_TITLE_NAME       32          // A ship named by its title: at most this long
 #define KC_OUTBOX_MAX       4096        // An instruction waiting to reach Claude Code
 // Added to Claude Code's system prompt in a ship: how its images reach the user
 #define KC_SESSION_SYSTEM   "You run inside Kairos Commander, an IDE that shows this session in a cockpit. " \
@@ -75,9 +76,11 @@
     "{SESSION}/tasks.md, with the Write and Edit tools. It is required: at each new instruction, before you work " \
     "on it, rewrite the file for that instruction, and edit it the moment a task starts, ends or fails, never all " \
     "at the end. A line per task, in order, a few words in the user's language: `[ ] pending`, `[>] in progress`, " \
-    "`[x] done`, `[!] failed: why`. Its first line is `# ` and a title: in a few words in the user's language, what the " \
-    "instruction is about, clear to someone who did not hear it (the user dictates: say what was meant, not what " \
-    "the words sound like); when your turn ends, what was done. Subtasks, only when they help, go under their task indented four spaces, with " \
+    "`[x] done`, `[!] failed: why`. Its first line is `# ` and a title, short and plain, in the user's language: at " \
+    "most 5 words (about 30 characters), the thing it is about, so that someone who did not hear the instruction " \
+    "knows it at a glance, as a headline does (\"Shorter task titles\", \"Terminal menu fixed\"). The user dictates: say " \
+    "what was meant, not what the words sound like. No filler, no status, branch nor second clause in it. When your " \
+    "turn ends, what was done, as short (\"Task titles shortened\"). The ship is named by it. Subtasks, only when they help, go under their task indented four spaces, with " \
     "the same marks. A small request is one task. When your turn ends it must say how things really are. " \
     "Do not talk about this file to the user."
 // What its Integrate says, told with each instruction and when the user changes
@@ -324,6 +327,12 @@ bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
 void    KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t size);
+// Whether its name is the one it got by itself, from its task, its first
+// instruction or its project (numbered or not): not one the user gave it
+bool    KC_SessionAutoNamed(const KC_Session *session);
+// A ship's name from the title of its tasks.md: what comes before a " (" or
+// ";", in whole words of up to KC_TITLE_NAME bytes, without a dangling ",:-"
+void    KC_SessionNameFromTitle(const char *title, char *out, size_t size);
 // What it was asked, in a line of up to `size`: its first instruction's first
 // line, else the user's first message's; "" without either
 void    KC_SessionAsked(const KC_Session *session, char *out, size_t size);
@@ -793,6 +802,47 @@ void KC_SessionAutoName(const char *prompt, const char *repo, char *out, size_t 
     }
     if (at == 0) snprintf(out, size, "%s", KC_Basename(repo));
     else out[0] = (char)toupper((unsigned char)out[0]);
+}
+
+bool KC_SessionAutoNamed(const KC_Session *session)
+{
+    if (session->commander) return false;
+    const char *first = session->prompt;
+    for (int i = 0; first[strspn(first, " \t\r\n")] == '\0' && i < session->message_count; i++)
+        if (session->messages[i].from_user && session->messages[i].text != NULL) first = session->messages[i].text;
+    char from[2][sizeof(session->name)];
+    KC_SessionAutoName(first, session->repo, from[0], sizeof(from[0]) - 8);
+    snprintf(from[1], sizeof(from[1]), "%s", KC_Basename(session->repo));
+    for (int i = 0; i < 2; i++) {
+        size_t length = strlen(from[i]);
+        if (length == 0 || strncmp(session->name, from[i], length) != 0) continue;
+        const char *rest = session->name + length;
+        if (*rest == '\0') return true;
+        if (*rest++ != ' ' || *rest == '\0') continue;
+        while (isdigit((unsigned char)*rest)) rest++;
+        if (*rest == '\0') return true;
+    }
+    return false;
+}
+
+void KC_SessionNameFromTitle(const char *title, char *out, size_t size)
+{
+    if (size == 0) return;
+    title += strspn(title, " \t");
+    size_t length = strcspn(title, ";\r\n");
+    const char *aside = strstr(title, " (");
+    if (aside != NULL && (size_t)(aside - title) < length) length = (size_t)(aside - title);
+    size_t most = size - 1 < KC_TITLE_NAME ? size - 1 : KC_TITLE_NAME;
+    if (length > most) {
+        // Whole words: up to the last space that fits, else whole characters
+        size_t cut = most;
+        while (cut > 0 && title[cut] != ' ') cut--;
+        if (cut == 0) { cut = most; while (cut > 0 && ((unsigned char)title[cut] & 0xC0) == 0x80) cut--; }
+        length = cut;
+    }
+    while (length > 0 && strchr(" ,:-.", title[length - 1]) != NULL) length--;
+    memcpy(out, title, length);
+    out[length] = '\0';
 }
 
 bool KC_SessionEventsDir(const KC_Session *session, char *out, size_t size)
