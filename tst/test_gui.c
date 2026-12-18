@@ -1598,6 +1598,18 @@ static void TestContrast(void)
             TEST_Expect(TextFormat("text of theme %d is readable on %d (%.1f:1)", used[i], surfaces[k], contrast), contrast >= 4.5f);
         }
     }
+    // The hangar's headings, days and states: read on the light windows, and
+    // the states each in a color of its own, none the plain text's
+    Color window_bg = GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1, plain = GUI_GetThemeColors(KC_LOOK_WINDOWS).tx_color_0;
+    Color hangar[EKC_Ship_Count + 2] = { KC_HANGAR_HEAD, KC_HANGAR_DAY };
+    memcpy(hangar + 2, KC_HANGAR_STATES, sizeof(KC_HANGAR_STATES));
+    for (int i = 0; i < EKC_Ship_Count + 2; i++) {
+        float contrast = Contrast(hangar[i], window_bg);
+        TEST_Expect(TextFormat("hangar color %d is readable (%.1f:1)", i, contrast), contrast >= 4.5f);
+        TEST_Expect(TextFormat("hangar color %d is not the plain text's", i), !ColorIsEqual(hangar[i], plain));
+        for (int k = 2; k < i; k++)
+            if (i >= 2) TEST_Expect(TextFormat("states %d and %d differ", k - 2, i - 2), !ColorIsEqual(hangar[i], hangar[k]));
+    }
     // Title bars: white on dark; what is inside keeps the window's own colors
     static const EGUI_ThemeColor titles[] = { KC_LOOK_TITLE_LIGHT, KC_LOOK_TITLE_DARK, KC_LOOK_TITLE_GOLD };
     static const EGUI_ThemeColor inside[] = { KC_LOOK_WINDOWS, KC_LOOK_EDITOR, KC_LOOK_WINDOWS };
@@ -1791,8 +1803,8 @@ static void TestCommander(void)
     TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
     TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
 
-    // The hangar's ships as they got there, the last first, under Today,
-    // Yesterday and Older (those of before it was kept)
+    // The hangar's ships as they got there, the last first, under TODAY,
+    // YESTERDAY and OLDER (those of before it was kept)
     int ships = APP.session_count;
     long now = (long)time(NULL);
     long arrived[4] = { now - 100, 0, now - 50, now - 2 * 86400 - 3600 };    // Today, not known, today later, before yesterday

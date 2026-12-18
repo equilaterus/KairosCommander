@@ -77,6 +77,21 @@ static KC_ScreenColors KC_SCREEN = { 0 };
 #define KC_GOLD             (Color){ 255, 204,  72, 255 }       // A commander's
 #define KC_HULL_COLOR       (Color){  24,  26,  28, 255 }
 
+// The hangar's text on the light windows (KC_LOOK_WINDOWS), dark enough to
+// be read (4.5:1, TestContrast): its headings, its days, and a color of each
+// state, all different
+#define KC_HANGAR_HEAD      (Color){   0,  48,  66, 255 }       // SHIP STATE DONE GAS
+#define KC_HANGAR_DAY       (Color){  60,  40,   0, 255 }       // TODAY YESTERDAY OLDER
+static const Color KC_HANGAR_STATES[EKC_Ship_Count] = {
+    {  40,  46,  46, 255 },     // DORMANT
+    {  86,  24,   0, 255 },     // LAUNCHING
+    {   0,  54,  10, 255 },     // READY
+    {   8,  28, 136, 255 },     // WORKING
+    {  92,   0,  64, 255 },     // AUTHORIZE
+    {  60,  10, 110, 255 },     // WAITING
+    {  96,   0,   0, 255 },     // FAILED
+};
+
 #define KC_SHIP_WIN_ID(i)   (20 + (i))      // ImKairos window of ship i's cockpit
 #define KC_SHIP_OF_WIN(id)  ((id) - 20)
 
@@ -2390,7 +2405,7 @@ static void KC_OrbitalView(void)
 
 // The hangar: the plan in detail, then every ship in a row with Open, those in
 // the orbit first, then those in the hangar as they got there, the last
-// first, under Today, Yesterday and Older; all of it scrolled under the orbit's buttons; its cockpit
+// first, under TODAY, YESTERDAY and OLDER; all of it scrolled under the orbit's buttons; its cockpit
 // has Hangar and Launch. A ship goes to the hangar (out of the orbit, its
 // cockpit put away, its session as it was) and back.
 bool KC_SpaceSetHangar(int index, bool hangar)
@@ -2439,12 +2454,16 @@ void KC_SpaceTalkCommander(const char *instruction)
 }
 
 // Text of the IDE's, in a cell of a window's grid, cut by its workspace
-static void KC_CellText(Rectangle cell, const char *text, EGUI_ThemeColor theme)
+static void KC_CellTextColor(Rectangle cell, const char *text, Color color)
 {
     GUI_BeginControlScissor();
-        KC_ScreenText(text, cell.x + 2, floorf(cell.y + (cell.height - APP.mono.ch) / 2), cell.x + cell.width - 2,
-            GUI_GetThemeColors(KC_TextTheme(GUI_GetThemeColor(), theme)).tx_color_0);
+        KC_ScreenText(text, cell.x + 2, floorf(cell.y + (cell.height - APP.mono.ch) / 2), cell.x + cell.width - 2, color);
     EndScissorMode();
+}
+
+static void KC_CellText(Rectangle cell, const char *text, EGUI_ThemeColor theme)
+{
+    KC_CellTextColor(cell, text, GUI_GetThemeColors(KC_TextTheme(GUI_GetThemeColor(), theme)).tx_color_0);
 }
 
 // A limit of the plan: its bar and what is left, then when it starts again
@@ -2484,7 +2503,7 @@ static void KC_HangarRow(int index)
         return;
     }
     KC_CellText(GUI_GridNextXn(4), session->name, session->commander ? EGUI_ThemeColor_Orange : plain);
-    KC_CellText(GUI_GridNextXn(3), KC_ShipStateName(session->state), KC_ShipStateTheme(session->state));
+    KC_CellTextColor(GUI_GridNextXn(3), KC_ShipStateName(session->state), KC_HANGAR_STATES[session->state < EKC_Ship_Count ? session->state : 0]);
     int percent = KC_SessionPercent(session);
     float left = 100 - session->ctx_percent;
     Rectangle tasks = GUI_GridNextX(), gas = GUI_GridNextXn(2);
@@ -2596,13 +2615,13 @@ static void KC_HangarRows(void)
         KC_CellText(GUI_GridNextY(), TextFormat("Told %s by %s%s%s", when, plan->name, plan->model[0] ? ", " : "", plan->model), plain);
     }
     GUI_GridForCols(KC_HANGAR_COLS, KC_ROW_H);
-    KC_CellText(GUI_GridNextXn(4), "SHIP", plain);
-    KC_CellText(GUI_GridNextXn(3), "STATE", plain);
+    KC_CellTextColor(GUI_GridNextXn(4), "SHIP", KC_HANGAR_HEAD);
+    KC_CellTextColor(GUI_GridNextXn(3), "STATE", KC_HANGAR_HEAD);
     Rectangle tasks = GUI_GridNextX(), gas = GUI_GridNextXn(4);
     tasks.width += gas.width / 8;
     gas.x += gas.width / 8;
-    KC_CellText(tasks, "DONE", plain);
-    KC_CellText(gas, "GAS", plain);
+    KC_CellTextColor(tasks, "DONE", KC_HANGAR_HEAD);
+    KC_CellTextColor(gas, "GAS", KC_HANGAR_HEAD);
     int order[KC_MAX_SESSIONS], in_hangar = 0;
     for (int i = 0; i < APP.session_count; i++)
         if (!APP.sessions[i].hangar) KC_HangarRow(i);
@@ -2615,10 +2634,10 @@ static void KC_HangarRows(void)
     for (int i = 0; i < in_hangar; i++) {
         int day = KC_HangarDay(APP.sessions[order[i]].hangar_at);
         if (day != group) {
-            static const char *names[] = { "Today", "Yesterday", "Older" };
+            static const char *names[] = { "TODAY", "YESTERDAY", "OLDER" };
             group = day;
             GUI_GridForXY(0, KC_ROW_H, 0);
-            KC_CellText(GUI_GridNextY(), names[day], plain);
+            KC_CellTextColor(GUI_GridNextY(), names[day], KC_HANGAR_DAY);
         }
         KC_HangarRow(order[i]);
     }
