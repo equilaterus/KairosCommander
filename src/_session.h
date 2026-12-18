@@ -241,6 +241,7 @@ typedef struct {
     int             files, untracked, added, deleted;     // Files in `git status`, lines in the diff
     int             own;                    // Its commits not in the development branch (nor its upstream); -1 not known
     bool            parked;                 // Sent to the hangar once done: not again until it works again
+    bool            unread;                 // Its turn ended with an answer the user has not looked at yet
     int             changed_count;
     char            changed[KC_MAX_CHANGED][128];   // "M src/a.c", as git status
     KC_Proc         git;
@@ -309,6 +310,10 @@ float   KC_TaskPart(const KC_Session *session, int task);   // 0..1 done, by its
 int     KC_TaskSubs(const KC_Session *session, int task, int *done);
 const char *KC_TaskStateName(EKC_Task state);
 const char *KC_SessionCurrentTask(const KC_Session *session);
+// Something of the user's: an authorization, an answer not looked at yet, or
+// a turn that ended with its work unfinished (tasks to do; a ship in a
+// worktree not done). Not one with nothing to do or say: one that started
+// and was told nothing, a commander or a done ship whose answer was read
 bool    KC_SessionWaitsForUser(const KC_Session *session);
 const char *KC_ShipStateName(EKC_Ship state);
 void    KC_SessionFree(KC_Session *session);
@@ -595,7 +600,12 @@ const char *KC_ShipStateName(EKC_Ship state)
 
 bool KC_SessionWaitsForUser(const KC_Session *session)
 {
-    return session->state == EKC_Ship_Ready || session->state == EKC_Ship_Permission || session->state == EKC_Ship_Waiting;
+    if (session->state == EKC_Ship_Permission) return true;
+    if (session->state != EKC_Ship_Waiting) return false;
+    if (session->unread) return true;
+    int done, total;
+    KC_SessionProgress(session, &done, &total);
+    return done < total || (KC_SessionCanIntegrate(session) && !KC_SessionDone(session));
 }
 
 void KC_SessionProgress(const KC_Session *session, int *done, int *total)
@@ -898,6 +908,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         // The instruction on its way arrived
         if (session->outbox_state == EKC_Outbox_Sent || session->outbox_state == EKC_Outbox_Failed) KC_SessionOutboxClear(session);
         session->limit_stop = 0;    // It goes on: not waiting for the limit any more
+        session->unread = false;
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
@@ -931,9 +942,10 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         char *answer = KC_JsonFieldDup(json, "last_assistant_message");
         KC_SessionMessage(session, false, answer);
         free(answer);
-        session->state = EKC_Ship_Waiting;
+        session->state  = EKC_Ship_Waiting;
+        session->unread = true;
         session->permission[0] = '\0';
-        snprintf(session->activity, sizeof(session->activity), "Turn ended: waiting for you");
+        snprintf(session->activity, sizeof(session->activity), "Turn ended");
     } else if (strcmp(event, "StopFailure") == 0) {
         // The turn ended at an error of the API: Claude Code says which
         char error[48] = "";
@@ -941,7 +953,8 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         char *answer = KC_JsonFieldDup(json, "last_assistant_message");
         KC_SessionMessage(session, false, answer);
         free(answer);
-        session->state = EKC_Ship_Waiting;
+        session->state  = EKC_Ship_Waiting;
+        session->unread = true;
         session->permission[0] = '\0';
         if (strcmp(error, "rate_limit") == 0) {
             session->limit_stop = (long)time(NULL);
@@ -2005,6 +2018,7 @@ static void KC_SessionsEntry(const char *section, const char *key, const char *v
     else if (strcmp(key, "integrate") == 0) session->integrate = atoi(text) != 0;
     else if (strcmp(key, "commander") == 0) session->commander = atoi(text) != 0;
     else if (strcmp(key, "parked") == 0)    session->parked = atoi(text) != 0;
+    else if (strcmp(key, "unread") == 0)    session->unread = atoi(text) != 0;
     else if (strcmp(key, "limit_stop") == 0) session->limit_stop = atol(text);
     else if ((strcmp(key, "task") == 0 || strcmp(key, "subtask") == 0) && session->task_count < KC_MAX_TASKS) {
         // state|id|text|active
@@ -2101,6 +2115,7 @@ bool KC_SessionsSave(const KC_Session *list, int count)
             free(text);
         }
         if (session->limit_stop > 0) KC_TextAdd(&out, "limit_stop = %ld\n", session->limit_stop);
+        if (session->unread) KC_TextAdd(&out, "unread = 1\n");
         if (session->ctx_known)
             KC_TextAdd(&out, "context = %.1f|%ld|%ld\n", session->ctx_percent, session->ctx_tokens, session->ctx_size);
         const KC_Usage *usage = &session->usage;

@@ -1001,7 +1001,7 @@ void KC_MusicStart(void)
     SPACE.music.looping = true;
     SetMusicVolume(SPACE.music, APP.settings.music_volume);
     PlayMusicStream(SPACE.music);
-    SPACE.playing = APP.settings.music_volume > 0;
+    SPACE.playing = APP.settings.music_on && APP.settings.music_volume > 0;
     if (!SPACE.playing) PauseMusicStream(SPACE.music);
 }
 
@@ -1012,19 +1012,23 @@ void KC_MusicUpdate(void)
 
 void KC_MusicToggle(void)
 {
-    if (!SPACE.audio || !IsMusicValid(SPACE.music)) {
+    // The choice is kept in settings.ini even when nothing plays (a script, KC_SILENT)
+    APP.settings.music_on = !APP.settings.music_on;
+    if (APP.settings.music_on && APP.settings.music_volume <= 0) APP.settings.music_volume = 0.5f;
+    KC_SettingsSave(&APP.settings);
+    if (SPACE.audio && IsMusicValid(SPACE.music)) {
+        SPACE.playing = APP.settings.music_on;
+        if (SPACE.playing) {
+            SetMusicVolume(SPACE.music, APP.settings.music_volume);
+            ResumeMusicStream(SPACE.music);
+        } else {
+            PauseMusicStream(SPACE.music);
+        }
+    } else if (APP.settings.music_on && SPACE.audio) {
         KC_AppStatus(true, "No music: put a file in %s or set [sound] music in settings.ini", KC_MUSIC_DIR);
         return;
     }
-    SPACE.playing = !SPACE.playing;
-    if (SPACE.playing) {
-        if (APP.settings.music_volume <= 0) APP.settings.music_volume = 0.5f;
-        SetMusicVolume(SPACE.music, APP.settings.music_volume);
-        ResumeMusicStream(SPACE.music);
-    } else {
-        PauseMusicStream(SPACE.music);
-    }
-    KC_AppStatus(false, SPACE.playing ? "Music on" : "Music off");
+    KC_AppStatus(false, APP.settings.music_on ? "Music on" : "Music off");
 }
 
 void KC_MusicStop(void)

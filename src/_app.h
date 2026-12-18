@@ -292,6 +292,7 @@ void    KC_AppCaptureWorkspace(void);
 void    KC_DeskApplyLayout(void);       // _ui_desk.h: the workspace's windows and dock slots
 void    KC_DeskOpenWindow(EKC_Win win); // _ui_desk.h
 bool    KC_SpaceSetHangar(int session, bool hangar);    // _ui_space.h
+bool    KC_SpaceCockpitShown(int session);              // _ui_space.h
 void    KC_DeskOpenRestart(void);       // _ui_desk.h: the Restart window
 void    KC_AppShowWindow(EKC_Win win);
 const char *KC_CommandName(EKC_Cmd command);
@@ -1454,6 +1455,8 @@ static void KC_AppPollSessions(double now)
         if (i == APP.session && (!APP.project_open || strcmp(APP.project, session->dir) != 0)
             && !session->setup.running && session->state != EKC_Ship_Failed && access(session->dir, F_OK) == 0)
             KC_AppOpenProject(session->dir);
+        // Its answer is read once its cockpit is in sight
+        if (session->unread && KC_SpaceCockpitShown(i)) { session->unread = false; session->dirty = true; }
         if (session->commander) KC_AppPollCommander(i, now);
         session = &APP.sessions[i];
         KC_AppPark(i, false);

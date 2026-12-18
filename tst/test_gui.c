@@ -337,8 +337,10 @@ static void TestDocking(void)
     TEST_Expect("Reset layout: the columns as at first", fabsf(APP.settings.side_width - KC_SIDE_WIDTH) < 0.01f
         && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f && fabsf(APP.settings.orbit_height - KC_ORBIT_HEIGHT) < 0.01f);
     TEST_Expect("and only the desk docked", !editor->docked && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID && explorer->dock_slot == KC_SLOT_FOLDER);
-    APP.settings.agents_split = 0.5f;   // Room in this small window again
-    KC_DeskSetupLayout(); Frame();
+    const Rectangle *rects = GUI_CTX.state->dock_rects;
+    TEST_Expect("the two cockpits the same width, the right column narrower",
+        fabsf(rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].width) < 0.001f
+        && rects[KC_SLOT_ORBIT].width < rects[KC_SLOT_AGENT_A].width);
 
     // Without a window on screen the dock is not there: its edge neither
     // shows nor takes the click
@@ -786,6 +788,19 @@ static void TestShips(void)
         TEST_Release(); Frame();
     }
     TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    // Options > Music: off is kept in settings.ini, on again too
+    Vector2 music = { options.x, KC_MENU_H + KC_ROW_H * 2.5f };
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = music; Frame();
+        TEST_Click(music); Frame();
+        TEST_Release(); Frame();
+        KC_SettingsLoad(&kept);
+        TEST_Expect(i == 0 ? "Options > Music: off, kept" : "Music: on again, kept",
+            APP.settings.music_on == (i == 1) && kept.music_on == (i == 1));
+        TEST_IN.mouse = options; Frame();
+        TEST_Click(options); Frame();
+        TEST_Release(); Frame();
+    }
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
 
@@ -1966,7 +1981,6 @@ int main(void)
     KC_AppInit();
     TEST_Expect("Steam Deck mode is off by default", !APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
     APP.settings.fullscreen = false;    // Only in TestFullscreen
-    APP.settings.agents_split = 0.5f;   // Room for Claude Code's screen in both cockpits of this small window
     InitArtWorkingDirectory();
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1280, 800, "GUI test: Kairos Commander");

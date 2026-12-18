@@ -28,7 +28,7 @@
 #define KC_ORBIT_HEIGHT     0.5f
 #define KC_RENEW_AT         100         // Thousands of tokens: settings' renew_at
 #define KC_RENEW_COLD_AT    50          // and renew_cold_at
-#define KC_AGENTS_SPLIT     0.389f
+#define KC_AGENTS_SPLIT     0.5f        // The two cockpits the same width; the right column narrower
 #define KC_PATH_MAX         4096
 #define KC_MAX_RECENTS      16
 #define KC_MAX_OPEN_FILES   32
@@ -96,6 +96,7 @@ typedef struct {
     bool            clock_24h;                  // The menu bar's clock: 17:05, not 5:05 PM
     char            music[KC_PATH_MAX];         // Background music, looping; empty: the first file of assets/music
     float           music_volume;               // 0 is silence
+    bool            music_on;                   // M or Options > Music: off keeps it silent across starts
     // The views
     float           ship_speed;                 // How fast a ship that waits bobs: 1 the default, 0 still
     int             cockpit_art;                // A cockpit's first view: 0 auto (the art when big enough), 1 art, 2 compact
@@ -456,6 +457,8 @@ static void KC_SettingsEntry(const char *section, const char *key, const char *v
         snprintf(settings->music, sizeof(settings->music), "%s", value);
     } else if (strcmp(section, "sound") == 0 && strcmp(key, "volume") == 0) {
         settings->music_volume = strtof(value, NULL);
+    } else if (strcmp(section, "sound") == 0 && strcmp(key, "on") == 0) {
+        settings->music_on = atoi(value) != 0;
     } else if (strcmp(section, "steam_deck") == 0) {
         if (strcmp(key, "mode") == 0)               settings->deck_mode = atoi(value) != 0;
         if (strcmp(key, "keyboard_opacity") == 0)   settings->keyboard_opacity = strtof(value, NULL);
@@ -479,7 +482,7 @@ void KC_SettingsLoad(KC_Settings *settings)
 {
     char path[KC_PATH_MAX];
     *settings = (KC_Settings){ .width = 1440, .height = 900, .x = -1, .y = -1, .maximized = true, .fullscreen = true, .keep_focus = true,
-                               .font_scale = 1, .pixel_font = false, .music_volume = 0.5f,
+                               .font_scale = 1, .pixel_font = false, .music_volume = 0.5f, .music_on = true,
                                .ship_speed = 1, .side_width = KC_SIDE_WIDTH, .orbit_height = KC_ORBIT_HEIGHT, .agents_split = KC_AGENTS_SPLIT,
                                .renew_at = KC_RENEW_AT, .renew_cold_at = KC_RENEW_COLD_AT, .deck_mode = false, .keyboard_opacity = 0.75f };
     if (KC_ConfigPath("settings.ini", path, sizeof(path))) KC_IniRead(path, KC_SettingsEntry, settings);
@@ -511,7 +514,8 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "[clock]\n24h = %d\n\n"
         "# Background music, repeating (mp3, ogg, wav, flac, xm, mod); empty: the first file\n"
         "# of assets/music, or Broky's Drift Over D. volume from 0 (silence) to 1\n"
-        "[sound]\nmusic = %s\nvolume = %.2f\n\n"
+        "# on: 0 keeps it silent (M and Options > Music change it)\n"
+        "[sound]\nmusic = %s\nvolume = %.2f\non = %d\n\n"
         "# ship_speed: how fast a ship that waits for you bobs (1 default, 0 still)\n"
         "# cockpit_art: how a cockpit opens: auto (its art when the window is big enough,\n"
         "# ImKairos controls only when it is not), art or compact; its View button changes it\n"
@@ -532,7 +536,7 @@ bool KC_SettingsSave(const KC_Settings *settings)
         "[steam_deck]\nmode = %d\nkeyboard_opacity = %.2f\n",
         settings->width, settings->height, settings->x, settings->y, settings->maximized,
         settings->fullscreen, settings->keep_focus, settings->font_scale,
-        settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->clock_24h, settings->music, settings->music_volume,
+        settings->pixel_font ? "pixel" : "unifont", settings->gui_unifont ? "unifont" : "sharetech", settings->clock_24h, settings->music, settings->music_volume, settings->music_on,
         settings->ship_speed, settings->cockpit_art == 1 ? "art" : settings->cockpit_art == 2 ? "compact" : "auto",
         settings->whole_scale, settings->side_width, settings->orbit_height, settings->agents_split,
         settings->renew_at, settings->renew_cold_at, settings->wake_after_limit, settings->deck_mode, settings->keyboard_opacity);

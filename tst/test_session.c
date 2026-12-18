@@ -125,7 +125,7 @@ static void TestEvents(void)
     session.state = EKC_Ship_Launching;
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}");
     CHECK(session.state == EKC_Ship_Ready && session.started);
-    CHECK(KC_SessionWaitsForUser(&session));
+    CHECK(!KC_SessionWaitsForUser(&session));       // Told nothing: nothing to say
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Add a test\"}");
     CHECK(session.state == EKC_Ship_Working && session.message_count == 1 && session.messages[0].from_user);
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"TodoWrite\",\"tool_input\":{\"todos\":["
@@ -144,6 +144,26 @@ static void TestEvents(void)
     CHECK(session.state == EKC_Ship_Working && session.permission[0] == '\0');
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Done:\\nall green\"}");
     CHECK(session.state == EKC_Ship_Waiting && session.message_count == 2 && strcmp(session.messages[1].text, "Done:\nall green") == 0);
+    // Waits for the user while its answer is not read, or its tasks are not done
+    CHECK(session.unread && KC_SessionWaitsForUser(&session));
+    session.unread = false;
+    CHECK(KC_SessionWaitsForUser(&session));
+    for (int i = 0; i < session.task_count; i++) session.tasks[i].state = EKC_Task_Done;
+    CHECK(!KC_SessionWaitsForUser(&session));
+    // A commander, read, and back after a restart: nothing to do or say
+    session.commander = true;
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"SessionStart\",\"source\":\"resume\"}");
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\",\"message\":\"Claude is waiting\"}");
+    CHECK(session.state == EKC_Ship_Waiting && !KC_SessionWaitsForUser(&session));
+    // A ship in a worktree: until it is done
+    session.commander = false;
+    session.worktree  = true;
+    CHECK(KC_SessionWaitsForUser(&session));
+    session.git_ok = true;
+    CHECK(!KC_SessionWaitsForUser(&session));
+    session.commander = false;
+    session.worktree  = false;
+    session.git_ok    = false;
 
     // The task tools of interactive Claude Code: numbered from 1
     memset(&session, 0, sizeof(session));
@@ -468,7 +488,7 @@ static void TestWorktree(void)
     CHECK(loaded[0].message_count == 2 && strcmp(loaded[0].messages[0].text, "hi") == 0);
     CHECK(strlen(loaded[0].messages[1].text) == 6004 && strncmp(loaded[0].messages[1].text, long_text, 6000) == 0
           && strcmp(loaded[0].messages[1].text + 6000, "\nend") == 0);
-    CHECK(loaded[0].hangar && !loaded[0].integrate && loaded[0].limit_stop == 1700000000);
+    CHECK(loaded[0].hangar && !loaded[0].integrate && loaded[0].limit_stop == 1700000000 && loaded[0].unread);
     CHECK(loaded[0].ctx_known && loaded[0].ctx_percent == 40 && loaded[0].ctx_size == 1000000);
     CHECK(loaded[0].outbox_state == EKC_Outbox_Queued && strcmp(loaded[0].outbox, "do it\nnow") == 0);
     CHECK(loaded[0].usage.answered == 1797519330);
