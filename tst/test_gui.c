@@ -1000,6 +1000,16 @@ static void TestShips(void)
     TEST_Expect("its cockpit opens from the hangar, the ship stays there", KC_SpaceCockpitShown(0) && session->hangar);
     Click(KC_SpaceButtonRect(0, EKC_Button_Hangar)); Frames(2);
     TEST_Expect("launched: back in its lane, its cockpit still open", SPACE.lane_of[0] == 0 && !session->hangar && KC_SpaceCockpitShown(0));
+    // Written to in the hangar, it is launched by itself
+    KC_SpaceSetHangar(0, true); KC_SpaceOpenCockpit(0); Frames(2);
+    snprintf(SPACE.cockpits[0].input, sizeof(SPACE.cockpits[0].input), "back to work");
+    GUI_SetFocus(SPACE.cockpits[0].input);
+    TEST_Key(KEY_ENTER); Frames(2);
+    TEST_Expect("written to in the hangar, it goes back to its lane", SPACE.lane_of[0] == 0 && !session->hangar
+        && KC_SpaceCockpitShown(0) && strcmp(session->outbox, "back to work") == 0);
+    TEST_Expect("and the instruction reaches Claude Code", ClaudeShows("back to work", 3) && WaitFor(OutboxSent, 3));
+    HookEvent(session, "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"back to work\"}");
+    TEST_Expect("taken", WaitFor(OutboxEmpty, 3));
     KC_SpaceOpenCockpit(0); Frame();
 
     // Integrate: on at first; a click turns it off, and its hook has it
