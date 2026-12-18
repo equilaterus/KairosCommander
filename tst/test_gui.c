@@ -1753,6 +1753,33 @@ static void TestCommander(void)
     TEST_Expect("which reaches its Claude Code", ClaudeShows("push it to dev", 3));
     TEST_Expect("the commander stays in front", GUI_IsFocused(KC_TERMINAL_FOCUS(commander->term)) && APP.session == count);
 
+    // The hangar's ships as they got there, the last first, under Today,
+    // Yesterday and Older (those of before it was kept)
+    int ships = APP.session_count;
+    long now = (long)time(NULL);
+    long arrived[4] = { now - 100, 0, now - 50, now - 2 * 86400 - 3600 };    // Today, not known, today later, before yesterday
+    for (int i = 0; i < 4; i++) {
+        KC_Session *away = &APP.sessions[APP.session_count++];
+        *away = (KC_Session){ .term = -1, .state = EKC_Ship_Failed, .git = { .pid = -1, .fd = -1 }, .setup = { .pid = -1, .fd = -1 } };
+        snprintf(away->name, sizeof(away->name), "Away %d", i);
+        away->hangar = true;
+    }
+    for (int i = 0; i < 4; i++) APP.sessions[ships + i].hangar_at = arrived[i];
+    KC_SpaceSetHangar(ships, false);
+    KC_SpaceSetHangar(ships, true);
+    TEST_Expect("a ship sent to the hangar keeps when", labs(APP.sessions[ships].hangar_at - now) <= 2);
+    APP.sessions[ships].hangar_at = now - 100;
+    GUI_RaiseWindow(KC_ORBIT_ID);
+    SPACE.orbit_tab = 1; Frames(2);
+    SPACE.hangar_scroll = 1e6f; Frames(2);         // To the end, now that the list's height is known
+    float y[4];
+    for (int i = 0; i < 4; i++) y[i] = SPACE.open_rect[ships + i].y;
+    TEST_Expect("the hangar by arrival: the last first, those not known last",
+        SPACE.open_rect[ships + 1].width > 0 && y[2] < y[0] && y[0] < y[3] && y[3] < y[1]);
+    TEST_Expect("today's apart from the older: a row between", y[3] - y[0] >= 2 * KC_ROW_H - 1 && y[0] - y[2] < 2 * KC_ROW_H - 1);
+    SPACE.orbit_tab = 0; SPACE.hangar_scroll = 0;
+    APP.session_count = ships; Frames(2);
+
     // Full, the orbit takes no more; a ship in the hangar makes room
     int kept = APP.session_count;
     while (KC_AppInOrbit() < KC_MAX_ORBIT) {
