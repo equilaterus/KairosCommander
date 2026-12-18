@@ -427,7 +427,7 @@ static void KC_MenuOptions(void)
     Rectangle menu = KC_MenuBegin(9, KC_MENU_W);
     if (KC_MenuItem(menu, 0, APP.settings.fullscreen ? "Fullscreen: on  (F11)" : "Fullscreen: off  (F11)")) KC_DeskToggleFullscreen();
     if (KC_MenuItem(menu, 1, APP.settings.keep_focus ? "Fullscreen keeps focus: on" : "Fullscreen keeps focus: off")) KC_DeskToggleKeepFocus();
-    if (KC_MenuItem(menu, 2, SPACE.playing ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
+    if (KC_MenuItem(menu, 2, APP.settings.music_on ? "Music: on  (M)" : "Music: off  (M)"))            KC_MusicToggle();
     if (KC_MenuItem(menu, 3, APP.settings.gui_unifont ? "GUI font: Unifont" : "GUI font: ShareTech")) KC_DeskToggleGuiFont();
     if (KC_MenuItem(menu, 4, APP.settings.pixel_font ? "Text font: pixel  (F)" : "Text font: Unifont  (F)")) KC_SpaceToggleFont();
     bool sizing = KC_MenuTextSize(menu, 5);
