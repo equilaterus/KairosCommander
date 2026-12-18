@@ -337,8 +337,10 @@ static void TestDocking(void)
     TEST_Expect("Reset layout: the columns as at first", fabsf(APP.settings.side_width - KC_SIDE_WIDTH) < 0.01f
         && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f && fabsf(APP.settings.orbit_height - KC_ORBIT_HEIGHT) < 0.01f);
     TEST_Expect("and only the desk docked", !editor->docked && GUI_GetDockedWindow(KC_SLOT_ORBIT) == KC_ORBIT_ID && explorer->dock_slot == KC_SLOT_FOLDER);
-    APP.settings.agents_split = 0.5f;   // Room in this small window again
-    KC_DeskSetupLayout(); Frame();
+    const Rectangle *rects = GUI_CTX.state->dock_rects;
+    TEST_Expect("the two cockpits the same width, the right column narrower",
+        fabsf(rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].width) < 0.001f
+        && rects[KC_SLOT_ORBIT].width < rects[KC_SLOT_AGENT_A].width);
 
     // Without a window on screen the dock is not there: its edge neither
     // shows nor takes the click
@@ -1962,7 +1964,6 @@ int main(void)
     KC_AppInit();
     TEST_Expect("Steam Deck mode is off by default", !APP.settings.deck_mode && APP.settings.keyboard_opacity == 0.75f);
     APP.settings.fullscreen = false;    // Only in TestFullscreen
-    APP.settings.agents_split = 0.5f;   // Room for Claude Code's screen in both cockpits of this small window
     InitArtWorkingDirectory();
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(1280, 800, "GUI test: Kairos Commander");

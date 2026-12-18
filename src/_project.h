@@ -28,7 +28,7 @@
 #define KC_ORBIT_HEIGHT     0.5f
 #define KC_RENEW_AT         100         // Thousands of tokens: settings' renew_at
 #define KC_RENEW_COLD_AT    50          // and renew_cold_at
-#define KC_AGENTS_SPLIT     0.389f
+#define KC_AGENTS_SPLIT     0.5f        // The two cockpits the same width; the right column narrower
 #define KC_PATH_MAX         4096
 #define KC_MAX_RECENTS      16
 #define KC_MAX_OPEN_FILES   32
