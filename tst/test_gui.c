@@ -846,7 +846,7 @@ static void TestShips(void)
     // what is typed goes straight to it, once, Escape too
     KC_Cockpit *cockpit = &SPACE.cockpits[0];
     KC_Terminal *claude = &APP.terms[session->term];
-    cockpit->mode = 2; Frames(2);       // Compact: alone it takes both columns, room for the art
+    cockpit->show_art = false; Frames(2);      // Compact: alone it takes both columns, room for the art
     TEST_Expect("with room, the cockpit shows Claude Code's screen", cockpit->embedded && cockpit->screen_rect.width >= KC_SCREEN_MIN_COLS * APP.mono.cw);
     TEST_Expect("at the monitor's size", claude->cols == (int)((cockpit->screen_rect.width - KC_SCROLLBAR_W - 8) / APP.mono.cw));
     Vector2 on_screen = { cockpit->screen_rect.x + 40, Center(cockpit->screen_rect).y };   // Left of the floating Terminal window
@@ -1091,14 +1091,13 @@ static void TestShips(void)
     TEST_Expect("the cockpit again", KC_SpaceCockpitShown(0));
     GUI_MaximizeWindow(KC_SHIP_WIN_ID(0)); Frame();
     // The view of a cockpit: compact keeps only ImKairos controls, art the
-    // art when there is any, auto picks by the room it has
-    SPACE.cockpits[0].mode = 2; Frame();
-    TEST_Expect("compact: ImKairos controls only", !SPACE.cockpits[0].art);
-    SPACE.cockpits[0].mode = 1; Frame();
-    TEST_Expect("art: the cockpit art (when it exists)", SPACE.cockpits[0].art == SPACE.loaded);
-    SPACE.cockpits[0].mode = 0; Frame();
-    TEST_Expect("auto: the art only maximized or big", SPACE.cockpits[0].art == (SPACE.loaded && GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized)
-        || GUI_GetWindow(KC_SHIP_WIN_ID(0))->shape.width >= KC_SPACE_W * KC_ART_MIN_SCALE);
+    // art when there is any; no auto: compact unless it is asked for
+    TEST_Expect("compact by default, even maximized", !APP.settings.cockpit_art && !SPACE.cockpits[0].art);
+    KC_CockpitNextMode(0); Frame();
+    TEST_Expect("View: the cockpit art (when it exists)", SPACE.cockpits[0].art == SPACE.loaded);
+    KC_CockpitNextMode(0); Frame();
+    TEST_Expect("View again: compact", !SPACE.cockpits[0].art);
+    SPACE.cockpits[0].show_art = true; Frame();
     TEST_Expect("maximized: the full cockpit", GUI_GetWindow(KC_SHIP_WIN_ID(0))->maximized && SPACE.cockpits[0].buttons[EKC_Button_Hangar].width > KC_BUTTON_W);
     // A window the maximized cockpit covers comes to the front, it is not put away
     KC_DiffShow(KC_GIT_SHIP); Frame();
@@ -1770,7 +1769,7 @@ static void TestBacklog(void)
 static void TestCommander(void)
 {
     int count = APP.session_count;
-    APP.settings.cockpit_art = 2;       // Compact: a commander alone takes both cockpit columns, room for the art
+    APP.settings.cockpit_art = false;   // Compact: a commander alone takes both cockpit columns, room for the art
     for (int i = 0; i < GUI_MAX_OPEN_WINS; i++)     // Nothing over the desk
         if (gui_state.window_s[i].id != 0) GUI_MinimizeWindow(gui_state.window_s[i].id);
     KC_DeskDockAll();
@@ -1981,7 +1980,6 @@ static void TestCommander(void)
     APP.session_count = orders_before - 1;
     KC_AppListTerminals();
     KC_AppSaveSessions();
-    APP.settings.cockpit_art = 0;
 }
 
 // The terminal has the file editor's colors (_terminal.h does not see ImKairos)

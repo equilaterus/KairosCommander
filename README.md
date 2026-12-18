@@ -262,7 +262,7 @@ Claude Code extension of VS Code or VSCodium; `KC_CLAUDE` names another one.
   xm, mod) or `[sound] music = path` in `settings.ini` replaces it, `volume`
   sets it. **Music / Silent** in the Orbit window or `M` there silence it.
 - **More settings** (`settings.ini`, `[space]`): `ship_speed` (1 default, 0 still),
-  `cockpit_art` (how cockpits open: `auto`, `art`, `compact`), `whole_scale`
+  `cockpit_art` (how cockpits open: `compact`, the default, or `art`), `whole_scale`
   (1: the art only at whole factors, pixel-exact), `side_width`, `orbit_height`,
   `agents_split` (the desk's columns, as fractions).
 - **Fonts**: the terminals, the explorer and the monitors use Unifont, or
