@@ -788,6 +788,19 @@ static void TestShips(void)
         TEST_Release(); Frame();
     }
     TEST_Expect("- goes back, 1x the smallest", APP.mono.scale == 1);
+    // Options > Music: off is kept in settings.ini, on again too
+    Vector2 music = { options.x, KC_MENU_H + KC_ROW_H * 2.5f };
+    for (int i = 0; i < 2; i++) {
+        TEST_IN.mouse = music; Frame();
+        TEST_Click(music); Frame();
+        TEST_Release(); Frame();
+        KC_SettingsLoad(&kept);
+        TEST_Expect(i == 0 ? "Options > Music: off, kept" : "Music: on again, kept",
+            APP.settings.music_on == (i == 1) && kept.music_on == (i == 1));
+        TEST_IN.mouse = options; Frame();
+        TEST_Click(options); Frame();
+        TEST_Release(); Frame();
+    }
     TEST_Click(options); Frame();
     TEST_Release(); Frame();
 

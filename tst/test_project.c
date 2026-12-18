@@ -84,9 +84,11 @@ static void TestWorkspace(void)
     settings.width = 1000;
     CHECK(!settings.clock_24h);
     settings.clock_24h = true;
+    CHECK(settings.music_on);                               // Music on by default
+    settings.music_on = false;
     CHECK(KC_SettingsSave(&settings));
     KC_SettingsLoad(&settings);
-    CHECK(settings.clock_24h && settings.font_scale == 1.5f && settings.width == 1000 && !settings.fullscreen);
+    CHECK(!settings.music_on && settings.clock_24h && settings.font_scale == 1.5f && settings.width == 1000 && !settings.fullscreen);
 }
 
 static void TestCommands(void)
