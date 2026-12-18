@@ -1699,7 +1699,10 @@ static void KC_MainScreen(int index, Rectangle screen)
         else GUI_SetFocus(cockpit->input);
     }
     // Its tasks, as its Claude Code reports them; a commander has none
-    if (!session->commander) KC_CockpitTasks(index, embedded ? Clamp(floorf(screen.height * 0.25f / row), 3, 8) : fmaxf(2, floorf(screen.height * 0.3f / row)));
+    // Compact, the only place they are: more of the height
+    float share = cockpit->art ? 0.25f : 0.4f;
+    if (!session->commander) KC_CockpitTasks(index, embedded ? Clamp(floorf(screen.height * share / row), 3, cockpit->art ? 8 : 16)
+                                                             : fmaxf(2, floorf(screen.height * (share + 0.05f) / row)));
     GUI_GridForXY(0, row, 0);
     // Not taken by Claude Code: back into the field, to send again or change
     if (session->outbox_state == EKC_Outbox_Failed && cockpit->input[0] == '\0') {
@@ -1967,16 +1970,15 @@ static void KC_CockpitNextMode(int index)
 }
 
 // A compact cockpit, docked or in a window: only ImKairos controls on the
-// grid, in the IDE's colors. The ship and its state, its buttons, the
-// main monitor's contents at the left, the worktree and the systems at the
-// right.
+// grid, in the IDE's colors. The ship and its state, its buttons, and the
+// main monitor's contents in all of the rest: its tasks are its progress.
 static void KC_CockpitCompact(GUI_Window *window, int index)
 {
     KC_Session *session = &APP.sessions[index];
     KC_Cockpit *cockpit = &SPACE.cockpits[index];
     Rectangle area      = window->workspace;
     KC_SCREEN           = KC_IDE_COLORS;
-    // Narrow (a column of the desk): the monitors one over the other
+    // Narrow (a column of the desk): fewer columns of buttons
     bool narrow = area.width < 760;
     GUI_GridReset(area);
     GUI_GridForCols(narrow ? 4 : 8, KC_ROW_H);
@@ -2004,20 +2006,12 @@ static void KC_CockpitCompact(GUI_Window *window, int index)
                 KC_CockpitLabel(index, b, false) != NULL ? KC_CockpitLabel(index, b, false) : labels[b], NULL))
             KC_SpaceButton(index, b);
     }
+    // The main monitor, all of the rest: its tasks are the progress (no
+    // second monitor with them again)
     GUI_GridForXY(0, -120, 0);
     Rectangle body = GUI_GridNextY();
-    Rectangle main, progress;
-    if (narrow) {
-        float low = fminf(12 * APP.mono.ch, body.height * 0.34f);
-        main     = (Rectangle){ body.x, body.y + 2, body.width, body.height - low - 6 };
-        progress = (Rectangle){ body.x, main.y + main.height + 4, body.width, low };
-    } else {
-        float side = fminf(360, body.width * 0.36f);
-        main     = (Rectangle){ body.x, body.y + 2, body.width - side - 4, body.height - 2 };
-        progress = (Rectangle){ body.x + body.width - side, body.y + 2, side, body.height - 2 };
-    }
-    KC_MainScreen(index, main);
-    KC_ProgressScreen(index, progress);
+    SPACE.cockpits[index].progress_rect = (Rectangle){ 0 };
+    KC_MainScreen(index, (Rectangle){ body.x, body.y + 2, body.width, body.height - 2 });
 }
 
 // A ship's cockpit window: maximized, the art scaled to fit (nearest-neighbor;

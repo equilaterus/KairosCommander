@@ -787,12 +787,7 @@ void KC_DeskResetLayout(void)
     KC_AppStatus(false, "Layout: the three columns, as at first");
 }
 
-// The two cockpit columns share their edge (both shown), or one is alone
-static bool KC_DeskCockpitsSplit(void)
-{
-    const Rectangle *rects = GUI_CTX.state->dock_rects;
-    return fabsf(rects[KC_SLOT_AGENT_A].x + rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].x) < 0.0001f;
-}
+#define KC_DESK_MARGIN      0.025f      // Around a cockpit column alone, of the width (half of it above and below)
 
 // A slot with a window docked and in sight
 static bool KC_DeskSlotShown(int slot)
@@ -801,8 +796,18 @@ static bool KC_DeskSlotShown(int slot)
     return window != NULL && !window->minimized;
 }
 
+// The two cockpit columns shown and sharing their edge, the user's split
+static bool KC_DeskCockpitsSplit(void)
+{
+    const Rectangle *rects = GUI_CTX.state->dock_rects;
+    return KC_DeskSlotShown(KC_SLOT_AGENT_A) && KC_DeskSlotShown(KC_SLOT_AGENT_B)
+        && fabsf(rects[KC_SLOT_AGENT_A].x + rects[KC_SLOT_AGENT_A].width - rects[KC_SLOT_AGENT_B].x) < 0.0001f;
+}
+
 // Before the windows, each frame: a cockpit column alone (the other without
-// a window) takes the width of both; with both, the split the user left
+// a window) takes the width of both, with a margin around it where the land
+// shows; the empty one lies in its right margin, so that the edge of the
+// right column is still there to drag. With both, the split the user left
 void KC_DeskFitCockpits(void)
 {
     if (GUI_CTX.state->dock_layout != EGUI_DockLayout_Custom) return;
@@ -812,8 +817,14 @@ void KC_DeskFitCockpits(void)
     if (KC_DeskCockpitsSplit()) APP.settings.agents_split = rects[KC_SLOT_AGENT_A].width / width;
     float split         = Clamp(APP.settings.agents_split, 0.1f, 0.9f) * width;
     bool a = KC_DeskSlotShown(KC_SLOT_AGENT_A), b = KC_DeskSlotShown(KC_SLOT_AGENT_B);
-    rects[KC_SLOT_AGENT_A] = (Rectangle){ 0, 0, a && !b ? width : split, 1 };
-    rects[KC_SLOT_AGENT_B] = b && !a ? (Rectangle){ 0, 0, width, 1 } : (Rectangle){ split, 0, width - split, 1 };
+    rects[KC_SLOT_AGENT_A] = (Rectangle){ 0, 0, split, 1 };
+    rects[KC_SLOT_AGENT_B] = (Rectangle){ split, 0, width - split, 1 };
+    if (a == b || APP.limits.width <= 0 || APP.limits.height <= 0) return;
+    float pixels    = floorf(fmaxf(8, APP.limits.width * KC_DESK_MARGIN));
+    float side      = pixels / APP.limits.width, top = pixels / 2 / APP.limits.height;
+    rects[a ? KC_SLOT_AGENT_A : KC_SLOT_AGENT_B] = (Rectangle){ side, top, width - 2 * side, 1 - 2 * top };
+    // Apart from the window's edge, which then is not one to drag
+    rects[a ? KC_SLOT_AGENT_B : KC_SLOT_AGENT_A] = (Rectangle){ width - side / 2, 0, side / 2, 1 };
 }
 
 // The windows as the user left them: the columns' sizes into the settings,

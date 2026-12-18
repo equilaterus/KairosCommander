@@ -353,8 +353,10 @@ static void TestDocking(void)
     DragTitle(start, SlotTarget(KC_SLOT_AGENT_B));
     TEST_Expect("dropping the editor on a column docks it", editor->docked && editor->dock_slot == KC_SLOT_AGENT_B);
     Frame();
-    TEST_Expect("alone in the cockpit columns it takes the width of both",
-        fabsf(editor->shape.x - a.x) < 1 && fabsf(editor->shape.x + editor->shape.width - orbit.x) < 1);
+    float margin = floorf(fmaxf(8, APP.limits.width * KC_DESK_MARGIN));
+    TEST_Expect("alone in the cockpit columns it takes the width of both, the land around it",
+        fabsf(editor->shape.x - a.x - margin) <= 1 && fabsf(orbit.x - margin - (editor->shape.x + editor->shape.width)) <= 1
+        && editor->shape.y >= a.y + margin / 2 - 1 && editor->shape.y + editor->shape.height <= a.y + a.height - margin / 2 + 1);
     DragTitle(TitlePoint(EKC_Win_Editor), (Vector2){ b.x + 40, b.y + 300 });
     TEST_Expect("dragging its title undocks it", !editor->docked);
     GUI_MinimizeWindow(editor->id); Frame();
@@ -385,7 +387,10 @@ static void TestDocking(void)
         fabsf(editor->shape.width - terminal->shape.width) <= 1 && editor->shape.x + editor->shape.width == terminal->shape.x);
     float half = editor->shape.width;
     GUI_MinimizeWindow(terminal->id); Frame();
-    TEST_Expect("the other minimized: the first takes both columns", fabsf(editor->shape.width - 2 * half) <= 2);
+    TEST_Expect("the other minimized: the first takes both columns, but its margins", fabsf(editor->shape.width - (2 * half - 2 * margin)) <= 2);
+    Vector2 right_edge = { orbit.x, orbit.y + 200 };
+    TEST_IN.mouse = right_edge; Frame();
+    TEST_Expect("the right column's edge still drags", GUI_CTX.temp->dock_split_at > 0);
     GUI_RestoreWindow(terminal->id); Frame();
     TEST_Expect("and both back at half", fabsf(editor->shape.width - half) <= 1 && fabsf(APP.settings.agents_split - KC_AGENTS_SPLIT) < 0.01f);
     GUI_UndockWindow(editor->id); GUI_UndockWindow(terminal->id);
@@ -1104,12 +1109,8 @@ static void TestShips(void)
     int first = SPACE.cockpits[0].tasks_first;
     Click((Rectangle){ tasks.x, tasks.y + (1 - first) * task_row, 80, task_row }); Frame();     // Left of the floating Terminal window
     TEST_Expect("a click on the second one shows its subtasks", SPACE.cockpits[0].tasks_open == 2);
-    // Under the conversation, no worktree nor systems: its progress, big
-    KC_Cockpit *seen = &SPACE.cockpits[0];
-    TEST_Expect("its progress: the tasks OK of all of them", seen->progress_rect.width > 0 && seen->progress_done == 1 && seen->progress_total == 4);
-    TEST_Expect("big: its percentage twice the text or more", seen->progress_scale >= 2);
-    TEST_Expect("beside the conversation, in the cockpit", !CheckCollisionRecs(seen->progress_rect, seen->tasks_rect)
-        && CheckCollisionRecs(seen->progress_rect, GUI_GetWindow(KC_SHIP_WIN_ID(0))->workspace));
+    // Compact, its tasks are its progress: no second monitor with them again
+    TEST_Expect("the tasks once: no progress monitor in the compact cockpit", SPACE.cockpits[0].progress_rect.width == 0);
     WriteTasks(session, "[>] Another\n"); Frames(40);
     TEST_Expect("another list: nobody asked for them", session->task_count == 1 && SPACE.cockpits[0].tasks_open == 0);
 
