@@ -27,7 +27,7 @@
 //   screen claude|chat       the selected cockpit's main monitor
 //   button BUILD|...|HANGAR  a button of the selected ship's cockpit
 //   integrate on|off         the selected ship's Integrate
-//   menu file|options|project a menu of the menu bar, open
+//   menu file|recent|options|project a menu of the menu bar, open (recent: its window)
 //   project dir              File > Change project, with that one
 //   rules agents|structure|tests|base|commander [y]   the Instructions window; y: scrolled, in pixels
 //   image N                  the selected ship's N-th image, in the image window
@@ -171,6 +171,7 @@ static void KC_ScriptRun(char *command)
     }
     else if (strcmp(command, "view") == 0)      { SPACE.orbit_tab = strncmp(argument, "hangar", 6) == 0 ? 1 : strncmp(argument, "stats", 5) == 0 ? 2 : strncmp(argument, "tasks", 5) == 0 ? 3 : 0; if (SPACE.orbit_tab == 1) SPACE.hangar_scroll = (float)atof(argument + 6); }
     else if (strcmp(command, "image") == 0)     KC_SpaceOpenImage(APP.session, atoi(argument) - 1);
+    else if (strcmp(command, "menu") == 0 && strcmp(argument, "recent") == 0) KC_DeskOpenRecent();
     else if (strcmp(command, "menu") == 0) {
         KC_MenuRequest = strcmp(argument, "options") == 0 ? &KC_MenuOptionsOwner
                        : strcmp(argument, "project") == 0 ? &KC_MenuProjectOwner : &KC_MenuFileOwner;
