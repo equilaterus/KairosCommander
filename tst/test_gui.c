@@ -1574,7 +1574,14 @@ static void TestTalk(void)
     WaitFor(VoiceRecords, 3);
     TEST_Click(Center(SPACE.talk_rect)); Frame();
     TEST_Expect("again: it writes", SPACE.voice.state != EKC_Voice_Recording && WaitFor(VoiceIdle, 3));
-    TEST_ExpectString("what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
+    Frames(2);
+    TEST_Expect("the prompt had text: it asks, nothing written over it", SPACE.voice_choose && strcmp(SPACE.new_prompt, "First") == 0
+        && GUI_OverlayOpenedBy(&SPACE.voice_choose));
+    KC_SpaceTalk(KC_TALK_NEW_SHIP);
+    TEST_Expect("no Talk until it is chosen", VoiceIdle() && APP.status_error && strstr(APP.status, "Choose first") != NULL);
+    Click(SPACE.choose_add_rect); Frames(2);
+    TEST_ExpectString("Add: what was said, after what there was", SPACE.new_prompt, "First Arregla el menú.");
+    TEST_Expect("the question gone", !SPACE.voice_choose && !GUI_OverlayOpenedBy(&SPACE.voice_choose));
     TEST_Expect("the recording is not kept", access(SPACE.voice.file, F_OK) != 0);
     // 5 s of silence, and the same after some words
     snprintf(path, sizeof(path), "%s/silence.raw", voice);
@@ -1596,6 +1603,9 @@ static void TestTalk(void)
     TEST_Expect("a pause after words is not the microphone", WaitFor(VoiceHeard, 3) && SPACE.voice.loud > 0 && !KC_SpaceVoiceDeaf());
     KC_SpaceTalk(KC_TALK_NEW_SHIP);
     TEST_Expect("and they are written", WaitFor(VoiceIdle, 3) && SPACE.voice.error[0] == '\0');
+    Frames(2);
+    Click(SPACE.choose_new_rect); Frames(2);
+    TEST_ExpectString("Only the new: instead of what there was", SPACE.new_prompt, "Arregla el menú.");
     snprintf(SPACE.new_prompt, sizeof(SPACE.new_prompt), "First Arregla el menú.");
     setenv("KC_TEST_SOUND", "/dev/zero", 1);
     KC_SpaceTalk(KC_TALK_NEW_SHIP); WaitFor(VoiceRecords, 3);

@@ -964,6 +964,7 @@ void KC_DeskFrame(GUI_State *state, bool update)
                 KC_DeskFitCockpits();
                 GUI_UpdateAndDrawWindows(APP.limits);
                 state->dock_layout = layout;
+                KC_SpaceTalkChoice();
                 // After the windows: its dropdowns over them (ImKairos's layers)
                 KC_DeskMenuBar();
                 KC_DeskCapture();
