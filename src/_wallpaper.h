@@ -7,7 +7,8 @@
 // ground in perspective, olive and gold grass in patches, and a river between
 // sandstone banks whose water shimmers by palette cycling; on the ground the
 // trees, rocks and bushes as sprites scaled by their distance, far to near,
-// each with its dithered shadow; now and then a ship or birds crossing.
+// each with its dithered shadow; a giant planet behind the clouds; now and
+// then a ship or birds crossing.
 // Its colors are the splash's: indigo shadows, gold light, no meadow green.
 //
 // The art is in assets/land, made by run/build-land-art.sh from Codex's
@@ -49,11 +50,12 @@ typedef struct {
 typedef struct {
     Color           palette[256];
     unsigned char   *nearest;       // 32x32x32: the palette's index nearest to a color
-    Image           backdrop, trees, clouds, ships;     // The art; what is missing is not drawn
+    Image           backdrop, trees, clouds, planet, ships;     // The art; what is missing is not drawn
     Rectangle       tree_box[KC_LAND_TREES], cloud_box[KC_LAND_CLOUDS];
     int             width, height;
     unsigned        seed;
     int             horizon;        // The ground's first row
+    int             mountains;      // The side of the horizon's highest land: -1 left, 1 right
     Color           *sky;           // The sky alone
     Color           *land;          // What does not move; transparent where the sky shows
     unsigned char   *water;         // 0, or 1 + the pixel's step in the water's cycle
@@ -209,6 +211,7 @@ bool KC_LandLoad(KC_Land *land, const char *dir)
     land->backdrop  = KC_LandArt(dir, "backdrop.png");
     land->trees     = KC_LandArt(dir, "trees.png");
     land->clouds    = KC_LandArt(dir, "clouds.png");
+    land->planet    = KC_LandArt(dir, "planet.png");
     land->ships     = KC_LandArt(dir, "../space/ships.png");
     for (int i = 0; land->trees.data != NULL && i < KC_LAND_TREES; i++)    land->tree_box[i]  = KC_LandBox(&land->trees, i, KC_LAND_TREES);
     for (int i = 0; land->clouds.data != NULL && i < KC_LAND_CLOUDS; i++)  land->cloud_box[i] = KC_LandBox(&land->clouds, i, KC_LAND_CLOUDS);
@@ -306,11 +309,23 @@ static void KC_LandFreeMade(KC_Land *land)
     land->ship[0] = land->ship[1] = (Image){ 0 };
 }
 
-// Where the river is at a distance, in the world's units across
+// The nearest distance on the screen: the ground's last row
+static float KC_LandClosest(const KC_Land *land)
+{
+    return KC_LAND_EYE * KC_LAND_FOCAL * (float)land->width / (float)(land->height - land->horizon);
+}
+
+// Which side the near river turns to, and the near big tree stands on the other
+static float KC_LandSide(const KC_Land *land) { return KC_LandHash(1, 0, land->seed, 5) < 0.5f ? -1.0f : 1.0f; }
+
+// Where the river is at a distance, in the world's units across: far off it
+// comes from the middle of the view, meandering; near, it turns to a corner
 static float KC_LandRiver(const KC_Land *land, float z)
 {
-    float phase = KC_LandHash(0, 0, land->seed, 5) * 6.28f;
-    return (KC_LandHash(1, 0, land->seed, 5) - 0.5f) * 6 + 5.5f * sinf(z * 0.045f + phase) + 2.5f * sinf(z * 0.13f + phase * 2);
+    float phase  = KC_LandHash(0, 0, land->seed, 5) * 6.28f, nearest = KC_LandClosest(land);
+    float turn   = expf(-(z - nearest) / (nearest * 2.5f));
+    float across = KC_LandSide(land) * (0.36f * turn + 0.02f) + (0.05f + 0.02f * turn) * sinf(z * 0.08f + phase);
+    return across * z / KC_LAND_FOCAL;
 }
 
 // The ground: meadow in patches, lighter and hazier far away; the river with
@@ -321,7 +336,7 @@ static void KC_LandGround(KC_Land *land, unsigned char *tone)
     float focal = KC_LAND_FOCAL * (float)w;
     for (int y = land->horizon; y < h; y++) {
         float z = KC_LAND_EYE * focal / ((float)(y - land->horizon) + 0.5f);
-        float river = KC_LandRiver(land, z), half = 1.05f + 0.004f * z;
+        float river = KC_LandRiver(land, z), half = 0.55f + 0.006f * z;
         float far   = fminf(1, z / KC_LAND_FAR);
         for (int x = 0; x < w; x++) {
             float wx = ((float)x + 0.5f - (float)w / 2) * z / focal;
@@ -338,7 +353,7 @@ static void KC_LandGround(KC_Land *land, unsigned char *tone)
             // The banks: sandstone in broken slabs, lit on top, violet in
             // their cracks, dark where the water meets them
             float bank = KC_LandNoise(wx * 0.6f, z * 0.35f, land->seed, 11);
-            float wide = 0.2f + fminf(0.7f, 1.3f * bank * bank) + 0.004f * fminf(z, KC_LAND_FAR);
+            float wide = 0.15f + fminf(0.3f, 0.8f * bank * bank) + 0.004f * fminf(z, KC_LAND_FAR);
             if (at < half + wide) {
                 // Flat colors, not dithered: slabs, a violet crack between them
                 float slab = KC_LandNoise(wx * 2.2f, z * 1.4f, land->seed, 7);
@@ -384,20 +399,24 @@ static void KC_LandThings(KC_Land *land, unsigned char *tone)
     if (land->trees.data == NULL) return;
     int w = land->width, h = land->height;
     float focal = KC_LAND_FOCAL * (float)w;
-    float nearest = KC_LAND_EYE * focal / (float)(h - land->horizon);
+    float nearest = KC_LandClosest(land);
     int   count = 0, wanted = 420;
-    KC_LandThing *things = (KC_LandThing *)malloc(sizeof(KC_LandThing) * (size_t)(wanted + 16));    // And the near ones and a mushroom
+    KC_LandThing *things = (KC_LandThing *)malloc(sizeof(KC_LandThing) * (size_t)(wanted + 24));    // And the near ones, the frame and a mushroom (16)
     if (things == NULL) return;
     for (int i = 0; i < wanted * 6 && count < wanted; i++) {
         float z   = nearest * 2.2f * powf(KC_LAND_FAR * 0.8f / (nearest * 2.2f), powf(KC_LandHash(i, 0, land->seed, 20), 0.7f));
         float wx  = (KC_LandHash(i, 1, land->seed, 20) - 0.5f) * 1.3f * (float)w * z / focal;
         float kind = KC_LandHash(i, 2, land->seed, 20);
-        float woods = KC_LandFbm(wx * 0.035f, z * 0.035f, land->seed, 21);
-        if (fabsf(wx - KC_LandRiver(land, z)) < 3.2f + 0.01f * z) continue;
+        float off   = fabsf(wx - KC_LandRiver(land, z));
+        if (off < 2.4f + 0.01f * z) continue;
+        // Woods by patches, and along the river: its banks are wooded, so
+        // the middle of the view is trees and water, not an empty meadow
+        float woods = KC_LandFbm(wx * 0.035f, z * 0.035f, land->seed, 21) + (z > nearest * 7 ? 0.3f * expf(-off / 5.0f) : 0);
         KC_LandThing t = { z, wx, 0, 0 };
-        // The foreground is open in the middle, as a fairway: near things only to the sides
+        // In three planes: near, trees only to the sides; in the middle the
+        // river between its woods, far enough that the mountains show above
         float across = fabsf(wx * focal / z) / (float)w;
-        if (z < nearest * 9 && across < 0.22f + 0.1f * KC_LandHash(i, 8, land->seed, 20)) continue;
+        if (z < nearest * 7 && across < 0.30f + 0.08f * KC_LandHash(i, 8, land->seed, 20)) continue;
         if (kind < 0.05f)       { t.sprite = KC_LAND_ROCK; t.tall = 1.4f + 1.4f * KC_LandHash(i, 3, land->seed, 20); }
         else if (kind < 0.10f)  { t.sprite = KC_LAND_BUSH; t.tall = 1.0f + 0.8f * KC_LandHash(i, 3, land->seed, 20); }
         else {
@@ -416,6 +435,22 @@ static void KC_LandThings(KC_Land *land, unsigned char *tone)
         bool rock = KC_LandHash(i, 3, land->seed, 24) < 0.45f;
         things[count++] = (KC_LandThing){ z, wx, rock ? KC_LAND_ROCK : KC_LAND_BUSH, (rock ? 0.5f : 0.6f) + 0.5f * KC_LandHash(i, 4, land->seed, 24) };
     }
+    // A big tree near, on the side the river does not turn to, cut by the
+    // screen's edge: it frames the view, as the splash's window does
+    {
+        float tall = 6.0f, z = tall * focal / ((float)h * 0.62f), across = 0.47f + 0.05f * KC_LandHash(0, 1, land->seed, 25);
+        int   pick = KC_LandHash(0, 2, land->seed, 25) < 0.5f ? 1 : 2 + (KC_LandHash(0, 3, land->seed, 25) < 0.5f);
+        things[count++] = (KC_LandThing){ z, -KC_LandSide(land) * across * z / KC_LAND_FOCAL, pick, tall };
+    }
+    // Foliage in the bottom corner on the big tree's side, its foot under
+    // the screen's edge: the foreground's frame
+    // (as big as painted at the most, a third of it under the edge)
+    for (int i = 0; i < 2; i++) {
+        float size = fminf(land->tree_box[KC_LAND_BUSH].height * 0.95f, (float)h * 0.3f) * (1 - 0.25f * (float)i);
+        float z    = KC_LAND_EYE * focal / ((float)(h - land->horizon) + size * (0.3f - 0.15f * (float)i));
+        float across = 0.30f + 0.13f * (float)i + 0.05f * KC_LandHash(i, 1, land->seed, 26);
+        if (size > 4) things[count++] = (KC_LandThing){ z, -KC_LandSide(land) * across * z / KC_LAND_FOCAL, KC_LAND_BUSH, size * z / focal };
+    }
     // Now and then a giant mushroom on the plain, far off (the biggest are
     // in the painted horizon)
     if (KC_LandHash(9, 0, land->seed, 23) < 0.5f) {
@@ -431,7 +466,8 @@ static void KC_LandThings(KC_Land *land, unsigned char *tone)
             float cx   = (float)w / 2 + things[i].wx * focal / things[i].z;
             int   tall = (int)(things[i].tall * focal / things[i].z + 0.5f);
             int   wide = (int)((float)tall * box.width / box.height + 0.5f);
-            if (tall < 2 || tall > h / 2 || cx + (float)wide < 0 || cx - (float)wide > (float)w) continue;
+            // Never bigger than painted (its pixels would show doubled) nor than most of the screen
+            if (tall < 2 || tall > (int)box.height || tall > h * 7 / 10 || cx + (float)wide < 0 || cx - (float)wide > (float)w) continue;
             if (pass == 0) {
                 // Its shadow on the grass, toward the lower right (the light
                 // is up to the left): darker in the middle, dithered at its edge
@@ -472,22 +508,40 @@ static void KC_LandBackdrop(KC_Land *land)
     if (land->backdrop.data == NULL) return;
     Image *b = &land->backdrop;
     int top = land->horizon - b->height, spare = b->width - land->width, shift = 0;
-    // Of the stretches, one whose edges cut no mushroom (the fewest of their
-    // red caps' pixels on its first and last columns) and, of those, one that
-    // shows the most of them; the seed's among equals
-    int *red = (int *)calloc((size_t)b->width, sizeof(int));
-    for (int x = 0; red != NULL && x < b->width; x++)
+    // Of the stretches, one whose edges cut no mushroom and, of those, one
+    // with its highest land in a third at a side (mountains to one side, the
+    // middle open to the distance); the seed's among equals. A mushroom is
+    // found by its shape, not its color (a far one is hazy): under its cap
+    // there is sky, a column of land, sky and land again; a mesa has none
+    int *under = (int *)calloc((size_t)b->width, sizeof(int)), *tall = (int *)calloc((size_t)b->width, sizeof(int));
+    for (int x = 0; under != NULL && tall != NULL && x < b->width; x++)
         for (int y = 0; y < b->height; y++) {
-            Color c = ((Color *)b->data)[y * b->width + x];
-            red[x] += c.a && c.r > 210 && c.g < 75 && c.b < 90;     // A cap's red, not a mesa's
+            bool solid = ((Color *)b->data)[y * b->width + x].a != 0;
+            if (solid && tall[x] == 0) tall[x] = b->height - y;
+            else if (!solid && tall[x] > 0) under[x]++;
         }
-    for (int at = 0, best = 1 << 30; red != NULL && at <= spare; at++) {
-        int seen = 0;
-        for (int x = at; x < at + land->width; x++) seen += red[x];
-        int score = (red[at] + red[at + land->width - 1]) * 100000 - seen * 100 + (int)(KC_LandHash(at, 0, land->seed, 30) * 99);
-        if (score < best) { best = score; shift = at; }
+    // The caps: runs of such columns (gaps of 3 at most) 5 or more wide, and
+    // runs less than 50 apart together (a cap's two sides, its stem between)
+    int caps[16][2], cap_count = 0, run = -1, run_end = -1;
+    for (int x = 0; under != NULL && x <= b->width; x++) {
+        bool hollow = x < b->width && under[x] >= 2;
+        if (run >= 0 && (hollow || (x < b->width && x - run_end <= 3))) { if (hollow) run_end = x; continue; }
+        if (run >= 0 && run_end - run >= 4) {
+            if (cap_count > 0 && run - caps[cap_count - 1][1] < 50) caps[cap_count - 1][1] = run_end;
+            else if (cap_count < 16) { caps[cap_count][0] = run; caps[cap_count][1] = run_end; cap_count++; }
+        }
+        run = hollow ? x : -1;
+        run_end = x;
     }
-    free(red);
+    for (int at = 0, best = 1 << 30; under != NULL && tall != NULL && at <= spare; at++) {
+        int third = land->width / 3, left = 0, right = 0, cut = 0, end = at + land->width - 1;
+        for (int x = 0; x < third; x++) { left += tall[at + x]; right += tall[end - x]; }
+        for (int c = 0; c < cap_count; c++) cut += (caps[c][0] < at && at <= caps[c][1]) + (caps[c][0] <= end && end < caps[c][1]);
+        int score = cut * 100000 - (left > right ? left : right) / third * 100 + (int)(KC_LandHash(at, 0, land->seed, 30) * 400);
+        if (score < best) { best = score; shift = at; land->mountains = left > right ? -1 : 1; }
+    }
+    free(under);
+    free(tall);
     for (int y = 0; y < b->height; y++) {
         int ly = top + y;
         if (ly < 0 || ly >= land->height) continue;
@@ -508,7 +562,7 @@ void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
     land->seed   = seed;
     land->step   = -1;
     // The ground from a little under the middle; the horizon's art over it
-    land->horizon = (int)((float)height * 0.52f);
+    land->horizon = (int)((float)height * 0.55f);
     if (land->backdrop.data != NULL && land->horizon - land->backdrop.height < height / 6) land->horizon = height / 6 + land->backdrop.height;
     if (land->horizon > height - 8) land->horizon = height - 8;
     size_t n = (size_t)width * (size_t)height;
@@ -526,6 +580,16 @@ void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
     }
     KC_LandGround(land, tone);
     KC_LandBackdrop(land);
+    // The giant planet, high on the side away from the mountains, behind
+    // everything else in the sky: the clouds drift in front of it
+    if (land->planet.data != NULL) {
+        int   size = (int)fminf((float)land->planet.width, fminf((float)height * 0.42f, (float)width * 0.3f));
+        Image disc = KC_LandScale(land, &land->planet, (Rectangle){ 0, 0, (float)land->planet.width, (float)land->planet.height },
+                                  size, size * land->planet.height / land->planet.width, false);
+        float x = (float)width * (0.5f - (float)land->mountains * (0.27f + 0.06f * KC_LandHash(4, 0, seed, 44))) - (float)disc.width / 2;
+        KC_LandBlit(land->sky, width, height, &disc, (int)x, (int)((float)land->horizon * (0.06f + 0.08f * KC_LandHash(4, 1, seed, 44))), land->horizon);
+        UnloadImage(disc);
+    }
     KC_LandThings(land, tone);
     free(tone);
     // Clouds: bigger and faster the higher, small and slow by the horizon
@@ -610,8 +674,8 @@ bool KC_LandFrame(KC_Land *land, double time)
 void KC_LandFree(KC_Land *land)
 {
     KC_LandFreeMade(land);
-    Image *art[4] = { &land->backdrop, &land->trees, &land->clouds, &land->ships };
-    for (int i = 0; i < 4; i++) if (art[i]->data != NULL) UnloadImage(*art[i]);
+    Image *art[5] = { &land->backdrop, &land->trees, &land->clouds, &land->planet, &land->ships };
+    for (int i = 0; i < 5; i++) if (art[i]->data != NULL) UnloadImage(*art[i]);
     free(land->nearest);
     memset(land, 0, sizeof(*land));
 }

@@ -1703,6 +1703,7 @@ static void TestWallpaper(void)
 {
     static KC_Land land, same;
     TEST_Expect("the land's art loads", KC_LandLoad(&land, KC_LAND_DIR) && KC_LandLoad(&same, KC_LAND_DIR));
+    TEST_Expect("with its giant planet", land.planet.data != NULL && land.planet.width > 60);
     KC_LandMake(&land, 320, 200, 7);
     KC_LandMake(&same, 320, 200, 7);
     TEST_Expect("a frame is made", KC_LandFrame(&land, 1.0) && KC_LandFrame(&same, 1.0));
