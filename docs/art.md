@@ -113,6 +113,16 @@ so wide that the land would be wider than five sixths of its horizon (so it is
 never repeated, and there is room to choose a stretch of it that cuts no
 mushroom: `KC_LandBackdrop` looks at the caps' red on its edges).
 
+## Composition
+
+In three planes, as the splash's window: far, the horizon's stretch with its
+highest land in a third at one side (`land->mountains`) and the planet high
+on the other; in the middle, the river coming out of the view's middle
+between wooded banks, far enough that the mountains show above them; near,
+an open meadow with rocks and bushes, the river turning to one bottom corner
+(`KC_LandSide`) and, on the other side, a big tree and foliage cut by the
+screen's edges, framing it.
+
 ## What moves
 
 Only the sky and the water, at `KC_LAND_FPS` steps a second; the land itself
@@ -140,6 +150,9 @@ first, the rest from it, as edits or with it as the technique reference:
   pines. Each one's foot is finished (roots on a tuft of grass), never cut by
   a straight line. The order is the program's (`KC_LAND_MUSHROOM`...).
 - `clouds.png`: 6 cumulus painted like the painting's.
+- `planet.png`: an edit of the painting with only its giant planet, made
+  whole where clouds covered it; the program paints it high in the sky, on
+  the side away from the mountains, and the clouds drift in front of it.
 
 A new master: `sh run/illustrate.sh assets/land/raw/NAME.png PROMPT.txt
 REFERENCE.png...`, which runs Codex signed in with the user's ChatGPT account.
@@ -153,7 +166,8 @@ program loads:
    box holds it; one outside every box goes), in reading order, half Codex's
    size, standing on the bottom of equal cells of one strip;
 3. drops what the key left floating in the backdrop and cuts its band, from
-   the highest mesa down to half the painting, to 120 pixels high;
+   the highest mesa down to half the painting, to 120 pixels high; cuts the
+   planet round, 140 pixels wide;
 4. makes `palette.png`: the first 48 colors reserved (`KC_LandRamps`: 16 sky,
    12 water cycle, 16 grass, 4 shore), the other 208 by median cut of the art,
    and remaps every piece to it.
