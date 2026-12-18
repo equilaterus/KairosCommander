@@ -456,6 +456,15 @@ void KC_DeskShowProject(const char *path)
     KC_AppShowWindow(EKC_Win_Explorer);
 }
 
+// Text in the menu bar, centered on its height as a button's: GUI_Text puts it
+// at the top
+static void KC_MenuText(Rectangle shape, EGUI_ThemeColor colors, const char *text)
+{
+    GUI_Box box  = GUI_MakeBoxColor(shape, colors);
+    box.shape.y  = GUI_TextCenterY(shape, box.opt.font) - GUI_GetFontSetup(box.opt.font)->border * GUI_CTX.state->scale;
+    GUI_Text(box, text);
+}
+
 // The time at the right end of the bar. Its AM/PM is a button: 24 hours, where
 // it says 24H, and back
 static void KC_MenuClock(Rectangle bar)
@@ -464,9 +473,9 @@ static void KC_MenuClock(Rectangle bar)
     const struct tm *local = localtime(&now);
     if (local == NULL) return;
     Rectangle half  = { bar.width - KC_CLOCK_HALF_W, 0, KC_CLOCK_HALF_W, KC_MENU_H };
-    Rectangle hours = { half.x - KC_CLOCK_TIME_W, -3, KC_CLOCK_TIME_W, KC_MENU_H };    // Level with the button's text
+    Rectangle hours = { half.x - KC_CLOCK_TIME_W, 0, KC_CLOCK_TIME_W, KC_MENU_H };
     int hour = APP.settings.clock_24h ? local->tm_hour : (local->tm_hour + 11) % 12 + 1;
-    GUI_Text(GUI_MakeBoxColor(hours, KC_LOOK_MENU), TextFormat(APP.settings.clock_24h ? "%02d:%02d" : "%2d:%02d", hour, local->tm_min));
+    KC_MenuText(hours, KC_LOOK_MENU, TextFormat(APP.settings.clock_24h ? "%02d:%02d" : "%2d:%02d", hour, local->tm_min));
     if (GUI_Button(GUI_MakeBoxColor(half, KC_LOOK_MENU), APP.settings.clock_24h ? "24H" : local->tm_hour < 12 ? "AM" : "PM", NULL)) {
         APP.settings.clock_24h = !APP.settings.clock_24h;
         KC_SettingsSave(&APP.settings);
@@ -493,11 +502,11 @@ static void KC_DeskMenuBar(void)
     float message_w = bar.width - KC_MENU_COUNT * 96 - 24 - KC_CLOCK_TIME_W - KC_CLOCK_HALF_W - KC_PAD_W;
     if (APP.status[0] != '\0' && GetTime() - APP.status_time < 8) {
         Rectangle status = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
-        GUI_Text(GUI_MakeBoxColor(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU), APP.status);
+        KC_MenuText(status, APP.status_error ? KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Red) : KC_LOOK_MENU, APP.status);
     } else if (APP.version[0] != '\0') {
         // Never forgotten which version it is
         Rectangle version = { KC_MENU_COUNT * 96 + 16, 0, message_w, KC_MENU_H };
-        GUI_Text(GUI_MakeBoxColor(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange)),
+        KC_MenuText(version, KC_TextTheme(KC_LOOK_MENU, EGUI_ThemeColor_Orange),
             TextFormat("Trying %s, not merged to %s", APP.version, APP.version_home));
     }
 }
