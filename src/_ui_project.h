@@ -211,15 +211,14 @@ static void KC_DrawPlainTop(const GUI_Window *window)
     GUI_DrawPattern(in, EGUI_Pattern_Diagonal, SnapFloat(FloatMax(1, GUI_CTX.state->scale)));
 }
 
-// The Home tab: the IDE's picture as wide as the window, with room below for
-// what to do without a project
+// The Home tab: the IDE's picture as wide as the window, nothing else (what
+// to do without a ship is told in Files and Git)
 static void KC_ProjectWelcome(void)
 {
     if (!IsTextureValid(APP.splash)) return;
     Rectangle room  = GUI_GridAvailable(GUI_CTX.temp->grid.current_workspace);
     float height    = room.width * APP.splash.height / APP.splash.width;
-    float below     = APP.project_open ? 0 : KC_ROW_H * 3;
-    GUI_GridForXY(0, fmaxf(KC_ROW_H, fminf(height, room.height - below)), 0);
+    GUI_GridForXY(0, fmaxf(KC_ROW_H, fminf(height, room.height)), 0);
     GUI_Image(APP.splash, GUI_GridNextY());
 }
 
@@ -239,16 +238,20 @@ void KC_ExplorerContents(GUI_Window *window)
     GUI_GridForXY(0, GUI_TabStripHeight(GUI_GetFont()), 0);
     APP.shape_project_tabs = GUI_GridNextY();
     GUI_TabStrip(GUI_MakeBox(APP.shape_project_tabs), &strip);
-    if (APP.project_tab == EKC_ProjectTab_Home) KC_ProjectWelcome();
+    APP.shape_no_ship = (Rectangle){ 0 };
+    if (APP.project_tab == EKC_ProjectTab_Home) {
+        KC_ProjectWelcome();
+        return;
+    }
     if (!APP.project_open) {
         GUI_GridForXY(0, KC_ROW_H, 0);
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "No ship selected." : "No ships yet.");
         GUI_Text(GUI_MakeBox(GUI_GridNextY()), APP.session_count > 0 ? "Click a ship in the Orbit: its worktree shows here." : "Launch one: its worktree shows here.");
-        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextY(), EGUI_ThemeColor_Green), "New ship...", NULL))
+        APP.shape_no_ship = GUI_GridNextY();
+        if (GUI_Button(GUI_MakeBoxColor(APP.shape_no_ship, EGUI_ThemeColor_Green), "New ship...", NULL))
             KC_SpaceOpenNewShip(NULL);
         return;
     }
-    if (APP.project_tab == EKC_ProjectTab_Home) return;
     if (APP.project_tab == EKC_ProjectTab_Git) {
         KC_GitContents();
         return;
