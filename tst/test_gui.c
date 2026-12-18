@@ -1507,8 +1507,12 @@ static void TestTalkCockpit(void)
     TEST_Expect("not sent yet", !ClaudeRepeats());
     Click(cockpit->send_rect); Frames(2);
     TEST_Expect("Send gives it its Enter", WaitFor(ClaudeRepeats, 3));
-    session->state = EKC_Ship_Permission;
-    Click(cockpit->talk_rect); WaitFor(VoiceRecords, 3);
+    KC_SessionApplyEvent(session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"Which?\"}]}}");
+    APP.status[0] = '\0';
+    Click(cockpit->talk_rect); Frames(2);
+    TEST_Expect("Talk at a question: answer it first, what is said may not arrive", APP.status_error
+        && strstr(APP.status, "answer it first") != NULL && strstr(APP.status, "may not arrive") != NULL);
+    WaitFor(VoiceRecords, 3);
     Click(cockpit->talk_rect);
     TEST_Expect("not into a question of its", WaitFor(VoiceIdle, 3));
     TEST_ExpectString("it waits in the field", cockpit->input, "Arregla el menú.");
@@ -1516,6 +1520,8 @@ static void TestTalkCockpit(void)
     TEST_Expect("Send queues it, the question not answered", cockpit->input[0] == '\0' && session->outbox_state == EKC_Outbox_Queued
         && strcmp(session->outbox, "Arregla el menú.") == 0);
     KC_SessionOutboxClear(session);
+    KC_SessionApplyEvent(session, "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"AskUserQuestion\"}");
+    TEST_Expect("answered, it is no question any more", !session->question);
     session->state = EKC_Ship_Waiting;
     Click(cockpit->talk_rect); Frames(2);
     KC_SpaceCloseCockpit(0); Frames(2);

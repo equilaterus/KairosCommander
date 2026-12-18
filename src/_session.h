@@ -211,7 +211,8 @@ typedef struct {
     char            orders_done[600];       // What became of its last orders, a line each
     EKC_Ship        state;
     char            activity[160];          // What it is doing now
-    char            permission[200];        // The pending authorization
+    char            permission[200];        // The pending authorization, or question
+    bool            question;               // It is a question of Claude Code (AskUserQuestion): answered in its screen
     char            error[200];
     KC_Task         tasks[KC_MAX_TASKS];
     int             task_count;
@@ -890,6 +891,19 @@ static void KC_SessionToolSummary(const char *tool, const char *input, char *out
     snprintf(out, size, "%s%s%s", tool, shown[0] ? " " : "", shown);
 }
 
+// What it asks: its first question, and how many more
+static void KC_SessionQuestion(const char *input, char *out, size_t size)
+{
+    char text[180] = "";
+    int count = 0;
+    const char *first = input != NULL ? KC_JsonFirst(KC_JsonGet(input, "questions")) : NULL;
+    for (const char *item = first; item != NULL; item = KC_JsonNext(item)) count++;
+    if (first != NULL) KC_JsonField(first, "question", text, sizeof(text));
+    for (char *p = text; *p; p++) if (*p == '\n' || *p == '\t') *p = ' ';
+    if (count > 1)  snprintf(out, size, "%s (+%d)", text[0] ? text : "A question", count - 1);
+    else            snprintf(out, size, "%s", text[0] ? text : "A question");
+}
+
 static void KC_SessionTasks(KC_Session *session, const char *tool, const char *input)
 {
     char text[160], status[32], id[16];
@@ -959,6 +973,12 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
         snprintf(session->activity, sizeof(session->activity), "Thinking");
+    } else if (strcmp(event, "PreToolUse") == 0 && strcmp(tool, "AskUserQuestion") == 0) {
+        // Its dialog takes what is typed: nothing goes to it until answered
+        session->state      = EKC_Ship_Permission;
+        session->question   = true;
+        KC_SessionQuestion(input, session->permission, sizeof(session->permission));
+        snprintf(session->activity, sizeof(session->activity), "Asks you something");
     } else if (strcmp(event, "PreToolUse") == 0) {
         session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
@@ -971,8 +991,13 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
     } else if (strcmp(event, "PostToolUse") == 0 || strcmp(event, "PostToolUseFailure") == 0) {
         if (session->state == EKC_Ship_Permission) session->state = EKC_Ship_Working;
         session->permission[0] = '\0';
+    } else if (strcmp(event, "PermissionRequest") == 0 && strcmp(tool, "AskUserQuestion") == 0) {
+        session->state      = EKC_Ship_Permission;
+        session->question   = true;
+        KC_SessionQuestion(input, session->permission, sizeof(session->permission));
     } else if (strcmp(event, "PermissionRequest") == 0) {
-        session->state = EKC_Ship_Permission;
+        session->state      = EKC_Ship_Permission;
+        session->question   = false;
         if (input != NULL) KC_SessionToolSummary(tool, input, session->permission, sizeof(session->permission));
         else snprintf(session->permission, sizeof(session->permission), "%s", tool);
     } else if (strcmp(event, "Notification") == 0) {
@@ -1015,6 +1040,7 @@ void KC_SessionApplyEvent(KC_Session *session, const char *json)
         session->permission[0]  = '\0';
         snprintf(session->activity, sizeof(session->activity), "Claude Code exited");
     }
+    if (session->state != EKC_Ship_Permission) session->question = false;
 }
 
 static int KC_NameCompare2(const void *a, const void *b)

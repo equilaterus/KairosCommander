@@ -70,6 +70,24 @@ static void TestOutbox(void)
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}");
     CHECK(KC_SessionOutboxPut(&session, "next"));
     CHECK(KC_SessionOutboxStep(&session, true, 3.0) == EKC_OutboxStep_None);
+    KC_SessionOutboxClear(&session);
+
+    // Nor into a question of its (AskUserQuestion): the dialog would take it
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":["
+        "{\"question\":\"Which color?\",\"options\":[{\"label\":\"Red\"},{\"label\":\"Blue\"}]},{\"question\":\"Size?\"}]}}");
+    CHECK(session.state == EKC_Ship_Permission && session.question && strcmp(session.permission, "Which color? (+1)") == 0);
+    CHECK(KC_SessionWaitsForUser(&session));
+    CHECK(KC_SessionOutboxPut(&session, "next"));
+    CHECK(KC_SessionOutboxStep(&session, true, 3.0) == EKC_OutboxStep_None);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\",\"message\":\"waiting\"}");
+    CHECK(session.question && KC_SessionOutboxStep(&session, true, 3.0) == EKC_OutboxStep_None);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"AskUserQuestion\"}");
+    CHECK(session.state == EKC_Ship_Working && !session.question && session.permission[0] == '\0');
+    // Asked as an authorization it is still a question; another tool's is not
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{}}");
+    CHECK(session.question && strcmp(session.permission, "A question") == 0);
+    KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}");
+    CHECK(!session.question && strcmp(session.permission, "Bash ls") == 0);
     KC_SessionApplyEvent(&session, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"ok\"}");
     CHECK(KC_SessionOutboxStep(&session, true, 3.1) == EKC_OutboxStep_Type);
     CHECK(KC_SessionOutboxStep(&session, true, 3.5) == EKC_OutboxStep_Enter);

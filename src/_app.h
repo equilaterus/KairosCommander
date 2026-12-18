@@ -1464,6 +1464,7 @@ void KC_AppAnswerPermission(bool allow)
     KC_TermKey(&APP.terms[session->term], allow ? VTERM_KEY_ENTER : VTERM_KEY_ESCAPE, VTERM_MOD_NONE);
     session->state = allow ? EKC_Ship_Working : EKC_Ship_Waiting;
     session->permission[0] = '\0';
+    session->question = false;
     KC_AppStatus(false, allow ? "Authorized" : "Refused");
 }
 
@@ -1485,6 +1486,7 @@ static void KC_AppPollSessions(double now)
             && session->state != EKC_Ship_Dormant && session->state != EKC_Ship_Failed) {
             session->state = EKC_Ship_Dormant;
             session->permission[0] = '\0';
+            session->question = false;
             snprintf(session->activity, sizeof(session->activity), "Claude Code exited (%d)", APP.terms[session->term].exit_status);
         }
         // The instruction on its way: typed as a paste, Enter apart, so
@@ -1548,6 +1550,7 @@ bool KC_AppHandOver(void)
             session->last_event > 0 ? now - session->last_event : -1.0);
         fprintf(file, "activity %.*s\npermission %.*s\n", (int)strcspn(session->activity, "\n"), session->activity,
             (int)strcspn(session->permission, "\n"), session->permission);
+        if (session->question) fputs("question\n", file);
     }
     for (int i = 0; i < KC_MAX_TERMS && ok; i++) {
         if (!APP.term_used[i]) continue;
@@ -1574,6 +1577,7 @@ typedef struct {
     char            id[sizeof(((KC_Session *)0)->id)];
     char            activity[160], permission[200];
     int             term, state, ready, outbox, enters;
+    bool            question;
     double          since, outbox_time, event;
 } KC_HandoverShip;
 
@@ -1590,6 +1594,8 @@ static int KC_AppHandoverShips(FILE *file, KC_HandoverShip *ships, char *line, i
             snprintf(ships[count - 1].activity, sizeof(ships[0].activity), "%s", line + 9);
         else if (count > 0 && strncmp(line, "permission ", 11) == 0)
             snprintf(ships[count - 1].permission, sizeof(ships[0].permission), "%s", line + 11);
+        else if (count > 0 && strcmp(line, "question") == 0)
+            ships[count - 1].question = true;
     }
     return count;
 }
@@ -1665,6 +1671,7 @@ int KC_AppTakeOver(void)
         session->last_event     = ship->event >= 0 ? now - ship->event : 0;
         snprintf(session->activity, sizeof(session->activity), "%s", ship->activity);
         snprintf(session->permission, sizeof(session->permission), "%s", ship->permission);
+        session->question       = ship->question && session->state == EKC_Ship_Permission;
         if (session->outbox[0] != '\0' && ship->outbox > EKC_Outbox_Empty && ship->outbox <= EKC_Outbox_Failed) {
             session->outbox_state   = (EKC_Outbox)ship->outbox;
             session->outbox_enters  = ship->enters;

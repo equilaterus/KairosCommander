@@ -1405,6 +1405,14 @@ static void KC_TalkListening(bool listening)
     else            ResumeMusicStream(SPACE.music);
 }
 
+// Talking while it waits for an answer: what is said may not arrive
+static void KC_TalkWarnDialog(int index)
+{
+    const KC_Session *session = &APP.sessions[index];
+    KC_AppStatus(true, session->question ? "%s asks you something: answer it first, what you say may not arrive until then"
+                                         : "%s waits for an authorization: answer it first, what you say may not arrive until then", session->name);
+}
+
 // Nothing heard since it listens: Talk says so. Not a pause after words
 bool KC_SpaceVoiceDeaf(void)
 {
@@ -1482,6 +1490,12 @@ void KC_SpaceVoicePoll(void)
         }
     }
     if (recording && SPACE.voice.state != EKC_Voice_Recording) KC_TalkListening(false);
+    // Talking to a ship that asks something, from the start or since it
+    // asked: once, while it listens
+    static bool warned;
+    bool asks = recording && index >= 0 && APP.sessions[index].state == EKC_Ship_Permission;
+    if (asks && !warned) KC_TalkWarnDialog(index);
+    warned = asks || (warned && recording);
 }
 
 static void KC_TalkButton(int index, Rectangle shape)
@@ -1720,7 +1734,7 @@ static void KC_MainScreen(int index, Rectangle screen)
     int lines = 0;
     for (int m = 0; m < session->message_count; m++) lines += KC_ScreenWrap(session->messages[m].text, columns, NULL, NULL);
     // The instruction on its way, after the conversation, until Claude Code takes it
-    const char *outbox_state = session->outbox_state == EKC_Outbox_Queued ? (session->claude_ready ? "[waits: Claude Code is busy with a dialog]" : "[waits for Claude Code to start]")
+    const char *outbox_state = session->outbox_state == EKC_Outbox_Queued ? (session->claude_ready ? session->question ? "[waits: answer its question first]" : "[waits: Claude Code is busy with a dialog]" : "[waits for Claude Code to start]")
                              : session->outbox_state == EKC_Outbox_Empty || session->outbox_state == EKC_Outbox_Failed ? NULL : "[sending]";
     if (outbox_state != NULL) lines += KC_ScreenWrap(session->outbox, columns, NULL, NULL) + 1;
     int visible = (int)(conversation.height / APP.mono.ch);
@@ -1750,8 +1764,17 @@ static void KC_MainScreen(int index, Rectangle screen)
         }
     }
 
+    // A question of its, with its choices: answered in its screen, where
+    // they are; Talk there only waits in the field until then
+    if (permission && session->question) {
+        GUI_GridForCols(6, row + 6);
+        Rectangle what = GUI_GridNextXn(5);
+        DrawRectangleRec(what, (Color){ 60, 22, 16, 255 });
+        KC_ScreenText(TextFormat("ASKS: %s", session->permission), what.x + 4, what.y + 3, what.x + what.width - 4, KC_CRT_WHITE);
+        if (GUI_Button(GUI_MakeBoxColor(GUI_GridNextX(), EGUI_ThemeColor_Orange), "Answer", NULL)) KC_SpaceSetScreen(index, 2);
+    }
     // The authorization: ImKairos buttons answer Claude Code's prompt
-    if (permission) {
+    else if (permission) {
         GUI_GridForCols(6, row + 6);
         Rectangle what = GUI_GridNextXn(4);
         DrawRectangleRec(what, (Color){ 60, 22, 16, 255 });
