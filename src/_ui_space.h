@@ -1,7 +1,7 @@
 #pragma once
 // > MODULE: UI SPACE
 // Kairos Commander drawn as a 1993 PC space simulator: ImKairos windows
-// over its landscape wallpaper, on the desk's columns (_ui_desk.h): two
+// over its land wallpaper, on the desk's columns (_ui_desk.h): two
 // cockpits, the orbit over the project.
 //
 //   Orbit     a window with two tabs. Active: pixel art over space, a panel

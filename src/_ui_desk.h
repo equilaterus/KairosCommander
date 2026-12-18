@@ -887,11 +887,12 @@ static void KC_DeskSplash(double elapsed)
         dest, (Vector2){ 0, 0 }, 0, Fade(WHITE, opacity));
 }
 
-// The landscape behind every window (_wallpaper.h), made for the screen
-// divided by KC_WALLPAPER_PIXEL and drawn that much bigger: its pixels are the
-// art's, whole. When the screen changes size, the one there is stretched by a
-// whole factor to cover it until the size holds a moment; then the same
-// landscape (its seed) is made again for it
+// The land behind every window (_wallpaper.h), made for the screen divided by
+// KC_WALLPAPER_PIXEL and drawn that much bigger: its pixels are the art's,
+// whole. Its texture changes only when its animation takes a step. When the
+// screen changes size, the one there is stretched by a whole factor to cover
+// it until the size holds a moment; then the same land (its seed) is made
+// again for it
 #define KC_WALLPAPER_SETTLE_S   0.3
 
 static void KC_DeskWallpaper(void)
@@ -902,13 +903,17 @@ static void KC_DeskWallpaper(void)
     if (fits) APP.wallpaper_resized = 0;
     else if (APP.wallpaper_resized == 0) APP.wallpaper_resized = GetTime();
     if (!fits && (!IsTextureValid(APP.wallpaper) || GetTime() - APP.wallpaper_resized >= KC_WALLPAPER_SETTLE_S)) {
-        Image image = KC_WallpaperImage(width, height, APP.wallpaper_seed);
+        KC_LandMake(&APP.land, width, height, APP.wallpaper_seed);
         if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
+        Image image = GenImageColor(width, height, BLACK);
         APP.wallpaper = LoadTextureFromImage(image);
         UnloadImage(image);
+        SetTextureFilter(APP.wallpaper, TEXTURE_FILTER_POINT);
         APP.wallpaper_resized = 0;
     }
     if (!IsTextureValid(APP.wallpaper)) return;
+    if (APP.land.width == APP.wallpaper.width && APP.land.height == APP.wallpaper.height && KC_LandFrame(&APP.land, GetTime()))
+        UpdateTexture(APP.wallpaper, APP.land.pixels);
     float scale = ceilf(fmaxf(KC_WALLPAPER_PIXEL, fmaxf((float)GetScreenWidth() / APP.wallpaper.width, (float)GetScreenHeight() / APP.wallpaper.height)));
     DrawTextureEx(APP.wallpaper, (Vector2){ 0, 0 }, 0, scale, WHITE);
 }

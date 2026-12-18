@@ -1,61 +1,82 @@
 #pragma once
 // > MODULE: WALLPAPER
-// The desk's background: the splash's landscape in pixel art, all of it made
-// here, a new one for each seed, in the splash's own vivid colors. A blue sky
-// that pales to the horizon, a cratered planet, heaped clouds, buttes of
-// orange rock seen three-quarters (a sunlit side on the left, a purple shadow
-// side on the right, strata and cracks across the front), pines and autumn
-// trees, giant red mushrooms, a dense forest in the valley and a river down it
-// between the near cliffs. Lit from the top left. Whole tones of a few ramps,
-// dithered only where two meet, bluer the farther. Only raylib in it.
+// The desk's background: the splash's land drawn as early-1990s DOS golf
+// simulators drew their courses, in 256 colors. A banded sky with clouds that
+// drift, the faster the higher; the painted horizon (mesas, giant mushrooms, a
+// forest's edge) across it; under it the ground in perspective, meadow in
+// patches, and a river whose water shimmers by palette cycling; on the ground
+// the trees, boulders and mushrooms as sprites scaled by their distance, far
+// to near, each with its shadow; now and then a ship crossing the sky.
+//
+// The art is in assets/land, made by run/build-land-art.sh from Codex's
+// masters (docs/art.md, "Land"); all of it and what is drawn here share its
+// palette.png: 256 colors, the first KC_LAND_ART reserved for the sky, the
+// water's cycle, the grass and the shore. A new land for each seed, made for
+// the screen; then only the sky and the water change. Only raylib in it.
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include "raylib.h"
 
 // > INDEX
 #define KC_WALLPAPER_PIXEL  3       // Screen pixels per texel at the least: make it this much smaller
-Image   KC_WallpaperImage(int width, int height, unsigned seed);    // The caller unloads it
+#define KC_LAND_DIR         "assets/land"
+// The palette's reserved ramps: their first index and how many
+#define KC_LAND_SKY         0
+#define KC_LAND_SKY_N       16
+#define KC_LAND_WATER       16
+#define KC_LAND_WATER_N     12      // A cycle: each water pixel goes through all of them
+#define KC_LAND_GRASS       28
+#define KC_LAND_GRASS_N     16      // Dark to light, the last ones the far haze
+#define KC_LAND_SHORE       44
+#define KC_LAND_SHORE_N     4
+#define KC_LAND_ART         48      // From here, the art's own colors
+#define KC_LAND_TREES       8       // Sprites in trees.png
+#define KC_LAND_CLOUDS      6       // and in clouds.png
+#define KC_LAND_DRIFT       14      // Clouds in the sky at the most
+
+typedef struct {
+    Image       image;              // Made for its size, in the palette's colors
+    float       x, y, speed;        // Where it starts, in texels, and texels a second
+} KC_LandCloud;
+
+typedef struct {
+    Color           palette[256];
+    unsigned char   *nearest;       // 32x32x32: the palette's index nearest to a color
+    Image           backdrop, trees, clouds, ships;     // The art; what is missing is not drawn
+    Rectangle       tree_box[KC_LAND_TREES], cloud_box[KC_LAND_CLOUDS];
+    int             width, height;
+    unsigned        seed;
+    int             horizon;        // The ground's first row
+    Color           *sky;           // The sky alone
+    Color           *land;          // What does not move; transparent where the sky shows
+    unsigned char   *water;         // 0, or 1 + the pixel's step in the water's cycle
+    Color           *pixels;        // The frame
+    KC_LandCloud    drift[KC_LAND_DRIFT];
+    int             drift_count;
+    Image           ship[2];        // To the right, to the left
+    int             step;           // Of the last frame made
+} KC_Land;
+
+bool    KC_LandLoad(KC_Land *land, const char *dir);    // The art and its palette; false without it
+void    KC_LandMake(KC_Land *land, int width, int height, unsigned seed);
+bool    KC_LandFrame(KC_Land *land, double time);       // Its pixels at that time; false if they did not change
+void    KC_LandFree(KC_Land *land);
+void    KC_LandRamps(Color *palette);                   // The reserved ramps into a palette
+int     KC_LandNearest(const Color *palette, int first, int count, Color color);
 
 // > IMPLEMENTATION
 #ifdef IMPLEMENT_ALL
 
-// The ramps, dark to light, after the splash's colors
-static const Color KC_SCENE_SKY[]       = { { 22, 28, 84, 255 }, { 32, 48, 126, 255 }, { 44, 74, 168, 255 }, { 60, 106, 202, 255 }, { 88, 140, 224, 255 }, { 126, 172, 238, 255 }, { 170, 202, 246, 255 }, { 210, 226, 250, 255 } };
-static const Color KC_SCENE_PLANET[]    = { { 40, 42, 104, 255 }, { 66, 76, 150, 255 }, { 100, 116, 192, 255 }, { 138, 158, 222, 255 }, { 178, 196, 240, 255 }, { 220, 228, 252, 255 } };
-static const Color KC_SCENE_CLOUD[]     = { { 96, 92, 170, 255 }, { 128, 128, 200, 255 }, { 164, 168, 226, 255 }, { 202, 206, 244, 255 }, { 234, 236, 252, 255 }, { 255, 255, 255, 255 } };
-static const Color KC_SCENE_ROCK[]      = { { 52, 30, 76, 255 }, { 86, 46, 104, 255 }, { 132, 64, 104, 255 }, { 176, 80, 72, 255 }, { 212, 108, 62, 255 }, { 236, 146, 80, 255 }, { 248, 186, 116, 255 }, { 252, 220, 160, 255 } };
-static const Color KC_SCENE_PINE[]      = { { 10, 30, 34, 255 }, { 16, 54, 46, 255 }, { 28, 84, 54, 255 }, { 50, 116, 60, 255 }, { 92, 150, 64, 255 }, { 146, 182, 76, 255 } };
-static const Color KC_SCENE_GOLD[]      = { { 78, 50, 22, 255 }, { 150, 102, 30, 255 }, { 210, 158, 44, 255 }, { 244, 210, 90, 255 } };
-static const Color KC_SCENE_EMBER[]     = { { 80, 30, 26, 255 }, { 146, 58, 30, 255 }, { 204, 100, 38, 255 }, { 240, 152, 62, 255 } };
-static const Color KC_SCENE_WATER[]     = { { 36, 64, 150, 255 }, { 60, 104, 200, 255 }, { 100, 156, 232, 255 }, { 170, 212, 248, 255 }, { 240, 250, 255, 255 } };
-static const Color KC_SCENE_CAP[]       = { { 92, 18, 40, 255 }, { 148, 28, 44, 255 }, { 200, 46, 50, 255 }, { 232, 78, 66, 255 }, { 248, 126, 102, 255 } };
-static const Color KC_SCENE_SPOT[]      = { { 196, 160, 160, 255 }, { 236, 214, 200, 255 }, { 255, 244, 230, 255 } };
-static const Color KC_SCENE_STEM[]      = { { 90, 58, 76, 255 }, { 142, 102, 98, 255 }, { 196, 160, 128, 255 }, { 232, 208, 168, 255 } };
-#define KC_RAMP(ramp)   ramp, (int)(sizeof(ramp) / sizeof(ramp[0]))
-
-typedef struct {
-    Color       *pixels;
-    int         width, height;
-    unsigned    seed;
-    float       horizon;        // Where the sky meets the land, in texels
-    float       river;          // The river's middle at the valley's top
-    float       valley;         // The valley's top, where the river starts
-    Color       haze;           // What the far things fade into
-} KC_Scene;
-
-// A layer of land seen from the front: its top in each column
-typedef struct {
-    float       base, height;   // Its lowest top and how high it rises over it, in heights of the scene
-    float       block;          // The buttes' width, in heights of the scene; 0 rolling ground
-    float       haze;           // 0 near, 1 lost in the haze
-    float       valley;         // How much lower it is where the river goes
-    float       trees;          // Trees in clumps on its tops, 0 to 1
-    float       until;          // Drawn down to the next one's base (its top is never lower); 0 to the bottom
-    unsigned    what;
-} KC_Ridge;
+#define KC_LAND_FPS         12      // Steps of its animation a second
+#define KC_LAND_SHIP_S      40      // A ship crosses once in this long
+#define KC_LAND_FLOCK_S     30      // and a flock of birds
+#define KC_LAND_FOCAL       0.95f   // The camera's focal length, in widths of the screen
+#define KC_LAND_EYE         1.6f    // Its height over the ground, in the world's units (a tree is 3 to 6)
+#define KC_LAND_FAR         260.0f  // The ground goes this far, and then the horizon
 
 // 0 to 1, always the same for the same arguments
-static float KC_SceneHash(int x, int y, unsigned seed, unsigned what)
+static float KC_LandHash(int x, int y, unsigned seed, unsigned what)
 {
     unsigned hash = (unsigned)x * 374761393u + (unsigned)y * 668265263u + seed * 2246822519u + what * 3266489917u;
     hash = (hash ^ (hash >> 15)) * 2246822519u;
@@ -64,427 +85,452 @@ static float KC_SceneHash(int x, int y, unsigned seed, unsigned what)
 }
 
 // Smooth value noise, 0 to 1
-static float KC_SceneNoise(float x, float y, unsigned seed, unsigned what)
+static float KC_LandNoise(float x, float y, unsigned seed, unsigned what)
 {
     float fx = floorf(x), fy = floorf(y);
     int   ix = (int)fx, iy = (int)fy;
     float tx = x - fx, ty = y - fy;
     tx = tx * tx * (3 - 2 * tx);
     ty = ty * ty * (3 - 2 * ty);
-    float a = KC_SceneHash(ix, iy, seed, what),     b = KC_SceneHash(ix + 1, iy, seed, what);
-    float c = KC_SceneHash(ix, iy + 1, seed, what), d = KC_SceneHash(ix + 1, iy + 1, seed, what);
+    float a = KC_LandHash(ix, iy, seed, what),     b = KC_LandHash(ix + 1, iy, seed, what);
+    float c = KC_LandHash(ix, iy + 1, seed, what), d = KC_LandHash(ix + 1, iy + 1, seed, what);
     return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
 }
 
-static float KC_SceneFbm(float x, float y, unsigned seed, unsigned what, int octaves)
+static float KC_LandFbm(float x, float y, unsigned seed, unsigned what)
 {
-    float sum = 0, amplitude = 0.5f, total = 0;
-    for (int i = 0; i < octaves; i++) {
-        sum         += amplitude * KC_SceneNoise(x, y, seed, what + (unsigned)i * 101u);
-        total       += amplitude;
-        amplitude   *= 0.5f;
-        x *= 2.03f;
-        y *= 2.03f;
-    }
-    return sum / total;
+    return 0.57f * KC_LandNoise(x, y, seed, what) + 0.29f * KC_LandNoise(x * 2.1f, y * 2.1f, seed, what + 1)
+         + 0.14f * KC_LandNoise(x * 4.3f, y * 4.3f, seed, what + 2);
 }
 
-static float KC_SceneClamp(float value, float low, float high) { return value < low ? low : value > high ? high : value; }
+static const int KC_LAND_BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 
-// A whole tone of the ramp for `value` (0 its darkest), dithered only in a
-// narrow seam where two tones meet
-static Color KC_SceneTone(const Color *ramp, int count, float value, int x, int y)
+// A whole tone of a ramp for `value`, dithered as the period did between two
+static int KC_LandTone(float value, int count, int x, int y)
 {
-    static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    float whole = floorf(value), part = KC_SceneClamp((value - whole - 0.5f) * 3.0f + 0.5f, 0, 1);
-    int   tone  = (int)whole + (part > ((float)bayer[y & 3][x & 3] + 0.5f) / 16.0f ? 1 : 0);
-    return ramp[tone < 0 ? 0 : tone >= count ? count - 1 : tone];
+    int tone = (int)floorf(value + ((float)KC_LAND_BAYER[y & 3][x & 3] + 0.5f) / 16.0f - 0.5f);
+    return tone < 0 ? 0 : tone >= count ? count - 1 : tone;
 }
 
-// Into the scene, faded `haze` toward its haze
-static void KC_ScenePut(KC_Scene *scene, int x, int y, Color color, float haze)
+// > PALETTE
+static void KC_LandRamp(Color *out, int count, const Color *keys, int key_count)
 {
-    if (x < 0 || y < 0 || x >= scene->width || y >= scene->height) return;
-    if (haze > 0) {
-        color.r = (unsigned char)(color.r + (scene->haze.r - color.r) * haze);
-        color.g = (unsigned char)(color.g + (scene->haze.g - color.g) * haze);
-        color.b = (unsigned char)(color.b + (scene->haze.b - color.b) * haze);
-    }
-    scene->pixels[y * scene->width + x] = color;
-}
-
-// > SKY
-static void KC_SceneSky(KC_Scene *scene)
-{
-    int count = (int)(sizeof(KC_SCENE_SKY) / sizeof(KC_SCENE_SKY[0]));
-    for (int y = 0; y < scene->height; y++) {
-        float value = (float)(count - 1) * powf(KC_SceneClamp((float)y / scene->horizon, 0, 1), 1.3f) + 0.3f;
-        for (int x = 0; x < scene->width; x++) KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_SKY), value, x, y), 0);
-    }
-}
-
-// Cratered and streaked, lit from the left, high on the right of the sky
-static void KC_ScenePlanet(KC_Scene *scene)
-{
-    float h = (float)scene->height, radius = h * (0.12f + 0.05f * KC_SceneHash(1, 0, scene->seed, 40));
-    float cx = (float)scene->width * (0.70f + 0.18f * KC_SceneHash(2, 0, scene->seed, 40));
-    float cy = h * (0.15f + 0.06f * KC_SceneHash(3, 0, scene->seed, 40));
-    for (int y = (int)(cy - radius) - 1; y <= (int)(cy + radius) + 1; y++)
-        for (int x = (int)(cx - radius) - 1; x <= (int)(cx + radius) + 1; x++) {
-            float nx = ((float)x + 0.5f - cx) / radius, ny = ((float)y + 0.5f - cy) / radius, d2 = nx * nx + ny * ny;
-            if (d2 > 1) continue;
-            float nz      = sqrtf(1 - d2);
-            float light   = -0.62f * nx - 0.38f * ny + 0.68f * nz;
-            // On the sphere: streaks along its latitude, darker maria, craters
-            float sx      = nx / (nz + 0.35f), sy = ny / (nz + 0.35f);
-            float streak  = KC_SceneNoise(sx * 1.5f, sy * 9, scene->seed, 41) - 0.5f;
-            float maria   = KC_SceneFbm(sx * 2.2f + 9, sy * 2.2f, scene->seed, 42, 3) - 0.5f;
-            float crater  = KC_SceneNoise(sx * 7, sy * 7, scene->seed, 43);
-            float value   = 0.4f + 5.0f * KC_SceneClamp(light, 0, 1) + 0.9f * streak + 2.2f * maria
-                          + (crater > 0.78f ? -0.9f : crater > 0.72f ? 0.7f : 0);
-            if (d2 > 0.86f && light > 0.2f) value += 1.0f;     // The lit limb
-            KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_PLANET), value, x, y), 0);
-        }
-}
-
-// Cumulus: a heap of puffs on a flat base, shaded under and on the right,
-// smaller and bluer toward the horizon
-static void KC_SceneClouds(KC_Scene *scene)
-{
-    float h = (float)scene->height, w = (float)scene->width;
-    int count = 5 + (int)(w / h * 3);
     for (int i = 0; i < count; i++) {
-        float near  = ((float)i + KC_SceneHash(i, 0, scene->seed, 50)) / (float)count;
-        float base  = scene->horizon - h * (0.05f + 0.40f * near);
-        float size  = h * (0.022f + 0.05f * near);
-        float span  = size * (3.0f + 4.0f * KC_SceneHash(i, 3, scene->seed, 50));
-        float cx    = (KC_SceneHash(i, 1, scene->seed, 50) * 1.2f - 0.1f) * w;
-        int   puffs = 5 + (int)(span / size * 1.3f);
-        if (puffs > 16) puffs = 16;
-        float px[16], py[16], pr[16], left = cx, right = cx, top = base;
-        for (int j = 0; j < puffs; j++) {
-            float along = (float)j / (float)(puffs - 1), heap = sinf(along * PI);
-            pr[j] = size * (0.35f + 0.65f * heap) * (0.75f + 0.5f * KC_SceneHash(i, 10 + j, scene->seed, 51));
-            px[j] = cx + (along - 0.5f) * span + (KC_SceneHash(i, 30 + j, scene->seed, 51) - 0.5f) * size * 0.6f;
-            py[j] = base - pr[j] * 0.55f - heap * size * (0.2f + 0.6f * KC_SceneHash(i, 50 + j, scene->seed, 51));
-            left  = fminf(left, px[j] - pr[j]);
-            right = fmaxf(right, px[j] + pr[j]);
-            top   = fminf(top, py[j] - pr[j]);
-        }
-        float tall = base - top;
-        for (int y = (int)top; y <= (int)base; y++)
-            for (int x = (int)left; x <= (int)right; x++) {
-                // The puff in front: the one the pixel is deepest in, the later
-                // (lower and nearer) ones first
-                float best = 0, nx = 0, ny = 0;
-                for (int j = 0; j < puffs; j++) {
-                    float dx = ((float)x + 0.5f - px[j]) / pr[j], dy = ((float)y + 0.5f - py[j]) / pr[j];
-                    float inside = 1 - sqrtf(dx * dx + dy * dy);
-                    if (inside > best) { best = inside; nx = dx; ny = dy; }
-                }
-                if (best <= 0) continue;
-                float low   = 1 - (base - (float)y) / tall;
-                float value = 4.2f - 1.6f * ny - 1.1f * nx - 2.6f * low * low;
-                KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_CLOUD), value, x, y), 0.35f * (1 - near));
+        float at = (float)i / (float)(count - 1) * (float)(key_count - 1);
+        int   k  = (int)at >= key_count - 1 ? key_count - 2 : (int)at;
+        float t  = at - (float)k;
+        out[i] = (Color){ (unsigned char)(keys[k].r + (keys[k + 1].r - keys[k].r) * t), (unsigned char)(keys[k].g + (keys[k + 1].g - keys[k].g) * t),
+                          (unsigned char)(keys[k].b + (keys[k + 1].b - keys[k].b) * t), 255 };
+    }
+}
+
+void KC_LandRamps(Color *palette)
+{
+    static const Color sky[]    = { { 26, 40, 118, 255 }, { 40, 72, 172, 255 }, { 66, 118, 216, 255 }, { 128, 180, 240, 255 }, { 206, 226, 250, 255 } };
+    static const Color grass[]  = { { 10, 34, 24, 255 }, { 28, 72, 34, 255 }, { 62, 116, 42, 255 }, { 120, 162, 58, 255 }, { 184, 196, 96, 255 }, { 150, 178, 176, 255 } };
+    static const Color shore[]  = { { 74, 50, 56, 255 }, { 154, 112, 84, 255 }, { 208, 168, 116, 255 }, { 240, 216, 168, 255 } };
+    // The water's cycle: mostly its blues, a glint once
+    static const Color water[KC_LAND_WATER_N] = {
+        { 30, 58, 140, 255 }, { 36, 70, 158, 255 }, { 44, 86, 178, 255 }, { 56, 104, 198, 255 }, { 74, 126, 216, 255 }, { 104, 156, 232, 255 },
+        { 168, 208, 248, 255 }, { 244, 250, 255, 255 }, { 128, 178, 240, 255 }, { 74, 126, 216, 255 }, { 50, 96, 190, 255 }, { 38, 76, 166, 255 } };
+    KC_LandRamp(palette + KC_LAND_SKY, KC_LAND_SKY_N, sky, 5);
+    KC_LandRamp(palette + KC_LAND_GRASS, KC_LAND_GRASS_N, grass, 6);
+    KC_LandRamp(palette + KC_LAND_SHORE, KC_LAND_SHORE_N, shore, 4);
+    memcpy(palette + KC_LAND_WATER, water, sizeof(water));
+}
+
+int KC_LandNearest(const Color *palette, int first, int count, Color color)
+{
+    int best = first, best_d = 1 << 30;
+    for (int i = first; i < first + count; i++) {
+        int dr = palette[i].r - color.r, dg = palette[i].g - color.g, db = palette[i].b - color.b;
+        int d  = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+        if (d < best_d) { best_d = d; best = i; }
+    }
+    return best;
+}
+
+static Color KC_LandSnap(const KC_Land *land, Color color)
+{
+    if (land->nearest == NULL) return color;
+    return land->palette[land->nearest[(color.r >> 3) * 1024 + (color.g >> 3) * 32 + (color.b >> 3)]];
+}
+// < PALETTE
+
+// > ART
+// The box around a strip's cell's opaque pixels
+static Rectangle KC_LandBox(const Image *strip, int cell, int cells)
+{
+    Color *p = (Color *)strip->data;
+    int w = strip->width / cells, x0 = w, y0 = strip->height, x1 = -1, y1 = -1;
+    for (int y = 0; y < strip->height; y++)
+        for (int x = 0; x < w; x++)
+            if (p[y * strip->width + cell * w + x].a) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
             }
+    if (x1 < 0) return (Rectangle){ 0 };
+    return (Rectangle){ (float)(cell * w + x0), (float)y0, (float)(x1 - x0 + 1), (float)(y1 - y0 + 1) };
+}
+
+static Image KC_LandArt(const char *dir, const char *name)
+{
+    const char *path = TextFormat("%s/%s", dir, name);
+    if (!FileExists(path)) return (Image){ 0 };
+    Image image = LoadImage(path);
+    if (image.data != NULL) ImageFormat(&image, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    return image;
+}
+
+bool KC_LandLoad(KC_Land *land, const char *dir)
+{
+    memset(land, 0, sizeof(*land));
+    KC_LandRamps(land->palette);
+    Image palette = KC_LandArt(dir, "palette.png");
+    if (palette.data != NULL && palette.width * palette.height >= 256) memcpy(land->palette, palette.data, sizeof(land->palette));
+    if (palette.data != NULL) UnloadImage(palette);
+    land->nearest = (unsigned char *)malloc(32 * 32 * 32);
+    for (int i = 0; land->nearest != NULL && i < 32 * 32 * 32; i++) {
+        Color c = { (unsigned char)((i >> 10) * 8 + 4), (unsigned char)(((i >> 5) & 31) * 8 + 4), (unsigned char)((i & 31) * 8 + 4), 255 };
+        land->nearest[i] = (unsigned char)KC_LandNearest(land->palette, 0, 256, c);
+    }
+    land->backdrop  = KC_LandArt(dir, "backdrop.png");
+    land->trees     = KC_LandArt(dir, "trees.png");
+    land->clouds    = KC_LandArt(dir, "clouds.png");
+    land->ships     = KC_LandArt(dir, "../space/ships.png");
+    for (int i = 0; land->trees.data != NULL && i < KC_LAND_TREES; i++)    land->tree_box[i]  = KC_LandBox(&land->trees, i, KC_LAND_TREES);
+    for (int i = 0; land->clouds.data != NULL && i < KC_LAND_CLOUDS; i++)  land->cloud_box[i] = KC_LandBox(&land->clouds, i, KC_LAND_CLOUDS);
+    return land->backdrop.data != NULL && land->trees.data != NULL && land->clouds.data != NULL;
+}
+
+// A part of the art at another size: each pixel the average of the opaque
+// ones under it, opaque if most are, then the palette's nearest color
+static Image KC_LandScale(const KC_Land *land, const Image *art, Rectangle part, int width, int height, bool flip)
+{
+    Image image = GenImageColor(width < 1 ? 1 : width, height < 1 ? 1 : height, BLANK);
+    Color *in = (Color *)art->data, *out = (Color *)image.data;
+    float sx = part.width / (float)image.width, sy = part.height / (float)image.height;
+    for (int y = 0; y < image.height; y++)
+        for (int x = 0; x < image.width; x++) {
+            int x0 = (int)(part.x + (float)x * sx), x1 = (int)fmaxf((float)x0 + 1, part.x + (float)(x + 1) * sx);
+            int y0 = (int)(part.y + (float)y * sy), y1 = (int)fmaxf((float)y0 + 1, part.y + (float)(y + 1) * sy);
+            int r = 0, g = 0, b = 0, n = 0, all = 0;
+            for (int j = y0; j < y1; j++)
+                for (int i = x0; i < x1; i++) {
+                    Color c = in[j * art->width + i];
+                    all++;
+                    if (c.a < 128) continue;
+                    r += c.r; g += c.g; b += c.b; n++;
+                }
+            if (n * 2 < all || n == 0) continue;
+            Color c = { (unsigned char)(r / n), (unsigned char)(g / n), (unsigned char)(b / n), 255 };
+            out[y * image.width + (flip ? image.width - 1 - x : x)] = KC_LandSnap(land, c);
+        }
+    return image;
+}
+
+// An image over a layer, its opaque pixels, above the row `limit`
+static void KC_LandBlit(Color *layer, int width, int height, const Image *image, int left, int top, int limit)
+{
+    Color *p = (Color *)image->data;
+    for (int y = 0; y < image->height; y++) {
+        int ly = top + y;
+        if (ly < 0 || ly >= height || ly >= limit) continue;
+        for (int x = 0; x < image->width; x++) {
+            int lx = left + x;
+            if (lx < 0 || lx >= width || p[y * image->width + x].a == 0) continue;
+            layer[ly * width + lx] = p[y * image->width + x];
+        }
     }
 }
-// < SKY
+// < ART
 
-// > TREES
-// A pine of tiers, its left side in the sun
-static void KC_ScenePine(KC_Scene *scene, float cx, float root, float tall, float haze)
+// > MAKE
+static void KC_LandFreeMade(KC_Land *land)
 {
-    int   tiers = tall < 7 ? 2 : tall < 14 ? 3 : 4;
-    float top   = root - tall;
-    for (int y = (int)top; y <= (int)root; y++) {
-        float down = ((float)y + 0.5f - top) / tall;
-        float tier = fmodf(down * (float)tiers, 1.0f);
-        float half = tall * (0.05f + 0.26f * down) * (0.55f + 0.45f * tier) + 0.3f;
-        for (int x = (int)floorf(cx - half); x <= (int)floorf(cx + half); x++) {
-            float across = ((float)x + 0.5f - cx) / (half + 0.5f);
-            float value  = 3.2f - 1.9f * (across + 1) - 1.0f * tier + 0.6f * (1 - down);
-            KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_PINE), value, x, y), haze);
+    free(land->sky);
+    free(land->land);
+    free(land->water);
+    free(land->pixels);
+    land->sky = land->land = land->pixels = NULL;
+    land->water = NULL;
+    for (int i = 0; i < land->drift_count; i++) UnloadImage(land->drift[i].image);
+    land->drift_count = 0;
+    for (int i = 0; i < 2; i++) if (land->ship[i].data != NULL) UnloadImage(land->ship[i]);
+    land->ship[0] = land->ship[1] = (Image){ 0 };
+}
+
+// Where the river is at a distance, in the world's units across
+static float KC_LandRiver(const KC_Land *land, float z)
+{
+    float phase = KC_LandHash(0, 0, land->seed, 5) * 6.28f;
+    return (KC_LandHash(1, 0, land->seed, 5) - 0.5f) * 6 + 5.5f * sinf(z * 0.045f + phase) + 2.5f * sinf(z * 0.13f + phase * 2);
+}
+
+// The ground: meadow in patches, lighter and hazier far away; the river with
+// its shore. The grass's tone of each pixel goes in `tone` for the shadows
+static void KC_LandGround(KC_Land *land, unsigned char *tone)
+{
+    int w = land->width, h = land->height;
+    float focal = KC_LAND_FOCAL * (float)w;
+    for (int y = land->horizon; y < h; y++) {
+        float z = KC_LAND_EYE * focal / ((float)(y - land->horizon) + 0.5f);
+        float river = KC_LandRiver(land, z), half = 1.05f + 0.004f * z;
+        float far   = fminf(1, z / KC_LAND_FAR);
+        for (int x = 0; x < w; x++) {
+            float wx = ((float)x + 0.5f - (float)w / 2) * z / focal;
+            float at = fabsf(wx - river);
+            int   i  = y * w + x;
+            if (at < half) {
+                // Its step in the cycle: bands that come down the river
+                float phase = z * 0.6f + 3.0f * KC_LandNoise(wx * 0.7f, z * 0.25f, land->seed, 6)
+                            + 5.0f * KC_LandNoise(wx * 2.5f, z * 4.0f, land->seed, 10) + (at / half) * 2;
+                land->water[i] = (unsigned char)(1 + ((int)floorf(phase) % KC_LAND_WATER_N + KC_LAND_WATER_N) % KC_LAND_WATER_N);
+                land->land[i]  = land->palette[KC_LAND_WATER];
+                continue;
+            }
+            if (at < half + 0.25f + 0.35f * KC_LandNoise(wx * 0.8f, z * 0.8f, land->seed, 11) + 0.004f * fminf(z, KC_LAND_FAR)) {
+                int t = at < half + 0.15f ? 0 : 1 + KC_LandTone(1.2f + 1.5f * KC_LandNoise(wx * 2, z, land->seed, 7), KC_LAND_SHORE_N - 1, x, y);
+                land->land[i] = land->palette[KC_LAND_SHORE + t];
+                continue;
+            }
+            float patch = KC_LandFbm(wx * 0.09f, z * 0.09f, land->seed, 8);
+            float blade = KC_LandHash((int)floorf(wx * 3), (int)floorf(z * 3), land->seed, 9);
+            float tuft  = KC_LandNoise(wx * 1.6f, z * 1.6f, land->seed, 12) - 0.5f;
+            float value = 2.0f + 8.0f * patch + 0.9f * blade * (1 - far) + 2.4f * tuft * (1 - far) + 4.5f * far * far + 3.0f * far;
+            int   t     = KC_LandTone(value, KC_LAND_GRASS_N, x, y);
+            tone[i]       = (unsigned char)t;
+            land->land[i] = land->palette[KC_LAND_GRASS + t];
+            // Flowers in clumps, near enough to be seen
+            if (far < 0.12f && KC_LandNoise(wx * 0.25f, z * 0.25f, land->seed, 13) > 0.70f) {
+                float bloom = KC_LandHash(x, y, land->seed, 14);
+                if (bloom > 0.99f - 0.025f * (1 - far / 0.12f)) {
+                    static const Color colors[3] = { { 250, 246, 230, 255 }, { 250, 214, 70, 255 }, { 226, 70, 80, 255 } };
+                    land->land[i] = KC_LandSnap(land, colors[(int)(bloom * 1000) % 3]);
+                }
+            }
         }
     }
 }
 
-// A round crown, green or in autumn's gold or ember
-static void KC_SceneCrown(KC_Scene *scene, float cx, float root, float tall, int kind, float haze)
+typedef struct { float z, wx; int sprite; float tall; } KC_LandThing;
+
+static int KC_LandFarFirst(const void *a, const void *b)
 {
-    float radius = tall * 0.42f, cy = root - radius;
-    const Color *ramp = kind == 0 ? KC_SCENE_PINE + 1 : kind == 1 ? KC_SCENE_GOLD : KC_SCENE_EMBER;
-    for (int y = (int)(cy - radius) - 1; y <= (int)(cy + radius); y++)
-        for (int x = (int)(cx - radius) - 1; x <= (int)(cx + radius) + 1; x++) {
-            float dx = ((float)x + 0.5f - cx) / radius, dy = ((float)y + 0.5f - cy) / radius;
-            float edge = 1 - 0.35f * KC_SceneNoise((float)x * 0.9f, (float)y * 0.9f, scene->seed, 61);
-            if (dx * dx + dy * dy > edge * edge) continue;
-            float clump = KC_SceneNoise((float)x / 1.6f, (float)y / 1.6f, scene->seed, 62) - 0.5f;
-            KC_ScenePut(scene, x, y, KC_SceneTone(ramp, 4, 1.9f - 1.3f * dx - 1.2f * dy + 1.2f * clump, x, y), haze);
+    float za = ((const KC_LandThing *)a)->z, zb = ((const KC_LandThing *)b)->z;
+    return za < zb ? 1 : za > zb ? -1 : 0;
+}
+
+// Trees in woods and alone, boulders, a few giant mushrooms far off; their
+// shadows first, toward the right, then they, far to near
+static void KC_LandThings(KC_Land *land, unsigned char *tone)
+{
+    if (land->trees.data == NULL) return;
+    int w = land->width, h = land->height;
+    float focal = KC_LAND_FOCAL * (float)w;
+    float nearest = KC_LAND_EYE * focal / (float)(h - land->horizon);
+    int   count = 0, wanted = 420;
+    KC_LandThing *things = (KC_LandThing *)malloc(sizeof(KC_LandThing) * (size_t)wanted);
+    if (things == NULL) return;
+    for (int i = 0; i < wanted * 6 && count < wanted; i++) {
+        float z   = nearest * 2.2f * powf(KC_LAND_FAR * 0.8f / (nearest * 2.2f), powf(KC_LandHash(i, 0, land->seed, 20), 0.7f));
+        float wx  = (KC_LandHash(i, 1, land->seed, 20) - 0.5f) * 1.3f * (float)w * z / focal;
+        float kind = KC_LandHash(i, 2, land->seed, 20);
+        float woods = KC_LandFbm(wx * 0.035f, z * 0.035f, land->seed, 21);
+        if (fabsf(wx - KC_LandRiver(land, z)) < 3.2f + 0.01f * z) continue;
+        KC_LandThing t = { z, wx, 0, 0 };
+        // The foreground is open in the middle, as a fairway: near things only to the sides
+        float across = fabsf(wx * focal / z) / (float)w;
+        if (z < nearest * 9 && across < 0.22f + 0.1f * KC_LandHash(i, 8, land->seed, 20)) continue;
+        if (kind < 0.05f)       { t.sprite = 7; t.tall = 1.2f + 1.2f * KC_LandHash(i, 3, land->seed, 20); }    // A boulder
+        else if (kind < 0.10f)       { t.sprite = 6; t.tall = 1.0f + 0.8f * KC_LandHash(i, 3, land->seed, 20); }    // A bush
+        else {
+            if (woods < 0.52f && KC_LandHash(i, 4, land->seed, 20) > 0.06f) continue;  // Meadow, a tree alone now and then
+            float which = KC_LandHash(i, 5, land->seed, 20);
+            t.sprite = which < 0.30f ? 0 : which < 0.55f ? 1 : which < 0.72f ? 2 : which < 0.86f ? 3 : 4;
+            t.tall   = (t.sprite < 2 ? 5.5f : 4.5f) * (0.75f + 0.5f * KC_LandHash(i, 6, land->seed, 20));
         }
+        things[count++] = t;
+    }
+    // One or two giant mushrooms, far, where they show
+    for (int i = 0; i < 2 && count < wanted; i++) {
+        if (i == 1 && KC_LandHash(9, 0, land->seed, 23) < 0.4f) break;
+        float z = 150 + 70 * KC_LandHash(i, 1, land->seed, 23);
+        float across = (i == 0 ? 0.15f : 0.55f) + 0.3f * KC_LandHash(i, 2, land->seed, 23);
+        things[count++] = (KC_LandThing){ z, (across - 0.5f) * (float)w * z / focal, 5, (i == 0 ? 30 : 20) + 8 * KC_LandHash(i, 3, land->seed, 23) };
+    }
+    qsort(things, (size_t)count, sizeof(KC_LandThing), KC_LandFarFirst);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < count; i++) {
+            Rectangle box = land->tree_box[things[i].sprite];
+            if (box.height <= 0) continue;
+            float base = (float)land->horizon + KC_LAND_EYE * focal / things[i].z;
+            float cx   = (float)w / 2 + things[i].wx * focal / things[i].z;
+            int   tall = (int)(things[i].tall * focal / things[i].z + 0.5f);
+            int   wide = (int)((float)tall * box.width / box.height + 0.5f);
+            if (tall < 2 || tall > h / 2 || cx + (float)wide < 0 || cx - (float)wide > (float)w) continue;
+            if (pass == 0) {
+                // Its shadow: a flat oval on the grass, three tones darker
+                float rx = (float)wide * 0.55f, ry = fmaxf(1, (float)tall * 0.07f), sx = cx + (float)wide * 0.25f;
+                for (int y = (int)(base - ry); y <= (int)(base + ry); y++)
+                    for (int x = (int)(sx - rx); x <= (int)(sx + rx); x++) {
+                        if (x < 0 || x >= w || y < land->horizon || y >= h) continue;
+                        float dx = ((float)x - sx) / rx, dy = ((float)y - base) / ry;
+                        int   p  = y * w + x;
+                        if (dx * dx + dy * dy > 1 || tone[p] == 0xff) continue;
+                        land->land[p] = land->palette[KC_LAND_GRASS + (tone[p] > 2 ? tone[p] - 3 : 0)];
+                    }
+                continue;
+            }
+            bool  flip  = KC_LandHash(i, 7, land->seed, 22) < 0.5f && things[i].sprite != 7 && things[i].sprite != 5;
+            Image image = KC_LandScale(land, &land->trees, box, wide, tall, flip);
+            int   left  = (int)(cx - (float)wide / 2), top = (int)base - tall + 1;
+            KC_LandBlit(land->land, w, h, &image, left, top, h);
+            for (int y = 0; y < image.height; y++)      // Water under it is no longer water
+                for (int x = 0; x < image.width; x++) {
+                    int lx = left + x, ly = top + y;
+                    if (lx >= 0 && lx < w && ly >= 0 && ly < h && ((Color *)image.data)[y * image.width + x].a) land->water[ly * w + lx] = 0;
+                }
+            UnloadImage(image);
+        }
+    free(things);
 }
 
-// Pines mostly, some crowns; `autumn` of them in gold and ember
-static void KC_SceneTree(KC_Scene *scene, float cx, float root, float tall, float autumn, float haze, int id)
+// The painted horizon, its foot on the ground's first row; mirrored side by
+// side when the screen is wider than it
+static void KC_LandBackdrop(KC_Land *land)
 {
-    float kind = KC_SceneHash(id, (int)root, scene->seed, 63);
-    if (kind < autumn * 0.55f)      KC_SceneCrown(scene, cx, root, tall * 0.8f, 1, haze);
-    else if (kind < autumn)         KC_SceneCrown(scene, cx, root, tall * 0.8f, 2, haze);
-    else if (kind < autumn + 0.12f) KC_SceneCrown(scene, cx, root, tall * 0.8f, 0, haze);
-    else                            KC_ScenePine(scene, cx, root, tall, haze);
+    if (land->backdrop.data == NULL) return;
+    Image *b = &land->backdrop;
+    int top = land->horizon - b->height, shift = (int)(KC_LandHash(2, 0, land->seed, 30) * (float)b->width);
+    for (int y = 0; y < b->height; y++) {
+        int ly = top + y;
+        if (ly < 0 || ly >= land->height) continue;
+        for (int x = 0; x < land->width; x++) {
+            int at = x + shift, tile = at / b->width, in = at % b->width;
+            if (tile & 1) in = b->width - 1 - in;
+            Color c = ((Color *)b->data)[y * b->width + in];
+            if (c.a) land->land[ly * land->width + x] = c;
+        }
+    }
 }
-// < TREES
 
-// > LAND
-// Where the river is at row y: its middle and half its width; false above it
-static bool KC_SceneRiverAt(const KC_Scene *scene, float y, float *middle, float *half)
+void KC_LandMake(KC_Land *land, int width, int height, unsigned seed)
 {
-    float h = (float)scene->height;
-    if (y < scene->valley) return false;
-    float near = (y - scene->valley) / (h - scene->valley);
-    *middle = scene->river + (float)scene->width * 0.08f * near
-            + h * (0.008f + 0.07f * near) * sinf((y - scene->valley) / (h * (0.03f + 0.03f * near)) + (float)(scene->seed & 7));
-    *half   = h * (0.005f + 0.085f * near * near);
+    KC_LandFreeMade(land);
+    land->width  = width;
+    land->height = height;
+    land->seed   = seed;
+    land->step   = -1;
+    // The ground from a little under the middle; the horizon's art over it
+    land->horizon = (int)((float)height * 0.52f);
+    if (land->backdrop.data != NULL && land->horizon - land->backdrop.height < height / 6) land->horizon = height / 6 + land->backdrop.height;
+    if (land->horizon > height - 8) land->horizon = height - 8;
+    size_t n = (size_t)width * (size_t)height;
+    land->sky    = (Color *)calloc(n, sizeof(Color));
+    land->land   = (Color *)calloc(n, sizeof(Color));
+    land->pixels = (Color *)calloc(n, sizeof(Color));
+    land->water  = (unsigned char *)calloc(n, 1);
+    unsigned char *tone = (unsigned char *)malloc(n);
+    if (!land->sky || !land->land || !land->pixels || !land->water || !tone) { free(tone); KC_LandFreeMade(land); return; }
+    memset(tone, 0xff, n);
+    // The sky in bands, darker up high, dithered where they meet
+    for (int y = 0; y < height; y++) {
+        float value = (float)KC_LAND_SKY_N * powf(fminf(1, (float)y / (float)land->horizon), 1.1f) + 1.5f;
+        for (int x = 0; x < width; x++) land->sky[y * width + x] = land->palette[KC_LAND_SKY + KC_LandTone(value, KC_LAND_SKY_N, x, y)];
+    }
+    KC_LandGround(land, tone);
+    KC_LandBackdrop(land);
+    KC_LandThings(land, tone);
+    free(tone);
+    // Clouds: bigger and faster the higher, small and slow by the horizon
+    int sky_h = land->horizon - (land->backdrop.data != NULL ? land->backdrop.height / 3 : 0);
+    land->drift_count = land->clouds.data == NULL ? 0 : (int)fminf(KC_LAND_DRIFT, 4.0f + (float)width / 110);
+    for (int i = 0; i < land->drift_count; i++) {
+        float high  = 1 - ((float)i + KC_LandHash(i, 0, seed, 40)) / (float)land->drift_count;
+        int   which = (int)(KC_LandHash(i, 1, seed, 40) * KC_LAND_CLOUDS) % KC_LAND_CLOUDS;
+        Rectangle box = land->cloud_box[which];
+        int   wide  = (int)((float)height * (0.12f + 0.30f * high * high) * fmaxf(1, box.width / fmaxf(box.height, 1)) * 0.6f);
+        int   tall  = (int)((float)wide * box.height / fmaxf(box.width, 1));
+        land->drift[i] = (KC_LandCloud){ KC_LandScale(land, &land->clouds, box, wide, tall, KC_LandHash(i, 2, seed, 40) < 0.5f),
+                                         KC_LandHash(i, 3, seed, 40) * (float)(width + wide),
+                                         (float)sky_h * (0.80f - 0.78f * high) - (float)tall / 2,
+                                         0.6f + 4.0f * high * high };
+    }
+    // The ship that crosses, small
+    if (land->ships.data != NULL) {
+        float cell = (float)land->ships.width / 8;
+        int   hull = (int)(KC_LandHash(3, 0, seed, 41) * 3) % 3, size = (int)fmaxf(10, (float)height * 0.06f);
+        land->ship[0] = KC_LandScale(land, &land->ships, (Rectangle){ 0, (float)hull * cell, cell, cell }, size, size, false);
+        land->ship[1] = KC_LandScale(land, &land->ships, (Rectangle){ 4 * cell, (float)hull * cell, cell, cell }, size, size, false);
+    }
+}
+// < MAKE
+
+// > FRAME
+bool KC_LandFrame(KC_Land *land, double time)
+{
+    if (land->pixels == NULL) return false;
+    int step = (int)floor(time * KC_LAND_FPS);
+    if (step == land->step) return false;
+    land->step = step;
+    int w = land->width, h = land->height;
+    memcpy(land->pixels, land->sky, sizeof(Color) * (size_t)w * (size_t)h);
+    for (int i = 0; i < land->drift_count; i++) {
+        KC_LandCloud *c = &land->drift[i];
+        double span = (double)(w + c->image.width);
+        float  x    = (float)fmod((double)c->x + (double)c->speed * time, span);
+        KC_LandBlit(land->pixels, w, h, &c->image, (int)floorf(x) - c->image.width, (int)c->y, land->horizon);
+    }
+    // A ship now and then, across the sky behind the horizon's art
+    double flight = fmod(time, KC_LAND_SHIP_S);
+    int    which  = (int)(time / KC_LAND_SHIP_S);
+    if (land->ship[0].data != NULL && flight < KC_LAND_SHIP_S * 0.4) {
+        bool  left = KC_LandHash(which, 0, land->seed, 42) < 0.5f;
+        float x    = (float)(flight / (KC_LAND_SHIP_S * 0.4)) * (float)(w + land->ship[0].width * 2) - (float)land->ship[0].width;
+        float y    = (float)land->horizon * (0.12f + 0.3f * KC_LandHash(which, 1, land->seed, 42));
+        KC_LandBlit(land->pixels, w, h, &land->ship[left ? 1 : 0], left ? w - (int)x : (int)x, (int)y, land->horizon);
+    }
+    // A flock now and then, in a V, flapping
+    double flock = fmod(time + KC_LAND_SHIP_S / 2, KC_LAND_FLOCK_S);
+    int    which_flock = (int)((time + KC_LAND_SHIP_S / 2) / KC_LAND_FLOCK_S);
+    if (flock < KC_LAND_FLOCK_S * 0.6) {
+        bool  left = KC_LandHash(which_flock, 0, land->seed, 43) < 0.5f;
+        float run  = (float)(flock / (KC_LAND_FLOCK_S * 0.6)) * (float)(w + 60) - 30;
+        float lead = left ? (float)w - run : run;
+        float high = (float)land->horizon * (0.15f + 0.35f * KC_LandHash(which_flock, 1, land->seed, 43)) + 3 * sinf((float)time * 0.7f);
+        int   birds = 3 + (int)(KC_LandHash(which_flock, 2, land->seed, 43) * 5);
+        Color ink = land->palette[KC_LAND_SKY];
+        for (int b = 0; b < birds; b++) {
+            // Behind the leader, on the two arms of the V
+            int   rank = (b + 1) / 2, side = b % 2 ? 1 : -1;
+            int   bx   = (int)lead + (left ? rank * 5 : -rank * 5), by = (int)high + side * rank * 3;
+            bool  up   = ((step / 3) + b) % 2 == 0;
+            int   wing[3][2] = { { -1, up ? -1 : 0 }, { 0, 0 }, { 1, up ? -1 : 0 } };
+            for (int k = 0; k < 3; k++) {
+                int px = bx + wing[k][0], py = by + wing[k][1];
+                if (px >= 0 && px < w && py >= 0 && py < land->horizon) land->pixels[py * w + px] = ink;
+            }
+        }
+    }
+    int cycle = (step / 2) % KC_LAND_WATER_N;
+    for (int i = 0; i < w * h; i++) {
+        if (land->water[i])       land->pixels[i] = land->palette[KC_LAND_WATER + ((land->water[i] - 1 - cycle) % KC_LAND_WATER_N + KC_LAND_WATER_N) % KC_LAND_WATER_N];
+        else if (land->land[i].a) land->pixels[i] = land->land[i];
+    }
     return true;
 }
 
-// The ridge's top in each column: buttes in a row (flat tops, steep sides,
-// some spires and gaps), or rolling ground without `block`
-static void KC_RidgeTops(const KC_Scene *scene, const KC_Ridge *ridge, float *top)
+void KC_LandFree(KC_Land *land)
 {
-    float h = (float)scene->height, w = (float)scene->width;
-    float level = 0.5f;
-    int   x = 0, i = 0;
-    while (x < scene->width) {
-        float width = ridge->block > 0 ? h * ridge->block * (0.35f + 1.3f * KC_SceneHash(i, 0, scene->seed, ridge->what)) : w;
-        float kind  = KC_SceneHash(i, 1, scene->seed, ridge->what);
-        float rise  = level;
-        if (kind < 0.22f)       { width *= 0.6f; rise = 0.04f + 0.12f * KC_SceneHash(i, 2, scene->seed, ridge->what); }   // A gap
-        else if (kind < 0.34f)  { width *= 0.22f; rise = fminf(1.1f, level + 0.4f); }                                         // A spire
-        else level = rise = KC_SceneClamp(level + (KC_SceneHash(i, 3, scene->seed, ridge->what) - 0.5f) * 1.1f, 0.25f, 1);
-        // Lower where the river goes, a whole butte at a time
-        float dx = ((float)x + width / 2 - scene->river) / (w * 0.2f);
-        rise *= 1 - ridge->valley * expf(-dx * dx);
-        for (int end = x + (int)fmaxf(2, width); x < end && x < scene->width; x++) {
-            float r = rise;
-            if (ridge->block <= 0) {
-                float across = ((float)x - scene->river) / (w * 0.2f);
-                r = (0.2f + 0.8f * KC_SceneFbm((float)x / (h * 0.25f), 0.5f, scene->seed, ridge->what, 3)) * (1 - ridge->valley * expf(-across * across));
-            }
-            // Weathered edges on its top
-            r += 0.03f * (KC_SceneNoise((float)x / 3, 0.5f, scene->seed, ridge->what + 1) - 0.5f);
-            top[x] = h * ridge->base - h * ridge->height * r;
-        }
-        i++;
-    }
-    // Cliffs not quite plumb: wider at their foot
-    float *plumb = (float *)malloc(sizeof(float) * (size_t)scene->width);
-    if (plumb == NULL) return;
-    for (int c = 0; c < scene->width; c++) plumb[c] = top[c];
-    int reach = (int)fmaxf(1, h * 0.02f);
-    for (int c = 0; c < scene->width; c++)
-        for (int d = -reach; d <= reach; d++)
-            if (c + d >= 0 && c + d < scene->width) top[c] = fminf(top[c], plumb[c + d] + (float)abs(d) * 3.5f);
-    free(plumb);
+    KC_LandFreeMade(land);
+    Image *art[4] = { &land->backdrop, &land->trees, &land->clouds, &land->ships };
+    for (int i = 0; i < 4; i++) if (art[i]->data != NULL) UnloadImage(*art[i]);
+    free(land->nearest);
+    memset(land, 0, sizeof(*land));
 }
-
-// Rock seen three-quarters from the left: a sunlit side by the left edges, a
-// shadow side by the right ones, the front between them with its strata and
-// cracks, darker toward its foot; a pale rim on its tops
-static Color KC_RidgeRock(const KC_Scene *scene, const KC_Ridge *ridge, int x, int y, float below, int left, int right)
-{
-    float h     = (float)scene->height;
-    float side  = fmaxf(2, h * 0.03f * (1 - 0.5f * ridge->haze));
-    float depth = below / (h * ridge->height + 4);
-    float value = 4.7f - 3.2f * powf(KC_SceneClamp(depth, 0, 1.4f), 0.8f);
-    // Strata: bands a little tilted, a pale ledge on each
-    float band_h = fmaxf(3, h * 0.016f);
-    float layer  = ((float)y + 0.05f * (float)x + 2.5f * KC_SceneNoise((float)x / 18, 0.5f, scene->seed, ridge->what + 20)) / band_h;
-    int   band   = (int)floorf(layer);
-    float in     = (layer - (float)band) * band_h;
-    value += 1.0f * (KC_SceneHash(band, 0, scene->seed, ridge->what + 21) - 0.5f);
-    bool ledge = KC_SceneHash(band, 1, scene->seed, ridge->what + 21) < 0.45f;
-    if (ledge && in < 1)            value += 0.9f;
-    else if (ledge && in < 2)       value -= 0.5f;
-    // Patches in the sun and in the shade, large
-    value += 1.6f * (KC_SceneFbm((float)x / (h * 0.12f), (float)y / (h * 0.12f), scene->seed, ridge->what + 25, 2) - 0.5f);
-    // Cracks down the front, a lit pixel on their right
-    float cell_w = fmaxf(5, h * 0.045f);
-    float u      = (float)x + 3.5f * KC_SceneNoise((float)y / 6, 0.5f, scene->seed, ridge->what + 22);
-    int   cell   = (int)floorf(u / cell_w);
-    float at     = u - (float)cell * cell_w;
-    if (KC_SceneHash(cell, 0, scene->seed, ridge->what + 23) < 0.32f
-        && KC_SceneNoise((float)cell * 3.1f, (float)y / (h * 0.06f), scene->seed, ridge->what + 24) > 0.42f) {
-        if (at < 1)                 value -= 1.8f;
-        else if (at < 2)            value += 0.5f;
-    }
-    if ((float)left < side)         value = 6.0f - 1.4f * depth + (in < 1 ? 0.6f : 0);
-    else if ((float)right < side * 1.3f) value = 1.8f - 0.8f * depth + 0.6f * (KC_SceneNoise((float)x / 2, (float)y / 5, scene->seed, ridge->what + 26) - 0.5f);
-    if (below < 1)                  value = (float)right < side * 1.3f ? 4.2f : 7.0f;
-    return KC_SceneTone(KC_RAMP(KC_SCENE_ROCK), value, x, y);
-}
-
-static void KC_SceneRidge(KC_Scene *scene, const KC_Ridge *ridge)
-{
-    float h = (float)scene->height;
-    float *top = (float *)malloc(sizeof(float) * (size_t)scene->width);
-    int   *left = (int *)malloc(sizeof(int) * (size_t)scene->width);
-    if (top == NULL || left == NULL) { free(top); free(left); return; }
-    KC_RidgeTops(scene, ridge, top);
-    int bottom = ridge->until > 0 && ridge->until < 1 ? (int)ceilf(h * ridge->until) : scene->height;
-    int first  = scene->height;
-    for (int x = 0; x < scene->width; x++) first = (int)fminf((float)first, ceilf(top[x]));
-    for (int y = first < 0 ? 0 : first; y < bottom; y++) {
-        // How far each rock pixel of this row is from the air on its left and right
-        int run = 0;
-        for (int x = 0; x < scene->width; x++) {
-            run = (float)y >= top[x] ? run + 1 : 0;
-            left[x] = run - 1;
-        }
-        run = 0;
-        for (int x = scene->width - 1; x >= 0; x--) {
-            if ((float)y < top[x]) { run = 0; continue; }
-            run++;
-            Color color;
-            if (ridge->block > 0) {
-                // Rock that goes on past the picture's edge has no side there
-                int from_left = left[x] == x ? 1000 : left[x], from_right = run - 1 == scene->width - 1 - x ? 1000 : run - 1;
-                color = KC_RidgeRock(scene, ridge, x, y, (float)y - top[x], from_left, from_right);
-            }
-            else {
-                float value = 2.0f + 1.6f * (KC_SceneFbm((float)x / 4, (float)y / 2.5f, scene->seed, ridge->what + 20, 2) - 0.5f) - fminf(1.0f, ((float)y - top[x]) / (h * 0.2f));
-                color = KC_SceneTone(KC_RAMP(KC_SCENE_PINE), value, x, y);
-            }
-            KC_ScenePut(scene, x, y, color, ridge->haze);
-        }
-    }
-    // Trees on its flat tops, in clumps
-    float size = h * (0.016f + 0.045f * (1 - ridge->haze) * (1 - ridge->haze));
-    int   step = (int)fmaxf(1, size * 0.28f);
-    for (int x = 0; ridge->trees > 0 && x < scene->width; x += step) {
-        float clump = KC_SceneNoise((float)x / (h * 0.06f), 0.5f, scene->seed, ridge->what + 30);
-        if (clump < 1 - ridge->trees || KC_SceneHash(x, 0, scene->seed, ridge->what + 31) < 0.25f) continue;
-        int reach = (int)(size * 0.3f), l = x - reach < 0 ? 0 : x - reach, r = x + reach >= scene->width ? scene->width - 1 : x + reach;
-        if (fabsf(top[l] - top[x]) > 2 || fabsf(top[r] - top[x]) > 2) continue;
-        float cx   = (float)x + KC_SceneHash(x, 1, scene->seed, ridge->what + 31) * (float)step;
-        float tall = size * (0.55f + 0.6f * KC_SceneHash(x, 2, scene->seed, ridge->what + 31));
-        KC_SceneTree(scene, cx, top[x] + 1 + KC_SceneHash(x, 3, scene->seed, ridge->what + 31) * 2, tall, 0.3f, ridge->haze, x);
-    }
-    free(top);
-    free(left);
-}
-
-// The valley's floor: a dense forest, back to front, bigger nearer, and the
-// river through it
-static void KC_SceneForest(KC_Scene *scene, float from, float haze)
-{
-    float h = (float)scene->height, w = (float)scene->width;
-    for (int y = (int)from; y < scene->height; y++)
-        for (int x = 0; x < scene->width; x++) {
-            float value = 1.6f + 1.4f * (KC_SceneFbm((float)x / 5, (float)y / 3, scene->seed, 70, 2) - 0.5f);
-            KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_PINE), value, x, y), haze);
-        }
-    // The river
-    for (int y = (int)from; y < scene->height; y++) {
-        float middle, half;
-        if (!KC_SceneRiverAt(scene, (float)y, &middle, &half)) continue;
-        float near = ((float)y - from) / (h - from);
-        for (int x = (int)(middle - half) - 1; x <= (int)(middle + half) + 1; x++) {
-            float across = fabsf(((float)x + 0.5f - middle) / (half + 0.5f));
-            if (across > 1.1f) continue;
-            float glint  = KC_SceneNoise((float)x / (h * 0.025f), (float)y / (h * 0.004f), scene->seed, 80);
-            float value  = 1.6f + 0.6f * near - 1.0f * across * across + (glint > 0.70f ? 2.6f : glint > 0.62f ? 1.0f : 0);
-            if (across > 0.92f) value = 4.2f;       // Foam on its banks
-            KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_WATER), value, x, y), haze * (1 - near));
-        }
-    }
-    // The trees, row by row, never in the river
-    for (float y = from - h * 0.01f; y < h + h * 0.05f;) {
-        float near = KC_SceneClamp((y - from) / (h - from), 0, 1);
-        float size = h * (0.028f + 0.05f * near);
-        float gap  = fmaxf(1, size * 0.42f);
-        float middle = -1000, half = 0;
-        KC_SceneRiverAt(scene, y, &middle, &half);
-        for (float x = -gap * KC_SceneHash((int)y, 0, scene->seed, 71); x < w + gap; x += gap) {
-            int id = (int)(x * 7 + y * 131);
-            float cx = x + (KC_SceneHash(id, 1, scene->seed, 72) - 0.5f) * gap;
-            if (fabsf(cx - middle) < half + size * 0.25f) continue;
-            if (KC_SceneHash(id, 2, scene->seed, 72) < 0.15f) continue;   // A clearing
-            float tall = size * (0.7f + 0.6f * KC_SceneHash(id, 3, scene->seed, 72));
-            KC_SceneTree(scene, cx, y + (KC_SceneHash(id, 4, scene->seed, 72) - 0.5f) * gap * 0.6f, tall, 0.32f, haze * (1 - near), id);
-        }
-        y += fmaxf(1, size * 0.3f);
-    }
-}
-
-// Giant: a red umbrella with pale spots on a stem that flares at its foot
-static void KC_SceneMushroom(KC_Scene *scene, float cx, float base, float size, float haze)
-{
-    float neck = base - size * 1.4f;
-    for (int y = (int)neck; y <= (int)base; y++) {
-        float down = ((float)y - neck) / (base - neck);
-        float half = size * (0.13f + 0.05f * down + 0.34f * powf(down, 4));
-        for (int x = (int)floorf(cx - half); x <= (int)floorf(cx + half); x++) {
-            float across = ((float)x + 0.5f - cx) / half;
-            float fiber  = KC_SceneNoise((float)x / 1.4f, (float)y / (size * 0.25f), (unsigned)cx, 73) - 0.5f;
-            KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_STEM), 2.2f - 1.7f * across + 1.2f * fiber - (down < 0.12f ? 1.2f : 0), x, y), haze);
-        }
-    }
-    float rx = size * 1.15f, ry = size * 0.55f, cy = neck + size * 0.10f, droop = size * 0.14f, gills = size * 0.10f;
-    for (int y = (int)(cy - ry) - 1; y <= (int)(cy + droop + gills) + 1; y++)
-        for (int x = (int)(cx - rx) - 1; x <= (int)(cx + rx) + 1; x++) {
-            float nx = ((float)x + 0.5f - cx) / rx, ax = fabsf(nx);
-            if (ax > 1) continue;
-            float dome = cy - ry * powf(1 - powf(ax, 2.4f), 0.55f);   // Its top
-            float rim  = cy + droop * powf(ax, 3);                     // The edge, drooping out
-            float fy   = (float)y + 0.5f;
-            if (fy < dome) continue;
-            if (fy > rim) {
-                // The gills under it, between the rim and the stem
-                if (fy > rim + gills * (1 - ax) * 1.5f || ax < 0.12f) continue;
-                KC_ScenePut(scene, x, y, KC_SceneTone(KC_RAMP(KC_SCENE_STEM), 0.5f + ((x & 1) ? 0.8f : 0) - 0.3f * nx, x, y), haze);
-                continue;
-            }
-            float ny    = (fy - cy) / ry;
-            float nz    = sqrtf(fmaxf(0, 1 - ax * ax - fminf(1, ny * ny)));
-            float light = -0.55f * nx - 0.55f * ny + 0.62f * nz;
-            // Round spots on a jittered grid
-            float gu = (float)x / (size * 0.22f), gv = (float)y / (size * 0.16f), spot = 9;
-            for (int j = -1; j <= 1; j++)
-                for (int i = -1; i <= 1; i++) {
-                    int   ci = (int)floorf(gu) + i, cj = (int)floorf(gv) + j;
-                    float sx = (float)ci + KC_SceneHash(ci, cj, (unsigned)cx, 74), sy = (float)cj + KC_SceneHash(ci, cj, (unsigned)cx, 75);
-                    float r  = 0.18f + 0.22f * KC_SceneHash(ci, cj, (unsigned)cx, 76);
-                    spot = fminf(spot, sqrtf((gu - sx) * (gu - sx) + (gv - sy) * (gv - sy)) / r);
-                }
-            Color color = spot < 1 && fy < rim - 1 ? KC_SceneTone(KC_RAMP(KC_SCENE_SPOT), 0.6f + 2.2f * light, x, y)
-                                                   : KC_SceneTone(KC_RAMP(KC_SCENE_CAP), 0.4f + 4.6f * light - (fy > rim - 1.5f ? 1.2f : 0), x, y);
-            KC_ScenePut(scene, x, y, color, haze);
-        }
-}
-// < LAND
-
-Image KC_WallpaperImage(int width, int height, unsigned seed)
-{
-    Image image = GenImageColor(width, height, BLACK);
-    if (image.data == NULL || width < 8 || height < 8) return image;
-    float h = (float)height, w = (float)width;
-    KC_Scene scene = { .pixels = (Color *)image.data, .width = width, .height = height, .seed = seed,
-                       .horizon = h * 0.56f, .valley = h * 0.70f, .river = w * (0.44f + 0.20f * KC_SceneHash(0, 0, seed, 90)),
-                       .haze = { 146, 160, 226, 255 } };
-    KC_SceneSky(&scene);
-    KC_ScenePlanet(&scene);
-    KC_SceneClouds(&scene);
-    KC_SceneRidge(&scene, &(KC_Ridge){ .base = 0.57f, .height = 0.09f, .block = 0.30f, .haze = 0.62f, .until = 0.60f, .what = 100 });
-    KC_SceneRidge(&scene, &(KC_Ridge){ .base = 0.61f, .height = 0.22f, .block = 0.24f, .haze = 0.24f, .trees = 0.35f, .valley = 0.3f, .until = 0.67f, .what = 200 });
-    // Mushrooms away from the river, the second smaller and farther
-    float side = (scene.river > w * 0.54f ? 0.12f : 0.72f) + 0.16f * KC_SceneHash(1, 0, seed, 90);
-    KC_SceneMushroom(&scene, w * side + (side < 0.5f ? 1 : -1) * h * 0.45f, h * 0.63f, h * 0.055f, 0.38f);
-    KC_SceneMushroom(&scene, w * side, h * 0.66f, h * 0.14f, 0.12f);
-    KC_SceneRidge(&scene, &(KC_Ridge){ .base = 0.68f, .height = 0.10f, .block = 0.20f, .haze = 0.18f, .trees = 0.5f, .valley = 0.7f, .until = 0.70f, .what = 300 });
-    KC_SceneForest(&scene, scene.valley, 0.12f);
-    KC_SceneRidge(&scene, &(KC_Ridge){ .base = 1.04f, .height = 0.40f, .block = 0.36f, .trees = 0.45f, .valley = 0.95f, .what = 500 });
-    return image;
-}
+// < FRAME
 #endif
 // < MODULE: WALLPAPER

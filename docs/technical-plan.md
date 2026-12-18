@@ -32,7 +32,7 @@ and its focus macros (`GUI_BASE_CONTROL_FOCUSED`), without changing the library:
 - **Look**: ShareTech for the chrome; dark title bars with white text; Gray
   windows and bars, the editor and
   terminal windows in Abstractica, Green/Red/Abstractica for actions, over
-  a landscape wallpaper (`_wallpaper.h`: the splash's buttes, planet, clouds, forest and river in its vivid colors, made by code in pixel art, at a third of the size); no
+  a land wallpaper (`_wallpaper.h`: the splash's land as early-1990s DOS golf simulators drew their courses, in 256 colors, at a third of the size, its clouds, water, birds and a ship moving; art in `assets/land`, [art.md](art.md#land)); no
   shadows or window outlines (`GUI_SHADOWS`, `GUI_BORDERS`). The text areas
   are charcoal: the editor in ImKairos's KairosEditor theme, highlighted by
   `_highlight.h`.
@@ -160,7 +160,7 @@ worktree as the project.
 
 `_ui_space.h` draws each view into its window's logical canvas (the window
 divided by a whole factor), shown with nearest-neighbor scaling; behind the
-ImKairos windows there is only the landscape wallpaper. The orbit is a panel per
+ImKairos windows there is only the land wallpaper. The orbit is a panel per
 ship (`KC_LaneRect`), its tasks a map of blocks (`KC_TaskBlocks`, the cockpits'
 too). The art and its pipeline are in
 [art.md](art.md).

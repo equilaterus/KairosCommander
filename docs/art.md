@@ -94,3 +94,57 @@ pass improved them to 261x173 and 129x98 logical pixels (the two secondary
 screens are normalized to the same size). These are the only known visual
 size shortfall. The final cockpit has six lamp wells, which is supported by the
 layout format's “as many as the art has” rule.
+
+# Land
+
+The desk's wallpaper (`src/_wallpaper.h`) draws the splash's land the way
+early-1990s DOS golf simulators drew their courses: a painted horizon
+backdrop, a ground plane in perspective, and trees as sprites scaled by their
+distance and drawn far to near, each with an oval shadow; in one 256-color
+palette, as VGA had. It is made at the screen's size divided by
+`KC_WALLPAPER_PIXEL` and drawn that many times bigger, nearest-neighbor.
+
+## What moves
+
+Only the sky and the water, at `KC_LAND_FPS` steps a second; the land itself
+is made once per seed and size.
+
+- Clouds drift right, bigger and faster the higher they are.
+- The river shimmers by palette cycling: each water pixel keeps its step in
+  the 12 colors of `KC_LAND_WATER` and the colors turn, so bands of glints
+  come down the river.
+- A flock of birds in a V crosses every `KC_LAND_FLOCK_S`, flapping, and a
+  ship from `assets/space/ships.png` every `KC_LAND_SHIP_S`.
+
+## Art
+
+`assets/land/raw` holds Codex's masters unchanged, each with the prompt that
+made it (`<name>.prompt.txt`; the splash was its color reference):
+
+- `backdrop.png`: the horizon panorama on flat magenta.
+- `trees.png`: 8 sprites in reading order: slender pine, broad pine, green,
+  ember and gold trees, giant mushroom, bush, boulder. The order is the
+  program's: `KC_LandThings` picks them by number.
+- `clouds.png`: 6 cumulus.
+
+A new master: `sh run/illustrate.sh assets/land/raw/NAME.png PROMPT.txt
+lib/imkairos/art/broky/ai/commander.png`, which runs Codex signed in with the
+user's ChatGPT account. Then `sh run/build-land-art.sh` (`run/land-art.c`,
+only raylib) makes what the program loads:
+
+1. keys out the background: magenta, or Codex's own transparency and its soft
+   halo, flooded from the edges so purple inside the art stays, then the pink
+   that bled into the edges;
+2. cuts the sheets into their biggest blots (with the specks close to each),
+   in reading order, half Codex's size, standing on the bottom of equal cells
+   of one strip;
+3. cuts the backdrop's band of scenery to 120 pixels high, fills its holes in
+   the lower half and under the forest's edge;
+4. makes `palette.png`: the first 48 colors reserved (`KC_LandRamps`: 16 sky,
+   12 water cycle, 16 grass, 4 shore), the other 208 by median cut of the art,
+   and remaps every piece to it.
+
+At run time a sprite at another size takes each pixel as the average of the
+opaque ones under it, snapped to the palette's nearest color (a 32x32x32
+table), so everything on screen stays in the 256 colors; `tst/test_gui.c`
+checks it, and that only the sky and the water move.

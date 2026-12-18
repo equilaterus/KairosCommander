@@ -17,7 +17,7 @@
 //   _keyboard_input.h _keyboard.h                               the on-screen keyboard, for ImKairos later
 //   _voice.h                                                    dictation (tested)
 //   _ui_desk.h                                                  the frame, docking, shortcuts
-//   _wallpaper.h                                                the landscape background
+//   _wallpaper.h                                                the land behind (DOS golf style)
 //   _script.h                                                   KC_SCRIPT, headless checks
 #define IDE_SYNTAX_HL 0
 #define IMPLEMENT_ALL 1
@@ -151,6 +151,7 @@ int main(int argc, char **argv)
     SetTextureFilter(APP.splash, TEXTURE_FILTER_TRILINEAR);
     // A new landscape each time, made for the screen by the desk (KC_DeskWallpaper)
     APP.wallpaper_seed = (unsigned)GetRandomValue(0, 0xffff);
+    if (!KC_LandLoad(&APP.land, KC_LAND_DIR)) fprintf(stderr, "No art in %s: the wallpaper without it\n", KC_LAND_DIR);
     APP.started = GetTime();
     APP.limits  = KC_DeskLimits();
 
@@ -213,6 +214,7 @@ int main(int argc, char **argv)
     KC_MonoUnload(&APP.mono);
     if (IsTextureValid(APP.splash)) UnloadTexture(APP.splash);
     if (IsTextureValid(APP.wallpaper)) UnloadTexture(APP.wallpaper);
+    KC_LandFree(&APP.land);
     GUI_UnloadSetup(&KC_GUI_SETUP);
     GUI_UnloadState(&KC_GUI_STATE);
     CloseWindow();

@@ -1613,27 +1613,56 @@ static void TestContrast(void)
     }
 }
 
-// The background is the splash's landscape in its colors: a blue sky, orange
-// rock, green forest; the same for the same seed, made for the screen's size
+// The land behind the windows: its art loads; the same seed makes the same
+// land; it is in the palette's 256 colors, the splash's (a blue sky, orange
+// rock, green); only the sky and the water move; the desk's is made for the
+// screen's size
+static bool LandInPalette(const KC_Land *land)
+{
+    for (int i = 0; i < land->width * land->height; i++) {
+        bool found = false;
+        for (int j = 0; j < 256 && !found; j++) found = ColorIsEqual(land->pixels[i], land->palette[j]);
+        if (!found) return false;
+    }
+    return true;
+}
+
 static void TestWallpaper(void)
 {
-    Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
-    Color *pixels   = (Color *)image.data;
-    int   sky = 0, rock = 0, forest = 0;
+    static KC_Land land, same;
+    TEST_Expect("the land's art loads", KC_LandLoad(&land, KC_LAND_DIR) && KC_LandLoad(&same, KC_LAND_DIR));
+    KC_LandMake(&land, 320, 200, 7);
+    KC_LandMake(&same, 320, 200, 7);
+    TEST_Expect("a frame is made", KC_LandFrame(&land, 1.0) && KC_LandFrame(&same, 1.0));
+    TEST_Expect("and not again in the same step", !KC_LandFrame(&land, 1.0 + 0.01));
+    TEST_Expect("the same land for the same seed", memcmp(land.pixels, same.pixels, 320 * 200 * sizeof(Color)) == 0);
+    TEST_Expect("in the palette's 256 colors", LandInPalette(&land));
+    int sky = 0, rock = 0, green = 0;
     for (int i = 0; i < 320 * 200; i++) {
-        Color c = pixels[i];
+        Color c = land.pixels[i];
         if (c.b > 150 && c.b > c.r + 60)                    sky++;
         if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
-        if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   forest++;
+        if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   green++;
     }
-    TEST_Expect(TextFormat("the wallpaper is vivid: sky %d, rock %d, forest %d", sky, rock, forest),
-        sky > 320 * 200 / 10 && rock > 320 * 200 / 20 && forest > 320 * 200 / 40);
-    TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
+    TEST_Expect(TextFormat("vivid: sky %d, orange %d, green %d", sky, rock, green),
+        sky > 320 * 200 / 10 && rock > 320 * 200 / 100 && green > 320 * 200 / 10);
+    // Later: clouds drifted, the water cycled; the ground and its things stayed
+    KC_LandFrame(&same, 7.5);
+    int moved_sky = 0, moved_water = 0, moved_else = 0;
+    for (int i = 0; i < 320 * 200; i++) {
+        if (ColorIsEqual(land.pixels[i], same.pixels[i])) continue;
+        if (land.water[i])                  moved_water++;
+        else if (i / 320 < land.horizon)    moved_sky++;
+        else                                moved_else++;
+    }
+    TEST_Expect(TextFormat("the clouds drift (%d) and the water shimmers (%d), nothing else moves (%d)", moved_sky, moved_water, moved_else),
+        moved_sky > 0 && moved_water > 0 && moved_else == 0);
+    KC_LandFree(&land);
+    KC_LandFree(&same);
     TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
         APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
-        && APP.wallpaper.height == (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL);
-    UnloadImage(image);
-    UnloadImage(same);
+        && APP.wallpaper.height == (GetScreenHeight() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
+        && APP.land.width == APP.wallpaper.width);
 }
 
 // The commander: its button launches it, then opens its cockpit with the
@@ -2058,6 +2087,7 @@ int main(void)
     GUI_SetContext(&gui_state, &gui_setup, &gui_temp);
     TEST_Expect("monospaced font loads", KC_MonoLoad(&APP.mono, 1));
     KC_SpaceLoad();
+    KC_LandLoad(&APP.land, KC_LAND_DIR);
     KC_DeskOpenLauncher(false);
     for (int i = 0; i < EKC_Win_Count; i++) KC_DeskOpenWindow(i);
     KC_DeskSetupLayout();
