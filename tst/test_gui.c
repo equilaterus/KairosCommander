@@ -1724,10 +1724,10 @@ static void TestWallpaper(void)
     KC_LandMake(&same, 320, 200, 7);
     TEST_Expect("a frame is made", KC_LandFrame(&land, 1.0) && KC_LandFrame(&same, 1.0));
     TEST_Expect("and not again in the same step", !KC_LandFrame(&land, 1.0 + 0.01));
-    TEST_Expect("the same land for the same seed", memcmp(land.pixels, same.pixels, 320 * 200 * sizeof(Color)) == 0);
+    TEST_Expect("the same land for the same seed", memcmp(land.pixels, same.pixels, (size_t)(land.width * land.height) * sizeof(Color)) == 0);
     TEST_Expect("in the palette's 256 colors", LandInPalette(&land));
     int sky = 0, rock = 0, gold = 0, green = 0;
-    for (int i = 0; i < 320 * 200; i++) {
+    for (int i = 0; i < land.width * land.height; i++) {
         Color c = land.pixels[i];
         if (c.b > 150 && c.b > c.r + 60)                    sky++;
         if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
@@ -1735,14 +1735,14 @@ static void TestWallpaper(void)
         if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   green++;
     }
     TEST_Expect(TextFormat("the splash's colors: sky %d, orange %d, gold %d, green %d", sky, rock, gold, green),
-        sky > 320 * 200 / 10 && rock > 320 * 200 / 100 && gold > 320 * 200 / 10 && green < 320 * 200 / 100);
+        sky > land.width * land.height / 10 && rock > land.width * land.height / 100 && gold > land.width * land.height / 10 && green < land.width * land.height / 100);
     // Later: clouds drifted, the water cycled; the ground and its things stayed
     KC_LandFrame(&same, 7.5);
     int moved_sky = 0, moved_water = 0, moved_else = 0;
-    for (int i = 0; i < 320 * 200; i++) {
+    for (int i = 0; i < land.width * land.height; i++) {
         if (ColorIsEqual(land.pixels[i], same.pixels[i])) continue;
         if (land.water[i])                  moved_water++;
-        else if (i / 320 < land.horizon)    moved_sky++;
+        else if (i / land.width < land.horizon)    moved_sky++;
         else                                moved_else++;
     }
     TEST_Expect(TextFormat("the clouds drift (%d) and the water shimmers (%d), nothing else moves (%d)", moved_sky, moved_water, moved_else),
@@ -1750,14 +1750,20 @@ static void TestWallpaper(void)
     KC_LandFree(&land);
     KC_LandFree(&same);
     int pixel = KC_LandPixel(&APP.land, GetScreenWidth());
-    TEST_Expect("the desk's is made for the screen, its pixels KC_LandPixel big",
-        APP.wallpaper.width == (GetScreenWidth() + pixel - 1) / pixel
+    TEST_Expect("the desk's is made for the screen, its pixels KC_LandPixel big, with room to pan",
+        APP.land.view == (GetScreenWidth() + pixel - 1) / pixel
         && APP.wallpaper.height == (GetScreenHeight() + pixel - 1) / pixel
-        && APP.land.width == APP.wallpaper.width);
+        && APP.land.width == APP.wallpaper.width && APP.land.width > APP.land.view);
+    // The view pans: from the middle to one end, back, to the other, and round again
+    float middle = KC_LandPan(&APP.land, 0), end = KC_LandPan(&APP.land, KC_LAND_PAN_S / 4), other = KC_LandPan(&APP.land, KC_LAND_PAN_S * 3 / 4);
+    TEST_Expect(TextFormat("the view pans across the land and back (%.0f, %.0f, %.0f)", middle, end, other),
+        fabsf(end - (float)(APP.land.width - APP.land.view)) < 0.5f && fabsf(other) < 0.5f
+        && fabsf(middle - KC_LandPan(&APP.land, KC_LAND_PAN_S)) < 0.5f && fabsf(middle - (float)(APP.land.width - APP.land.view) / 2) < 0.5f
+        && KC_LandPan(&APP.land, 1) != middle);
     TEST_Expect("no screen is as wide as the painted horizon: it is never repeated",
         KC_LandPixel(&APP.land, 1280) == KC_WALLPAPER_PIXEL
-        && (3840 + KC_LandPixel(&APP.land, 3840) - 1) / KC_LandPixel(&APP.land, 3840) <= APP.land.backdrop.width
-        && (2560 + KC_LandPixel(&APP.land, 2560) - 1) / KC_LandPixel(&APP.land, 2560) <= APP.land.backdrop.width);
+        && (3840 + KC_LandPixel(&APP.land, 3840) - 1) / KC_LandPixel(&APP.land, 3840) * (1 + KC_LAND_PAN) <= APP.land.backdrop.width
+        && (2560 + KC_LandPixel(&APP.land, 2560) - 1) / KC_LandPixel(&APP.land, 2560) * (1 + KC_LAND_PAN) <= APP.land.backdrop.width);
 }
 
 // The commander: its button launches it, then opens its cockpit with the
