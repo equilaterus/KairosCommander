@@ -1582,15 +1582,21 @@ static void TestContrast(void)
     }
 }
 
-// The background stays behind: darker than the windows, whatever its landscape,
-// and is made for the screen's size
+// The background is the splash's landscape in its colors: a blue sky, orange
+// rock, green forest; the same for the same seed, made for the screen's size
 static void TestWallpaper(void)
 {
     Image image     = KC_WallpaperImage(320, 200, 7), same = KC_WallpaperImage(320, 200, 7);
     Color *pixels   = (Color *)image.data;
-    float lightest  = 0;
-    for (int i = 0; i < 320 * 200; i++) lightest = fmaxf(lightest, Luminance(pixels[i]));
-    TEST_Expect("the wallpaper is darker than the windows", lightest > 0 && lightest < Luminance(GUI_GetThemeColors(KC_LOOK_WINDOWS).bg_color_1) * 0.6f);
+    int   sky = 0, rock = 0, forest = 0;
+    for (int i = 0; i < 320 * 200; i++) {
+        Color c = pixels[i];
+        if (c.b > 150 && c.b > c.r + 60)                    sky++;
+        if (c.r > 180 && c.r > c.g + 50 && c.r > c.b + 70)  rock++;
+        if (c.g > 70 && c.g > c.r + 25 && c.g > c.b + 10)   forest++;
+    }
+    TEST_Expect(TextFormat("the wallpaper is vivid: sky %d, rock %d, forest %d", sky, rock, forest),
+        sky > 320 * 200 / 10 && rock > 320 * 200 / 20 && forest > 320 * 200 / 40);
     TEST_Expect("and the same for the same seed", memcmp(image.data, same.data, 320 * 200 * sizeof(Color)) == 0);
     TEST_Expect("the desk's is made for the screen, its pixels KC_WALLPAPER_PIXEL big",
         APP.wallpaper.width == (GetScreenWidth() + KC_WALLPAPER_PIXEL - 1) / KC_WALLPAPER_PIXEL
