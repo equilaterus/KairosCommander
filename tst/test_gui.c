@@ -1,24 +1,20 @@
 // The real IDE, frame by frame, with scripted mouse and keyboard (ImKairos's
 // tests/input.h: raylib's input functions are wrapped at link time). A real
 // shell runs in the terminal and real files are edited, in /tmp.
-#define IDE_SYNTAX_HL 0
-#define IMPLEMENT_ALL 1
+#define IMPLEMENT_ALL
 #define GUI_SHADOWS   0     // Flat windows and menus: no shadows
 #define GUI_BORDERS   0     // and no outline around windows
-#define STB_TRUETYPE_IMPLEMENTATION
-#include "3rd/stb_truetype.h"
 #include "_keyboard_input.h"     // Before ImKairos: the input of the on-screen keyboard
-#include "global.h"
 #include "gui.h"
 #include "tests/input.h"
 
 #include "_wallpaper.h"
 #include "_script.h"
 
-// A gamepad, scripted as the rest of the input: there or not, its R1 this frame
-static bool TEST_PAD, TEST_PAD_R1;
-bool __wrap_IsGamepadAvailable(int gamepad)                 { return TEST_PAD && gamepad == 0; }
-bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_PAD && gamepad == 0 && TEST_PAD_R1 && button == GAMEPAD_BUTTON_RIGHT_TRIGGER_1; }
+// A gamepad, scripted as the rest of the input: there or not (tests/input.h's
+// TEST_IN.gamepad), its R1 this frame
+static bool TEST_PAD_R1;
+bool __wrap_IsGamepadButtonPressed(int gamepad, int button) { return TEST_IN.gamepad && gamepad == 0 && TEST_PAD_R1 && button == GAMEPAD_BUTTON_RIGHT_TRIGGER_1; }
 
 // Input functions the IDE uses beyond the ones tests/input.h wraps
 bool __wrap_IsMouseButtonReleased(int button)   { (void)button; return false; }
@@ -1328,12 +1324,12 @@ static void TestGamepad(void)
     PadAlt(0);
     TEST_Expect("started by Steam, its layout: Alt is Alt", !APP.settings.deck_mode && strstr(KC_PadDetail(), "game layout") != NULL);
     KC_PAD.probe = (KC_Gamepad){ 0 };
-    TEST_PAD = true; Frame();
+    TEST_IN.gamepad = true; Frame();
     TEST_Expect("a gamepad without Steam Input", strstr(KC_PadDetail(), "Gamepad, no Steam Input") != NULL);
     TEST_PAD_R1 = true; Frame();
     TEST_PAD_R1 = false; Frame();
     TEST_Expect("the gamepad's R1: on", APP.settings.deck_mode);
-    TEST_PAD = false; Frame();
+    TEST_IN.gamepad = false; Frame();
     TEST_Expect("no gamepad", strstr(KC_PadDetail(), "No gamepad") != NULL);
     Vector2 state = { GetScreenWidth() - KC_CLOCK_HALF_W - KC_CLOCK_TIME_W - KC_PAD_W / 2.0f, KC_MENU_H / 2.0f };
     TEST_IN.mouse = state; Frame();

@@ -19,14 +19,10 @@
 //   _ui_desk.h                                                  the frame, docking, shortcuts
 //   _wallpaper.h                                                the land behind (DOS golf style)
 //   _script.h                                                   KC_SCRIPT, headless checks
-#define IDE_SYNTAX_HL 0
-#define IMPLEMENT_ALL 1
+#define IMPLEMENT_ALL
 #define GUI_SHADOWS   0     // Flat windows and menus: no shadows
 #define GUI_BORDERS   0     // and no outline around windows
-#define STB_TRUETYPE_IMPLEMENTATION
-#include "3rd/stb_truetype.h"
 #include "_keyboard_input.h"     // Before ImKairos: the input of the on-screen keyboard
-#include "global.h"
 #include "gui.h"
 
 #include "_wallpaper.h"         // Before the desk, which draws it

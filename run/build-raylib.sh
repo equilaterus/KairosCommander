@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds raylib 5.5, ImKairos's submodule lib/imkairos/3rd/raylib, into bin/raylib
+# Builds raylib 5.5, ImKairos's submodule lib/imkairos/lib/raylib, into bin/raylib
 # when the system has none (pkg-config raylib): static, X11 (XWayland under
 # Wayland), as build-linux.sh looks for it. Once: delete bin/raylib to do it
 # again. Needs cmake, a C compiler and the X11 and OpenGL headers.
@@ -20,12 +20,12 @@ if ! command -v cmake >/dev/null 2>&1 && command -v flatpak >/dev/null 2>&1 \
 fi
 
 sh run/build-modules.sh
-SOURCE=lib/imkairos/3rd/raylib
+SOURCE=lib/imkairos/lib/raylib
 if [ ! -f "$SOURCE/CMakeLists.txt" ]; then
     echo "Submodule $SOURCE: not here yet, bringing it"
     REFERENCE="$(git rev-parse --path-format=absolute --git-common-dir)/modules/lib/imkairos/modules/lib/3rd/raylib"
     if [ -d "$REFERENCE" ]; then set -- --reference "$REFERENCE"; else set --; fi
-    git -C lib/imkairos submodule update -q --init "$@" 3rd/raylib
+    git -C lib/imkairos submodule update -q --init "$@" lib/raylib
 fi
 
 cmake -S "$SOURCE" -B bin/raylib/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$ROOT_DIR/bin/raylib" -DCMAKE_INSTALL_LIBDIR=lib \

@@ -8,10 +8,6 @@
 // few seconds it is kept in $XDG_CONFIG_HOME/kairos-commander/unsaved, and
 // restored, still unsaved, the next time the file opens. The copy goes away
 // when the document is saved, reloaded clean or its changes are discarded.
-#ifndef IDE_SYNTAX_HL
- #include "global.h"     // Only for the editor: main.c includes ImKairos first
- #include "gui.h"
-#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>

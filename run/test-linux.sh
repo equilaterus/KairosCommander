@@ -39,7 +39,7 @@ WRAP="$WRAP,--wrap=IsMouseButtonDown,--wrap=IsMouseButtonPressed,--wrap=IsMouseB
 WRAP="$WRAP,--wrap=GetCharPressed,--wrap=IsKeyPressed,--wrap=IsKeyPressedRepeat,--wrap=IsKeyDown"
 WRAP="$WRAP,--wrap=GetClipboardText,--wrap=SetClipboardText,--wrap=InitWindow,--wrap=CloseWindow"
 WRAP="$WRAP,--wrap=SetTargetFPS,--wrap=GetTime,--wrap=GetFrameTime"
-WRAP="$WRAP,--wrap=IsGamepadAvailable,--wrap=IsGamepadButtonPressed,--wrap=BeginScissorMode,--wrap=EndDrawing"
+WRAP="$WRAP,--wrap=IsGamepadAvailable,--wrap=GetGamepadAxisMovement,--wrap=IsGamepadButtonPressed,--wrap=BeginScissorMode,--wrap=EndDrawing"
 
 # Every test builds at once; the GUI test's build goes on while the module
 # tests run
