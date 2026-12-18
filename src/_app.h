@@ -1322,6 +1322,37 @@ static void KC_AppPark(int index, bool any)
     session->dirty  = true;
 }
 
+// Spoken to in the hangar, it goes back to the orbit to work there; a full
+// orbit makes room with the ships that are done
+static void KC_AppLaunchToWork(int index)
+{
+    if (!APP.sessions[index].hangar) return;
+    for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
+        if (!APP.sessions[i].hangar && i != index) KC_AppPark(i, true);
+    if (!KC_SpaceSetHangar(index, false)) return;
+    APP.sessions[index].parked = false;
+}
+
+// A ship launched without a task has the project's name ("repo", "repo 2"):
+// its first instruction names it, as a prompt would have
+static void KC_AppNameByWork(int index)
+{
+    KC_Session *session = &APP.sessions[index];
+    const char *project = KC_Basename(session->repo);
+    size_t length = strlen(project);
+    if (session->commander || session->prompt[0] != '\0' || strncmp(session->name, project, length) != 0
+        || (session->name[length] != '\0' && (session->name[length] != ' ' || !isdigit((unsigned char)session->name[length + 1])))) return;
+    const char *first = NULL;
+    for (int i = 0; i < session->message_count && first == NULL; i++)
+        if (session->messages[i].from_user) first = session->messages[i].text;
+    if (first == NULL) return;
+    char base[sizeof(session->name) - 8], name[sizeof(session->name)];
+    KC_SessionAutoName(first, session->repo, base, sizeof(base));
+    if (strcmp(base, project) == 0) return;
+    KC_AppFreeName(base, name, sizeof(name));
+    KC_AppRenameSession(index, name);
+}
+
 // A commander's `new <task>`: a ship on its project with that task. A full
 // orbit makes room with the ships that are done. What stopped it, NULL if nothing
 static const char *KC_AppOrderNew(int commander, const char *task)
@@ -1420,13 +1451,7 @@ bool KC_AppSendToClaude(const char *text)
         return false;
     }
     if (session->state == EKC_Ship_Dormant) KC_AppStartClaude(session);
-    // Spoken to in the hangar, it goes back to the orbit to work there; a
-    // full orbit makes room with the ships that are done
-    if (session->hangar) {
-        for (int i = 0; i < APP.session_count && KC_AppInOrbit() >= KC_MAX_ORBIT; i++)
-            if (!APP.sessions[i].hangar && i != APP.session) KC_AppPark(i, true);
-        KC_SpaceSetHangar(APP.session, false);
-    }
+    if (session->hangar) KC_AppLaunchToWork(APP.session);
     return true;
 }
 
@@ -1447,7 +1472,14 @@ static void KC_AppPollSessions(double now)
     bool dirty = false;
     for (int i = 0; i < APP.session_count; i++) {
         KC_Session *session = &APP.sessions[i];
+        EKC_Ship was = session->state;
+        const char *heard = session->message_count > 0 ? session->messages[session->message_count - 1].text : NULL;
         KC_SessionPoll(session, now);
+        if (session->message_count > 0 && session->messages[session->message_count - 1].text != heard) KC_AppNameByWork(i);     // A new one: the oldest go when full
+        // A turn begun in the hangar, however it was spoken to: what works
+        // is in the orbit. Sent there while it works, it stays until its next turn
+        if (session->hangar && session->state == EKC_Ship_Working && was != EKC_Ship_Working && was != EKC_Ship_Permission)
+            KC_AppLaunchToWork(i);
         if (session->state == EKC_Ship_Launching && session->term < 0 && !session->setup.running) KC_AppStartClaude(session);
         if (session->term >= 0 && !APP.terms[session->term].running
             && session->state != EKC_Ship_Dormant && session->state != EKC_Ship_Failed) {
