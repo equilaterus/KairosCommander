@@ -644,6 +644,32 @@ static void TestAutoName(void)
     CHECK(strcmp(name, "game") == 0);
     KC_SessionAutoName("", "/p/game", name, sizeof(name));
     CHECK(strcmp(name, "game") == 0);
+    // Named by itself, numbered or not; not by the user
+    static KC_Session ship;
+    snprintf(ship.repo, sizeof(ship.repo), "/p/game");
+    snprintf(ship.prompt, sizeof(ship.prompt), "Hoy sí mejora darlo de escoger los títulos");
+    snprintf(ship.name, sizeof(ship.name), "Hoy mejora darlo");
+    CHECK(KC_SessionAutoNamed(&ship));
+    snprintf(ship.name, sizeof(ship.name), "Hoy mejora darlo 2");
+    CHECK(KC_SessionAutoNamed(&ship));
+    snprintf(ship.name, sizeof(ship.name), "Hoy mejora darlo x");
+    CHECK(!KC_SessionAutoNamed(&ship));
+    snprintf(ship.name, sizeof(ship.name), "Titles");
+    CHECK(!KC_SessionAutoNamed(&ship));
+    ship.prompt[0] = '\0';
+    snprintf(ship.name, sizeof(ship.name), "game 3");
+    CHECK(KC_SessionAutoNamed(&ship));
+    // A ship's name from its title: short, in whole words
+    KC_SessionNameFromTitle("Títulos de tareas más cortos", name, sizeof(name));
+    CHECK(strcmp(name, "Títulos de tareas más cortos") == 0);
+    KC_SessionNameFromTitle("Dictado: pregunta si añadir (hecho, en dev)", name, sizeof(name));
+    CHECK(strcmp(name, "Dictado: pregunta si añadir") == 0);
+    KC_SessionNameFromTitle("Proyectos recientes en una ventanita; File en rojo", name, sizeof(name));
+    CHECK(strcmp(name, "Proyectos recientes en una") == 0);
+    KC_SessionNameFromTitle("Menú, de la terminal arreglado y más cosas", name, 12);
+    CHECK(strcmp(name, "Menú, de") == 0);
+    KC_SessionNameFromTitle("Ññññññññññññññññññññññññññññññ", name, sizeof(name));
+    CHECK(strlen(name) <= KC_TITLE_NAME && strncmp(name, "Ññ", 4) == 0 && ((unsigned char)name[strlen(name) - 1] & 0xC0) == 0x80);
 }
 
 // What a ship was asked, in a line; the finished ones, the last first

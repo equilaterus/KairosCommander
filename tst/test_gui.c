@@ -504,6 +504,7 @@ static bool OutboxEmpty(void)  { return APP.sessions[0].outbox_state == EKC_Outb
 static bool OutboxSent(void)   { return APP.sessions[0].outbox_state == EKC_Outbox_Sent; }
 static bool ShipIdle(void)     { return APP.sessions[0].state == EKC_Ship_Waiting; }
 static bool ShipOutOfHangar(void) { return !APP.sessions[0].hangar; }
+static bool DocsTitled(void)   { return strcmp(APP.sessions[APP.session_count - 1].name, "The docs, written") == 0; }
 static bool ShipRenamed(void)  { return strcmp(APP.sessions[0].name, "repo") != 0; }
 static bool WorktreeOpen(void) { return APP.project_open && strcmp(APP.project, APP.sessions[0].dir) == 0; }
 
@@ -2104,6 +2105,7 @@ static void TestCommander(void)
     TEST_ExpectString("with its task", docs->prompt, "Write the docs");
     TEST_Expect("its result is told", strstr(fresh->orders_done, "done: new ") != NULL);
     WriteTasks(docs, "# The docs, written\n[x] Docs\n");
+    TEST_Expect("named by itself, it takes the name of its title", WaitFor(DocsTitled, 3));
     HookEvent(docs, "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Written and integrated\"}");
     TEST_Expect("done, it goes to the hangar by itself", WaitFor(LastParked, 10));
     // By the title its Claude Code gave its work, not by the instruction as it was said
